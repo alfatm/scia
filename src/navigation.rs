@@ -212,11 +212,10 @@ struct Spot {
 }
 
 impl Spot {
-    fn new(session: &Session, location: Location) -> Self {
-        let inside = inside(session, &location.uri);
+    fn new((file, external): (String, bool), location: &Location) -> Self {
         Self {
-            external: inside.is_none(),
-            file: inside.unwrap_or_else(|| session.path_of_uri(&location.uri)),
+            file,
+            external,
             name: location.name,
             end: location.end,
         }
@@ -227,12 +226,26 @@ impl Spot {
     }
 }
 
+/// The file as `Spot` names it, and whether it is outside the workspace.
+fn place(session: &Session, uri: &str) -> (String, bool) {
+    let inside = inside(session, uri);
+    let external = inside.is_none();
+    let file = inside.unwrap_or_else(|| session.path_of_uri(uri));
+    (file, external)
+}
+
 /// Sorted by place, each once.
 fn spots(session: &Session, result: &Value) -> Result<Vec<Spot>, Failure> {
-    let mut spots: Vec<Spot> = locations(result)?
-        .into_iter()
-        .map(|location| Spot::new(session, location))
-        .collect();
+    let locations = locations(result)?;
+    // Asks the disk, so once for each file.
+    let mut places = BTreeMap::new();
+    let mut spots = Vec::with_capacity(locations.len());
+    for location in &locations {
+        let place = places
+            .entry(location.uri.as_str())
+            .or_insert_with(|| place(session, &location.uri));
+        spots.push(Spot::new(place.clone(), location));
+    }
     spots.sort_by(|left, right| left.order().cmp(&right.order()));
     spots.dedup();
     Ok(spots)
@@ -641,9 +654,7 @@ fn reported_by_file(session: &Session, report: &Value) -> Result<Vec<(Spot, Valu
         let uri = report["uri"]
             .as_str()
             .ok_or_else(|| malformed("a report's uri"))?;
-        let inside = inside(session, uri);
-        let external = inside.is_none();
-        let file = inside.unwrap_or_else(|| session.path_of_uri(uri));
+        let (file, external) = place(session, uri);
         for (spot, diagnostic) in reported(&file, report)? {
             found.push((Spot { external, ..spot }, diagnostic));
         }

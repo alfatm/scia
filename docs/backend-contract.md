@@ -61,6 +61,11 @@ An answer may point into a file the backend never opened. Scia reads that file a
 to compare with, so an edit in between is noticed only when the range no longer exists. Of an opened file every change
 is noticed, and marked `stale`.
 
+A file that was never opened and changes, or is new, reaches the server only by its own watch on the directories: lspctl
+sends no file notifications (its decision 0003). On a tmpfs such as `/tmp` rust-analyzer does not watch `src/`, and its
+answers then miss the change without a sign of it. Scia cannot notice that either; `outline FILE` opens the file, which
+keeps it fresh from then on.
+
 ## An Owner of another build
 
 `sessions()` lists it like any other, without its build; only a query is refused with `owner_build_incompatible`. A query

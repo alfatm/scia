@@ -72,6 +72,9 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word.
 
 An empty list with `partial` is not "nothing found". When it matters, for example before a deletion, check with `rg` too.
 
+The server may not notice a file that you wrote or changed yourself and that scia has not opened yet, above all below
+`/tmp`: `scia outline FILE` shows it to the server.
+
 The arguments of a command and the JSON Schema of its answer:
 
 ```bash

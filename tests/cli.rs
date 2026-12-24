@@ -1576,7 +1576,11 @@ fn clients_that_start_together_share_one_owner() {
         let output = client.wait_with_output().unwrap();
         let passed_on = false;
         let answer = Ran { output, passed_on }.ok();
-        assert_ne!(answer["result"]["symbols"], json!([]), "{answer}");
+        let items = answer["result"]["items"].as_array().unwrap();
+        assert!(
+            items.iter().any(|item| item["path"] == "UserService"),
+            "{answer}"
+        );
     }
     assert_eq!(fixture.generations().len(), 1);
 }
