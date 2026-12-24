@@ -120,10 +120,7 @@ pub fn examine(
         problems.push(Problem::new(
             "recovery_required",
             "an apply was interrupted, and its files may be half written",
-            format!(
-                "scia backend recovery status --workspace {}",
-                quoted(&root_text)
-            ),
+            format!("scia recovery status --workspace {}", quoted(&root_text)),
         ));
     }
 
@@ -350,7 +347,7 @@ fn trust_command(words: &Value) -> Option<String> {
 }
 
 /// One word for a POSIX shell.
-fn quoted(word: &str) -> String {
+pub fn quoted(word: &str) -> String {
     let plain =
         |character: char| character.is_ascii_alphanumeric() || "_-./:=@%+,".contains(character);
     if !word.is_empty() && word.chars().all(plain) {
@@ -405,7 +402,7 @@ fn real_executable(name: &str) -> Option<PathBuf> {
 }
 
 fn started(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
-    let mut session = Session::open(options)?;
+    let mut session = Session::open(options, Some(options.timeout))?;
     let providers = session.start()?;
     Ok((providers, session.meta(Completeness::Complete)))
 }

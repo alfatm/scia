@@ -120,6 +120,11 @@ impl Symbol {
         self.path.len().saturating_sub(1)
     }
 
+    /// A Rust impl block, which bears the names of others.
+    pub fn is_impl_block(&self) -> bool {
+        impl_header(self.name()).is_some()
+    }
+
     /// The path joined with `/`.
     pub fn qualified(&self) -> String {
         self.path.join("/")
@@ -185,6 +190,8 @@ impl Source<'_> {
                     name: name.to_owned(),
                 });
             }
+            let start = own_start(self.snapshot.text(), range.start, selection.start);
+            let range = start..range.end;
             let mut path = ancestors.to_vec();
             path.push(name.to_owned());
             symbols.push(Symbol {
@@ -240,6 +247,31 @@ impl Source<'_> {
                 name: name.to_owned(),
             })
     }
+}
+
+/// Where the definition itself starts. rust-analyzer lets it start at a comment that ends the line of the code before
+/// it, `// metres` in `a: u32, // metres`; replacing that would drop the comment and join the lines.
+fn own_start(text: &str, start: usize, name: usize) -> usize {
+    let before = text[..start].rsplit('\n').next().unwrap_or_default();
+    let shares_line = !before.trim_start_matches('\u{feff}').trim().is_empty();
+    let (line, below) = text[start..].split_once('\n').unwrap_or_default();
+    let next = text.len() - below.trim_start().len();
+    if shares_line && is_plain_comment(line.trim_end()) && next <= name {
+        next
+    } else {
+        start
+    }
+}
+
+/// Whether the text is one comment and nothing else, and no documentation.
+fn is_plain_comment(text: &str) -> bool {
+    if text.starts_with("//") {
+        return !text.starts_with("///") && !text.starts_with("//!");
+    }
+    let documents = text.starts_with("/**") || text.starts_with("/*!");
+    let block = text.strip_prefix("/*").filter(|_| !documents);
+    let inner = block.and_then(|block| block.strip_suffix("*/"));
+    inner.is_some_and(|inner| !inner.contains("*/") && !inner.contains("/*"))
 }
 
 /// A candidate from `workspace/symbol`: a hint where to look, never a checked definition.
@@ -413,14 +445,7 @@ impl Selector {
 /// The implementing type's own name in a Rust impl block's name, `Foo` in `impl<T> fmt::Display for a::Foo<T>`. `None`
 /// when the name is no impl block, or its target is no plain path (`&T`, `[T]`, `(A, B)`, `dyn X`).
 fn impl_target(name: &str) -> Option<&str> {
-    let block = name
-        .strip_prefix("unsafe ")
-        .unwrap_or(name)
-        .strip_prefix("impl")?;
-    if !block.starts_with([' ', '<']) {
-        return None;
-    }
-    let block = block.trim_start();
+    let block = impl_header(name)?.trim_start();
     let header = if block.starts_with('<') {
         after_generics(block)?
     } else {
@@ -442,6 +467,13 @@ fn impl_target(name: &str) -> Option<&str> {
         return None;
     }
     path.rsplit("::").next()
+}
+
+/// What follows `impl` in the name of a Rust impl block; `None` for any other name.
+fn impl_header(name: &str) -> Option<&str> {
+    let block = name.strip_prefix("unsafe ").unwrap_or(name);
+    let header = block.strip_prefix("impl")?;
+    header.starts_with([' ', '<']).then_some(header)
 }
 
 fn is_identifier(text: &str) -> bool {
@@ -673,6 +705,68 @@ mod tests {
     }
 
     #[test]
+    fn a_definition_does_not_start_at_the_comment_of_the_line_before() {
+        // `[` is where the server's range starts, `^` where it has to start; without `^` it stays. The name is `b`.
+        let table = [
+            ("a, [// m\n    ^b: u32", "a field"),
+            ("a, [// m\r\n    ^b: u32", "CRLF"),
+            (
+                "a, [/* m */ \n\n  ^b: u32",
+                "a block comment and an empty line",
+            ),
+            (
+                "a, [// m\n    ^// own\n    b: u32",
+                "comments on their own lines stay",
+            ),
+            (
+                "a, [// m\n    ^/// doc\n    b: u32",
+                "so does the documentation",
+            ),
+            ("{ [// m\n    ^b: u32", "after an opening brace"),
+            ("[// own\nb: u32", "nothing stands before it"),
+            ("    [// own\n    b: u32", "only the indentation does"),
+            ("\u{feff}[// own\nb: u32", "only the BOM does"),
+            ("a, [/// doc\nb: u32", "documentation"),
+            ("a, [//! doc\nb: u32", "inner documentation"),
+            ("a, [/** doc */\nb: u32", "a block of documentation"),
+            ("a, [/*! doc */\nb: u32", "an inner block of documentation"),
+            ("a, [/* m */ b: u32", "the name is on the same line"),
+            (
+                "a, [/* m */ #[c]\nb: u32",
+                "more than the comment on that line",
+            ),
+            ("a, [/* m\n */ b: u32", "a comment of two lines"),
+            ("a, [/*\n*/ b: u32", "a comment that only opens"),
+            (
+                "a, [/* /* m */\n*/ b: u32",
+                "a nested comment that stays open",
+            ),
+            ("a, [#[c] // m\nb: u32", "no comment at the start"),
+            ("a, [b: u32 // m\n", "no comment before the name"),
+            ("a, [// b\n", "the name in the comment itself"),
+        ];
+        for (marked, case) in table {
+            let given = marked.find('[').unwrap();
+            let unmarked = marked.replacen('[', "", 1);
+            let expected = unmarked.find('^').unwrap_or(given);
+            let text = unmarked.replace('^', "");
+            let name = text.find('b').unwrap();
+            let snapshot = Snapshot::from_text(text.clone());
+            let at = |byte| json!(snapshot.position(byte, PositionEncoding::Utf16).unwrap());
+            let end = at(text.trim_end().len());
+            let symbols = json!([{
+                "name": "b",
+                "kind": 8,
+                "range": {"start": at(given), "end": end},
+                "selectionRange": {"start": at(name), "end": at(name + 1)},
+            }]);
+            let symbols =
+                from_document_symbols(&symbols, URI, &snapshot, PositionEncoding::Utf16).unwrap();
+            assert_eq!(symbols[0].range, expected..text.trim_end().len(), "{case}");
+        }
+    }
+
+    #[test]
     fn flat_symbols_are_locations_only() {
         let location = json!({"uri": URI, "range": span(4, 9)});
         let symbols = read(&json!([
@@ -868,6 +962,18 @@ mod tests {
         ];
         for (name, target) in table {
             assert_eq!(impl_target(name), target, "{name}");
+        }
+        // Also one whose type has no plain name.
+        for (name, block) in [
+            ("impl Foo", true),
+            ("impl<T> Foo<T>", true),
+            ("unsafe impl Send for Foo", true),
+            ("impl Run for [T]", true),
+            ("impl", false),
+            ("implement", false),
+            ("Foo", false),
+        ] {
+            assert_eq!(symbol(&["m", name], 0).is_impl_block(), block, "{name}");
         }
         let reference = [symbol(&["impl Run for &Foo", "run"], 10)];
         assert_eq!(starts(&reference, "Foo/run", None), NOTHING);

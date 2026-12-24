@@ -78,12 +78,12 @@ pub struct Answer {
 }
 
 impl Session {
-    pub fn open(options: &GlobalOptions) -> Result<Self, Failure> {
+    /// `limit` is the backend's own, for the time before it sends or writes anything.
+    pub fn open(options: &GlobalOptions, limit: Option<Duration>) -> Result<Self, Failure> {
         let opened_at = Instant::now();
         let deadline = opened_at + options.timeout;
         let root = workspace_root(options)?;
-        let backend =
-            lspctl::Backend::open(&root, options.server.as_deref(), Some(options.timeout))?;
+        let backend = lspctl::Backend::open(&root, options.server.as_deref(), limit)?;
         Ok(Self {
             root_text: text_of(&root)?.to_owned(),
             backend,
@@ -653,7 +653,7 @@ mod tests {
         let words = ["scia", "version", "--workspace", root.to_str().unwrap()];
         let arguments: Vec<_> = words.iter().map(std::ffi::OsString::from).collect();
         match crate::cli::parse(&arguments) {
-            crate::cli::Parsed::Run(cli) => Session::open(&cli.options).unwrap(),
+            crate::cli::Parsed::Run(cli) => Session::open(&cli.options, cli.time_limit()).unwrap(),
             crate::cli::Parsed::Exit(report) => panic!("{report:?}"),
         }
     }

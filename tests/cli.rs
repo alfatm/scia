@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -140,18 +141,21 @@ impl Fixture {
         self.scia_with(directory, arguments, "")
     }
 
-    fn scia_with(&self, directory: &Path, arguments: &[&str], input: &str) -> Ran {
-        let mut scia = Command::new(env!("CARGO_BIN_EXE_scia"))
-            .args(arguments)
+    fn command(&self, directory: &Path, arguments: &[&str]) -> Command {
+        let mut scia = Command::new(env!("CARGO_BIN_EXE_scia"));
+        scia.args(arguments)
             .current_dir(directory)
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("XDG_STATE_HOME", self.path("state"))
             .env("PATH", path_without_lspctl())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::piped());
+        scia
+    }
+
+    fn scia_with(&self, directory: &Path, arguments: &[&str], input: &str) -> Ran {
+        let mut scia = self.command(directory, arguments).spawn().unwrap();
         // A command that takes no text may have ended already.
         let _ = scia.stdin.take().unwrap().write_all(input.as_bytes());
         let output = scia.wait_with_output().unwrap();
@@ -510,6 +514,43 @@ fn an_ambiguous_name_is_refused_with_its_candidates() {
     fixture
         .scia(&["read", "no_such_symbol"])
         .refused(3, "symbol_not_found");
+}
+
+#[test]
+fn two_definitions_that_only_a_locator_tells_apart_can_both_be_named() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let twins = "#[cfg(unix)]\npub fn twin() {}\n#[cfg(not(unix))]\npub fn twin() {}\n";
+        std::fs::write(workspace.join("src/crlf.rs"), twins).unwrap();
+    });
+    let error = fixture
+        .scia(&["read", "/twin"])
+        .refused(3, "ambiguous_symbol");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("--locator"), "{message}");
+    let command = message
+        .split('`')
+        .find(|part| part.starts_with("scia find"));
+    let words = command.unwrap().split(' ').skip(1);
+    let words: Vec<&str> = words.map(|word| word.trim_matches('\'')).collect();
+    let found = fixture.scia(&words).ok()["result"].take();
+    let sources: Vec<Value> = found["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|twin| {
+            let locator = twin["locator"].to_string();
+            fixture.scia(&["read", "--locator", &locator]).ok()["result"]["source"].take()
+        })
+        .collect();
+    let expected =
+        ["#[cfg(unix)]", "#[cfg(not(unix))]"].map(|cfg| format!("{cfg}\npub fn twin() {{}}"));
+    assert_eq!(sources, expected);
+
+    let error = fixture
+        .scia(&["read", "create"])
+        .refused(3, "ambiguous_symbol");
+    let message = error["message"].as_str().unwrap();
+    assert!(!message.contains("--locator"), "{message}");
 }
 
 #[test]
@@ -1118,6 +1159,16 @@ fn edits_keep_every_other_byte() {
         &digest,
     ];
     let by_digest = [&["replace"], &digest[..]].concat();
+    // Other code stands before it on its line, and nothing encloses it.
+    let insert = [&["insert", "--before"], &digest[..]].concat();
+    let error = fixture
+        .edit(&insert, "fn new() {}")
+        .refused(5, "shared_line");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.ends_with("use an ordinary edit instead"),
+        "{message}"
+    );
     fixture.apply(&fixture.edit(&by_digest, "fn after() {}").ok());
     let edited = "const A: &str = \"я🦀\"; fn after() {}\nfn last() {}";
     assert_eq!(fixture.text("edited.rs"), edited);
@@ -1157,8 +1208,66 @@ fn insertions_stand_on_lines_of_their_own() {
             "    more: u32",
         )
         .refused(5, "shared_line");
+    fixture
+        .edit(&["insert", "--after", "--locator", &locator], " \n")
+        .refused(2, "invalid_input");
     assert_eq!(fixture.digests(), digests);
     assert_eq!(fixture.previews().len(), 0);
+}
+
+#[test]
+fn the_comment_of_the_line_before_is_no_part_of_a_definition() {
+    let fixture = Fixture::cold();
+    let old = "pub struct Size {\n    pub a: u32, // metres\n    pub b: u32,\n}\n\nfn one() {} // first\nfn two() {}\n";
+    fixture.write("edited.rs", old);
+    let read = fixture.scia(&["read", "Size/b", "--file", "edited.rs"]);
+    let read = read.ok()["result"].take();
+    assert_eq!(
+        (&read["source"], &read["startLine"]),
+        (&json!("pub b: u32"), &json!(3))
+    );
+    let outline = fixture.scia(&["outline", "edited.rs"]).ok();
+    let lines = outline["result"]["items"].as_array().unwrap().iter();
+    let lines: Vec<_> = lines.map(|item| item["startLine"].clone()).collect();
+    assert_eq!(lines, [1, 2, 3, 6, 7]);
+
+    let mut text = old.to_owned();
+    for (symbol, command, new, before, after) in [
+        (
+            "Size/b",
+            &["replace"][..],
+            "pub c: u64",
+            "pub b: u32",
+            "pub c: u64",
+        ),
+        (
+            "Size/c",
+            &["insert", "--before"],
+            "/// Doc.\npub b: u8,",
+            "    pub c: u64",
+            "    /// Doc.\npub b: u8,\n    pub c: u64",
+        ),
+        (
+            "two",
+            &["replace"],
+            "fn three() {}",
+            "fn two() {}",
+            "fn three() {}",
+        ),
+        (
+            "three",
+            &["insert", "--before"],
+            "fn two() {}\n",
+            "fn three() {}",
+            "fn two() {}\nfn three() {}",
+        ),
+    ] {
+        let locator = fixture.locator(symbol, "edited.rs");
+        let edit = [command, &["--locator", &locator]].concat();
+        fixture.apply(&fixture.edit(&edit, new).ok());
+        text = text.replace(before, after);
+        assert_eq!(fixture.text("edited.rs"), text, "{command:?} {symbol}");
+    }
 }
 
 #[test]
@@ -1251,6 +1360,14 @@ fn a_rename_reaches_every_file_that_uses_the_symbol() {
     let preview = fixture.rename(&rename).ok();
     assert_eq!(fixture.digests(), before);
     assert_eq!(fixture.previews().len(), 1);
+    // The server renames only what it has loaded, so the list may be short; what the preview itself holds is known.
+    let meta = &preview["meta"];
+    assert_eq!(meta["completeness"], "unknown");
+    assert_eq!(meta["warnings"][0]["code"], "rename_scope");
+    let warning = meta["warnings"][0]["message"].as_str().unwrap();
+    assert!(warning.contains("`rg -w create`"), "{warning}");
+    let shown = fixture.scia(&["preview", "show", id(&preview)]).ok();
+    assert_eq!(shown["meta"]["completeness"], "complete");
     fixture.apply(&preview);
     let service = fixture_text(SERVICE).replace("create(&mut self, name", "enrol(&mut self, name");
     let api = fixture_text("src/api.rs").replace("service.create", "service.enrol");
@@ -1284,6 +1401,21 @@ fn a_rename_that_cannot_be_trusted_is_refused() {
         .rename(&["UserService/create", "1x"])
         .refused(5, "rename_refused");
     assert!(error["message"].as_str().unwrap().contains("1x"));
+
+    let implementation = ["impl UserService", "Users", "--file", SERVICE];
+    let error = fixture.rename(&implementation).refused(5, "rename_refused");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("name the type instead"), "{message}");
+
+    // The server renames the file along with the module.
+    let module = ["crlf", "windows", "--file", "src/lib.rs"];
+    let error = fixture.rename(&module).refused(5, "mutation_refused");
+    assert_eq!(error["backend"]["code"], "unexpected_target");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("renaming a file or module is not supported"),
+        "{message}"
+    );
 
     // The server does not list the callers of the trait's method as references of its implementation.
     let load = [
@@ -1322,8 +1454,11 @@ fn a_long_diff_is_cut_and_shown_whole_by_the_command_it_names() {
     assert!(cut.stdout().len() <= 1024);
     let cut = cut.ok();
     assert_eq!(cut["result"]["diffTruncated"], true);
-    let warning = &cut["meta"]["warnings"][0];
-    assert_eq!(warning["code"], "diff_truncated");
+    let warnings = cut["meta"]["warnings"].as_array().unwrap();
+    let warning = warnings
+        .iter()
+        .find(|warning| warning["code"] == "diff_truncated")
+        .unwrap();
     let command = warning["message"].as_str().unwrap().split('`').nth(1);
     let words: Vec<&str> = command.unwrap().split(' ').skip(1).collect();
     let whole = fixture.scia(&words).ok();
@@ -1401,28 +1536,230 @@ fn a_link_out_of_the_workspace_is_never_written_through() {
     assert_eq!(fixture.digests(), digests);
 }
 
+/// A function that `count` files use, one use in each.
+fn widely_used(workspace: &Path, count: usize) {
+    let many = workspace.join("src/many");
+    std::fs::create_dir(&many).unwrap();
+    let mut modules = "pub fn widely_used() -> u32 {\n    1\n}\n".to_owned();
+    for number in 0..count {
+        modules.push_str(&format!("pub mod m{number};\n"));
+        let user = "pub fn user() -> u32 {\n    super::widely_used()\n}\n";
+        std::fs::write(many.join(format!("m{number}.rs")), user).unwrap();
+    }
+    std::fs::write(workspace.join("src/many.rs"), modules).unwrap();
+    let library = workspace.join("src/lib.rs");
+    let text = std::fs::read_to_string(&library).unwrap();
+    std::fs::write(library, format!("{text}pub mod many;\n")).unwrap();
+}
+
+/// How many files of `widely_used` hold `text`.
+fn users_with(fixture: &Fixture, text: &str) -> usize {
+    let users = std::fs::read_dir(fixture.workspace().join("src/many")).unwrap();
+    users
+        .map(|user| std::fs::read_to_string(user.unwrap().path()).unwrap())
+        .filter(|user| user.contains(text))
+        .count()
+}
+
+#[test]
+fn an_apply_writes_every_file_however_short_the_time_limit() {
+    let fixture = Fixture::cold_with(|workspace| widely_used(workspace, 60));
+    let preview = fixture.rename(&["widely_used", "renamed"]).ok();
+    let started = Instant::now();
+    let applied = fixture
+        .scia(&["apply", id(&preview), "--timeout", "100ms"])
+        .ok();
+    // Else the limit and its two seconds of grace were never in the way, and this proves nothing: use more files.
+    assert!(started.elapsed() > Duration::from_millis(2500));
+    assert_eq!(applied["result"]["outcome"], "applied");
+    assert_eq!(users_with(&fixture, "super::renamed()"), 60);
+    assert!(fixture.text("src/many.rs").contains("fn renamed()"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_answer_that_cannot_be_written_is_not_lost_in_silence() {
+    let fixture = Fixture::cold();
+    let locator = fixture.locator("UserService/create", SERVICE);
+    let replace = ["replace", "--locator", &locator, "--stdin"];
+    let full = |arguments: &[&str]| {
+        let mut scia = fixture.command(&fixture.workspace(), arguments);
+        let full = std::fs::File::options().write(true).open("/dev/full");
+        let mut scia = scia.stdout(full.unwrap()).spawn().unwrap();
+        let _ = scia.stdin.take().unwrap().write_all(NEW_CREATE.as_bytes());
+        let output = scia.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(8), "{arguments:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(stderr.contains("the answer was lost"), "{stderr}");
+        stderr
+    };
+    assert!(!full(&["version"]).contains("prv_"));
+    let lost = full(&replace);
+    let record = fixture.previews().remove(0);
+    let preview = record.file_stem().unwrap().to_str().unwrap();
+    assert!(lost.contains(preview), "{lost}");
+    assert!(full(&["apply", preview]).contains(preview));
+    assert!(fixture.text(SERVICE).contains(NEW_CREATE));
+    // A refused apply has no receipt to name, but the caller still has to know which one it was.
+    let unknown = format!("prv_{}", "0".repeat(32));
+    assert!(full(&["apply", &unknown]).contains(&unknown));
+
+    // Nobody reads a closed pipe, so there is nobody to tell.
+    let locator = fixture.locator("UserService/create", SERVICE);
+    let replace = ["replace", "--locator", &locator, "--stdin"];
+    let mut scia = fixture.command(&fixture.workspace(), &replace);
+    let mut scia = scia.spawn().unwrap();
+    drop(scia.stdout.take());
+    drop(scia.stdin.take());
+    let output = scia.wait_with_output().unwrap();
+    assert_eq!((output.status.code(), output.stderr), (Some(2), vec![]));
+}
+
+/// Starts the apply, and kills it as soon as `reached` holds.
+fn kill_apply(fixture: &Fixture, preview: &Value, reached: impl Fn() -> bool) {
+    let mut apply = fixture.command(&fixture.workspace(), &["apply", id(preview)]);
+    let mut apply = apply.spawn().unwrap();
+    while !reached() {
+        assert!(apply.try_wait().unwrap().is_none(), "the apply has ended");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    apply.kill().unwrap();
+    let ended = apply.wait().unwrap();
+    assert_eq!(
+        ended.code(),
+        None,
+        "the apply has ended before it was killed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_apply_killed_before_it_wrote_needs_only_a_new_preview() {
+    let fixture = Fixture::cold();
+    let digests = fixture.digests();
+    let locator = fixture.locator("UserService/create", SERVICE);
+    let replace = ["replace", "--locator", &locator];
+    let preview = fixture.edit(&replace, NEW_CREATE).ok();
+    // The backend reads the journals after it has reserved the preview, and waits at this one.
+    let journals = fixture.path("state/lspctl/mutation-v1/transactions");
+    let journal = journals.join(format!("txn_{}.json", "0".repeat(32)));
+    pipe(&journal);
+    let record = fixture.previews().remove(0);
+    let reserved = || std::fs::read_to_string(&record).unwrap();
+    kill_apply(&fixture, &preview, || {
+        reserved().contains("\"reserved\":true")
+    });
+    std::fs::remove_file(&journal).unwrap();
+
+    let error = fixture.scia(&["apply", id(&preview)]);
+    let error = error.refused(5, "mutation_refused");
+    assert_eq!(error["backend"]["code"], "application_busy");
+    assert_eq!(error["retry"], "after_change");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains(&format!("scia receipt show {}", id(&preview))));
+    assert!(
+        message.ends_with("nothing was written: make a new preview"),
+        "{message}"
+    );
+    fixture
+        .scia(&["receipt", "show", id(&preview)])
+        .refused(5, "backend_blocked");
+    let recovery = fixture.scia(&["recovery", "status"]).ok();
+    assert_eq!(
+        recovery["result"],
+        json!({"required": false, "transactions": []})
+    );
+    assert_eq!(fixture.digests(), digests);
+    fixture.apply(&fixture.edit(&replace, NEW_CREATE).ok());
+}
+
+#[test]
+fn an_apply_killed_while_it_wrote_can_be_settled_as_it_advises() {
+    let fixture = Fixture::cold_with(|workspace| widely_used(workspace, 60));
+    let preview = fixture.rename(&["widely_used", "renamed"]).ok();
+    kill_apply(&fixture, &preview, || users_with(&fixture, "renamed") >= 3);
+    let written = users_with(&fixture, "renamed");
+    assert!(written < 60);
+    // The backend takes a file back only when it is the one it wrote. After a kill in the middle of one it does not
+    // know; an edit makes that certain.
+    let many = fixture.workspace().join("src/many");
+    let user = std::fs::read_dir(&many)
+        .unwrap()
+        .map(|user| user.unwrap().path())
+        .find(|user| std::fs::read_to_string(user).unwrap().contains("renamed"));
+    std::fs::write(user.unwrap(), "// mine\n").unwrap();
+
+    let locator = fixture.locator("before", "edited.rs");
+    let replace = ["replace", "--locator", &locator];
+    let later = fixture.edit(&replace, "fn after() {}").ok();
+    let error = fixture.scia(&["apply", id(&later)]);
+    let error = error.refused(6, "recovery_required");
+    let status = fixture.scia(&["recovery", "status"]).ok()["result"].take();
+    assert_eq!(status["required"], true);
+    let transaction = status["transactions"][0]["transactionId"].as_str().unwrap();
+    let digest = status["transactions"][0]["manifestDigest"]
+        .as_str()
+        .unwrap();
+    for (text, transaction, digest) in [
+        (&error["message"], "TRANSACTION_ID", "DIGEST"),
+        (&status["next"], transaction, digest),
+    ] {
+        let text = text.as_str().unwrap();
+        for action in ["rollback", "accept-current"] {
+            let command = format!(
+                "`scia backend recovery {action} {transaction} --manifest-digest {digest}`"
+            );
+            assert!(text.contains(&command), "{text}");
+        }
+        assert!(text.contains("the user decides"), "{text}");
+    }
+
+    let settle = |action| {
+        let words = ["backend", "recovery", action, transaction];
+        let ran = fixture.scia(&[&words[..], &["--manifest-digest", digest]].concat());
+        let answer: Value = serde_json::from_str(ran.stdout()).unwrap();
+        (answer, String::from_utf8(ran.output.stderr).unwrap())
+    };
+    let (refused, advice) = settle("rollback");
+    assert_eq!(refused["error"]["code"], "recovery_failed", "{refused}");
+    assert_eq!(advice.lines().count(), 1);
+    assert!(
+        advice.contains("scia backend recovery accept-current"),
+        "{advice}"
+    );
+    let (accepted, advice) = settle("accept-current");
+    assert_eq!((&accepted["ok"], advice.as_str()), (&json!(true), ""));
+
+    let status = fixture.scia(&["recovery", "status"]).ok();
+    assert_eq!(
+        status["result"],
+        json!({"required": false, "transactions": []})
+    );
+    let again = fixture.edit(&replace, "fn after() {}").ok();
+    fixture.apply(&again);
+}
+
 /// The backend waits without a limit for a record that is a pipe, as it would for a disk that does not answer.
 #[cfg(unix)]
 #[test]
-fn an_apply_without_an_answer_has_an_unknown_outcome() {
+fn a_command_that_writes_nothing_ends_at_its_time_limit() {
     let fixture = Fixture::cold();
     let locator = fixture.locator("UserService/create", SERVICE);
     let replace = ["replace", "--locator", &locator];
     let preview = fixture.edit(&replace, NEW_CREATE).ok();
-    let digests = fixture.digests();
     let record = fixture.previews().remove(0);
     std::fs::remove_file(&record).unwrap();
-    let made = Command::new("mkfifo").arg(&record).status().unwrap();
-    assert!(made.success());
-    let error = fixture.scia(&["apply", id(&preview), "--timeout", "500ms"]);
-    let error = error.refused(6, "apply_outcome_unknown");
-    assert_eq!(error["retry"], "never");
-    let message = error["message"].as_str().unwrap();
-    assert!(message.contains(&format!("scia receipt show {}", id(&preview))));
+    pipe(&record);
     fixture
         .scia(&["preview", "show", id(&preview), "--timeout", "500ms"])
         .refused(4, "timeout");
-    assert_eq!(fixture.digests(), digests);
+}
+
+#[cfg(unix)]
+fn pipe(path: &Path) {
+    let made = Command::new("mkfifo").arg(path).status().unwrap();
+    assert!(made.success());
 }
 
 /// `code` of each problem.
@@ -1657,6 +1994,13 @@ fn a_pending_recovery_is_not_ready() {
         (&json!(false), &json!(true))
     );
     assert_eq!(problems(&doctor), ["recovery_required"]);
+    // The backend refuses both recovery commands while the record is there, so naming them would lead nowhere.
+    let status = fixture.scia(&["recovery", "status"]).ok()["result"].take();
+    let next = status["next"].as_str().unwrap();
+    assert!(
+        next.contains("`record`") && !next.contains("rollback"),
+        "{next}"
+    );
 }
 
 #[test]

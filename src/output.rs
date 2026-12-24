@@ -208,17 +208,22 @@ pub struct Report {
     pub text: String,
     pub exit: u8,
     pub on_stderr: bool,
+    /// The receipt or the preview the answer is about, to be named when the answer itself cannot be written.
+    pub record: Option<String>,
 }
 
 impl Report {
     pub fn success(success: Success, format: Format, max_bytes: usize) -> Self {
         let command = success.command;
         let workspace = success.workspace.clone();
+        let ids = ["receiptId", "previewId"].map(|name| success.result[name].as_str());
+        let record = ids.into_iter().flatten().next().map(str::to_owned);
         match fit(success, format, max_bytes) {
             Ok(text) => Self {
                 text,
                 exit: 0,
                 on_stderr: false,
+                record,
             },
             Err(failure) => Self::failure(
                 Some(command),
@@ -258,6 +263,7 @@ impl Report {
             text,
             exit: failure.exit as u8,
             on_stderr: false,
+            record: None,
         }
     }
 }

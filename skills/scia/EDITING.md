@@ -14,11 +14,12 @@ scia insert --before --locator "$LOCATOR" --from-file more.rs
 ```
 
 - `replace` replaces exactly what `read` shows, its doc comments and attributes included. Give the whole definition.
-  Empty text is refused: delete code with an ordinary edit.
-- The line ends of the file are kept, and one line end at the end of your text is dropped. The indentation of the first
-  line may be there or not. Indent the other lines yourself.
+  Delete code with an ordinary edit: `replace` and `insert` both refuse empty text.
+- Your text gets the line ends of the file, and one line end at its end is dropped, as is a BOM. The indentation
+  of the first line may be there or not. Indent the other lines yourself.
 - `insert` adds no blank line: begin the text with one for `--after`, end it with one for `--before`.
-- `shared_line`: other code, such as a comma, stands on the same line. Replace the enclosing definition instead.
+- `shared_line`: other code, such as a comma, stands on the same line. Replace the enclosing definition instead,
+  or use an ordinary edit when there is none.
 - `definition_range_unknown`: the server gives only the place of the name. Use an ordinary edit.
 - Instead of a locator, SYMBOL with `--file` and `--expected-digest` works too, with the digest of the file you read.
 
@@ -29,12 +30,16 @@ scia rename UserService/create register
 scia rename Repository/load fetch --file src/service.rs
 ```
 
-It changes every use the server knows, in all files at once. Text in comments, strings and documentation stays: look for
-it with `rg`. To rename a method of a trait, name the trait's method and not one implementation.
+It changes every use the server knows, in all files at once, and that is never proven to be all of them
+(`completeness` is `unknown`, warning `rename_scope`). What stays: code in macro bodies and behind an inactive `cfg`,
+doc links and doctests, comments and strings, and any file or target added since the server started. After the apply look
+for the old name with `rg -w OLD_NAME`, and build. To rename a method of a trait, name the trait's method and not one
+implementation.
 
 - `incomplete_references`: the server does not know all uses yet. Retry, or raise `--timeout`.
 - `external_references`: the symbol is also used or declared outside the workspace.
-- `rename_refused`: the server says why, for example that the new name is not valid.
+- `rename_refused`: the message says why, for example that the new name is not valid, or that an impl block has no name.
+- Renaming a file or module is not supported.
 
 ## Look, then apply
 
@@ -50,6 +55,8 @@ the edit changes nothing, and there is no preview.
 `apply` writes exactly the preview. It is refused (exit code 5) when a file changed since, or the language server was
 restarted: read the symbol again and make a new preview. Never force an old one by hand.
 
+Let it end by itself: `--timeout` does not bound it, and a killed `apply` leaves some files written and others not.
+
 One edit at a time: after an `apply` every locator of a file it changed is stale.
 
 ## When the outcome is unknown
@@ -62,8 +69,22 @@ scia receipt show prv_0123456789abcdef0123456789abcdef
 scia recovery status
 ```
 
-A receipt with the outcome `applied` means it is done. When `recovery status` says `required: true`, stop and show it
-to the user.
+The same holds when stdout could not be written (exit code 8): the line on stderr, `the answer was lost about prv_…`,
+names the ID to ask for.
+
+A receipt with the outcome `applied` means it is done. When there is no receipt and `required` is `false`, nothing was
+written: make a new preview. The old one may stay reserved for ever (`application_busy`).
+
+When `recovery status` says `required: true`, an apply was interrupted, and every later one here is refused
+(`recovery_required`). Stop, change no file, and show the user the answer with its `next`; they decide. In this order:
+
+1. `scia backend recovery rollback TRANSACTION_ID --manifest-digest DIGEST` puts the old text back.
+2. Only when that is refused with `recovery_failed`, as after a kill in the middle of a file: copy
+   `.lspctl-TRANSACTION_ID` in the workspace if git does not have the old text, then
+   `scia backend recovery accept-current` with the same arguments. It leaves the files as they are, deletes that
+   directory and lets applies work again.
+3. After `accept-current`, put the files that `recovery status` listed right by hand, for example from git. Before it,
+   any change to them makes both commands fail for good.
 
 ## Afterwards
 

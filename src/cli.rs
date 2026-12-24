@@ -36,7 +36,7 @@ pub struct GlobalOptions {
     /// Language server to ask, by its name in the backend's configuration
     #[arg(long, global = true, value_name = "NAME")]
     pub server: Option<String>,
-    /// Time limit of the whole command: 500ms, 30s, 2m
+    /// Time limit of the whole command, except of `apply`: 500ms, 30s, 2m
     #[arg(long, global = true, value_name = "DURATION", default_value = "30s", value_parser = parse_duration)]
     pub timeout: Duration,
     /// One JSON object, or lines for reading
@@ -48,6 +48,14 @@ pub struct GlobalOptions {
     /// Add what the command cost to `meta.timings`
     #[arg(long, global = true)]
     pub timings: bool,
+}
+
+impl Cli {
+    /// `None` for the one command that may be writing source files when the time runs out.
+    pub fn time_limit(&self) -> Option<Duration> {
+        let writes = matches!(self.command, Command::Apply { .. });
+        (!writes).then_some(self.options.timeout)
+    }
 }
 
 impl GlobalOptions {
@@ -232,7 +240,7 @@ pub enum Command {
         #[command(flatten)]
         edit: EditArgs,
     },
-    /// Preview the rename of one symbol in every file that uses it; `scia apply` then writes it
+    /// Preview the rename of one symbol at every use the language server knows; `scia apply` then writes it
     Rename {
         /// The symbol and its new name; with --locator only the new name
         #[arg(required = true, num_args = 1..=2, value_names = ["SYMBOL", "NEW_NAME"])]
@@ -253,6 +261,8 @@ pub enum Command {
         command: PreviewCommand,
     },
     /// Write exactly what a preview shows; a second apply of the same ID writes nothing
+    ///
+    /// --timeout does not bound it: ended in the middle, it would leave some files written and others not.
     Apply {
         /// The `previewId` of a preview
         id: String,
@@ -430,6 +440,7 @@ pub fn parse(arguments: &[OsString]) -> Parsed {
             text,
             exit: 0,
             on_stderr: false,
+            record: None,
         });
     }
     let failure = Failure::new("invalid_arguments", Exit::Input, complaint(&text));

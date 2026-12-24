@@ -27,6 +27,7 @@ const MAX_REFERENCES: usize = 1000;
 /// `command` is one of those that change files or show such changes.
 pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Failure> {
     let mut warnings = Vec::new();
+    let mut completeness = Completeness::Complete;
     let result = match command {
         Command::Replace(edit) => range(session, edit, Place::Instead)?,
         Command::Insert { side, edit } if side.before => range(session, edit, Place::Before)?,
@@ -38,6 +39,8 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
             locator,
         } => {
             let target = rename_target(session, names, file.as_deref(), *kind, locator.as_ref())?;
+            completeness = Completeness::Unknown;
+            warnings.push(rename_scope(target.symbol.name()));
             rename(session, &target, names.last().map_or("", String::as_str))?
         }
         Command::Preview {
@@ -83,12 +86,13 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
             return Err(Failure::new("internal_error", Exit::Internal, message));
         }
     };
-    let mut meta = session.meta(Completeness::Complete);
+    let mut meta = session.meta(completeness);
     meta.warnings.extend(warnings);
     Ok((result, meta))
 }
 
-/// What the watchdog reports for a command that gave no answer: of an apply nobody knows whether it has written.
+/// What is reported for a command that gave no answer: of an apply whose thread died nobody knows whether it has
+/// written.
 pub fn interrupted(command: &Command, failure: Failure) -> Failure {
     match command {
         Command::Apply { id } => Failure {
@@ -117,7 +121,9 @@ fn range(session: &mut Session, edit: &EditArgs, place: Place) -> Result<Value, 
     if symbol.precision != Precision::Definition {
         return Err(range_unknown(symbol));
     }
-    let (range, new_text) = change(file.snapshot.text(), &symbol.range, &input, place)?;
+    let source = file.snapshot.text();
+    let enclosed = symbol.depth() > 0;
+    let (range, new_text) = change(source, &symbol.range, &input, place, enclosed)?;
     let edit = range_edit(file, range, new_text);
     let expected = [ExpectedTarget {
         path: file.file.clone().into(),
@@ -187,12 +193,14 @@ fn edit_target(session: &mut Session, edit: &EditArgs) -> Result<Target, Failure
     Ok(target)
 }
 
-/// The bytes to replace, and what to put there. `definition` starts after the indentation of its first line.
+/// The bytes to replace, and what to put there. `definition` starts after the indentation of its first line, and is
+/// `enclosed` when it stands in another one.
 fn change(
     source: &str,
     definition: &Range<usize>,
     input: &str,
     place: Place,
+    enclosed: bool,
 ) -> Result<(Range<usize>, String), Failure> {
     let before = source[..definition.start]
         .rsplit('\n')
@@ -205,8 +213,11 @@ fn change(
         .unwrap_or_default();
     let line_end = line_end(source, definition.start);
     let text = with_line_ends(input, line_end);
-    if place == Place::Instead && text.trim().is_empty() {
-        let message = "the new text is empty, and deleting a definition is not supported";
+    if text.trim().is_empty() {
+        let message = match place {
+            Place::Instead => "the new text is empty, and deleting a definition is not supported",
+            Place::Before | Place::After => "the new text is empty: there is nothing to insert",
+        };
         return Err(Failure::new("invalid_input", Exit::Input, message));
     }
     // Only an indentation may be dropped, never the text of other code on that line.
@@ -218,12 +229,12 @@ fn change(
     };
     match place {
         Place::Instead => Ok((definition.clone(), unindented.to_owned())),
-        Place::Before if !indented => Err(shared_line("before", before)),
+        Place::Before if !indented => Err(shared_line("before", before, enclosed)),
         Place::Before => {
             let at = definition.start;
             Ok((at..at, format!("{unindented}{line_end}{before}")))
         }
-        Place::After if !after.trim().is_empty() => Err(shared_line("after", after)),
+        Place::After if !after.trim().is_empty() => Err(shared_line("after", after, enclosed)),
         Place::After => {
             let at = definition.end;
             Ok((at..at, format!("{line_end}{text}")))
@@ -231,10 +242,15 @@ fn change(
     }
 }
 
-fn shared_line(side: &str, code: &str) -> Failure {
+fn shared_line(side: &str, code: &str, enclosed: bool) -> Failure {
+    let advice = if enclosed {
+        "replace the enclosing definition"
+    } else {
+        "use an ordinary edit"
+    };
     let shown: String = code.trim().chars().take(40).collect();
     let message = format!(
-        "`{shown}` stands {side} the definition on the same line, and an insertion there would break it; replace the enclosing definition instead"
+        "`{shown}` stands {side} the definition on the same line, and an insertion there would break it; {advice} instead"
     );
     Failure::new("shared_line", Exit::Conflict, message)
 }
@@ -250,17 +266,15 @@ fn line_end(source: &str, at: usize) -> &'static str {
     }
 }
 
-/// Without one line end at its end, because the range of a definition has none.
+/// Without a BOM, which only the start of a file has, and without one line end at its end, because the range of a
+/// definition has none.
 fn with_line_ends(input: &str, line_end: &str) -> String {
-    let text = input
+    let text = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let text = text
         .strip_suffix("\r\n")
-        .or_else(|| input.strip_suffix('\n'))
-        .unwrap_or(input);
-    if line_end == "\r\n" {
-        text.replace("\r\n", "\n").replace('\n', "\r\n")
-    } else {
-        text.to_owned()
-    }
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text);
+    text.replace("\r\n", "\n").replace('\n', line_end)
 }
 
 fn range_edit(file: &SourceFile, range: Range<usize>, new_text: String) -> Value {
@@ -293,7 +307,24 @@ fn rename_target(
     }
 }
 
+fn rename_scope(name: &str) -> Warning {
+    let message = format!(
+        "the server renames only what it has loaded: not code in macro bodies, behind an inactive cfg, in doc links and doctests, in strings, or in a file or target added since it started; after the apply check with `rg -w {name}` and the project's build"
+    );
+    Warning {
+        code: "rename_scope",
+        message,
+    }
+}
+
 fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Value, Failure> {
+    if target.symbol.is_impl_block() {
+        let message = format!(
+            "{} is an impl block and has no name of its own: name the type instead",
+            target.symbol.qualified()
+        );
+        return Err(Failure::new("rename_refused", Exit::Conflict, message));
+    }
     let source = &target.file;
     let place = source
         .snapshot
@@ -638,10 +669,35 @@ fn recovery(session: &Session, status: &Value) -> Result<Value, Failure> {
         }
         transactions.push(shown);
     }
-    Ok(json!({
-        "required": required.ok_or_else(|| malformed_answer("required"))?,
-        "transactions": transactions,
-    }))
+    let required = required.ok_or_else(|| malformed_answer("required"))?;
+    let mut answer = json!({"required": required, "transactions": transactions});
+    if required {
+        answer["next"] = json!(recovery_next(&transactions));
+    }
+    Ok(answer)
+}
+
+fn recovery_next(transactions: &[Value]) -> String {
+    // Both commands are refused while there is a single record that cannot be read.
+    if transactions.iter().any(|shown| shown["kind"] != "valid") {
+        return UNREADABLE_RECORD.to_owned();
+    }
+    let first = transactions.first().unwrap_or(&Value::Null);
+    let value = |name: &str, unknown| first[name].as_str().unwrap_or(unknown).to_owned();
+    recovery_advice(
+        &value("transactionId", "TRANSACTION_ID"),
+        &value("manifestDigest", "DIGEST"),
+    )
+}
+
+const UNREADABLE_RECORD: &str = "The file that `scia recovery status` names under `record` should tell of an interrupted apply, but cannot be read. No apply and no recovery command works while it is there. Show this to the user: the user decides whether to move that file away, after a look at what the apply left behind.";
+
+/// The way out after an apply that was interrupted. The order matters: the backend takes neither command once a file is
+/// no longer as `recovery status` has recorded it.
+pub fn recovery_advice(transaction: &str, digest: &str) -> String {
+    format!(
+        "Show this to the user: the user decides. Change none of the files before it is settled, or both commands are refused. `scia backend recovery rollback {transaction} --manifest-digest {digest}` puts the old text back. When it is refused with `recovery_failed`, as after a kill in the middle of a file, `scia backend recovery accept-current {transaction} --manifest-digest {digest}` leaves the files as they are and lets applies work again; only then put the files that `scia recovery status` lists right by hand, for example from git. It also deletes `.lspctl-{transaction}` in the workspace, which holds their old text: copy that first when git does not have it."
+    )
 }
 
 /// `{file, digest?}` of each entry; a file that is not there has no digest.
@@ -725,7 +781,9 @@ fn unknown_outcome(id: &str, reason: &str, backend: Option<Value>) -> Failure {
 }
 
 fn what_happened(id: &str) -> String {
-    format!("run `scia receipt show {id}`, then `scia recovery status`")
+    format!(
+        "run `scia receipt show {id}`, then `scia recovery status`; if neither shows the apply, nothing was written: make a new preview"
+    )
 }
 
 /// The failure in scia's terms, with what to do next.
@@ -738,12 +796,25 @@ fn advised(failure: lspctl::Failure) -> Failure {
     if failure.code == "source_changed" {
         failure.retry = "safe";
     }
+    if backend_code(&failure) == Some("application_busy") {
+        // The backend calls it safe, but a preview stays reserved for ever when its apply was killed.
+        failure.retry = "after_change";
+    }
     failure
+}
+
+/// Whether the edit holds operations on whole files.
+fn has_unsupported(data: &Value) -> bool {
+    let unsupported = data["unsupported"].as_array();
+    unsupported.is_some_and(|operations| !operations.is_empty())
 }
 
 fn advice(failure: &lspctl::Failure) -> Option<String> {
     let named = |name: &str| failure.data[name].as_str();
     let advice = match failure.code.as_str() {
+        "unexpected_target" if has_unsupported(&failure.data) => {
+            "Nothing was written. The server wants to rename, create or delete a file with it, and renaming a file or module is not supported: use ordinary edits."
+        }
         "unexpected_target" => {
             "Nothing was written. Files under `changed` were edited meanwhile: run the command again. Files under `unexpected` were not among the references: when this is an implementation, rename the method where its trait or interface declares it; else use `scia replace`."
         }
@@ -778,15 +849,23 @@ fn advice(failure: &lspctl::Failure) -> Option<String> {
             });
         }
         "application_busy" => {
-            "Another apply of this preview is running or was interrupted: run `scia receipt show` with this ID, then `scia recovery status`."
+            let id = named("previewId").unwrap_or("ID");
+            return Some(format!(
+                "Another apply of this preview is running or was interrupted: {}",
+                what_happened(id)
+            ));
         }
         "application_cancelled" | "workspace_lock_timeout" => {
             "Nothing was written; the same preview can be applied again."
         }
         "rolled_back" => "Every file is as it was before: make a new preview.",
-        "recovery_required" | "recovery_evidence_invalid" => {
-            "Run `scia recovery status`, then `scia backend recovery rollback TRANSACTION_ID --manifest-digest DIGEST` with the values it shows."
+        "recovery_required" => {
+            return Some(format!(
+                "Run `scia recovery status` for the values. {}",
+                recovery_advice("TRANSACTION_ID", "DIGEST")
+            ));
         }
+        "recovery_evidence_invalid" => UNREADABLE_RECORD,
         "document_changed_during_query" | "document_changed_while_reading" | "content_modified" => {
             "Nothing was written; run the command again."
         }
@@ -805,7 +884,7 @@ mod tests {
         let end = marked.find(']').unwrap() - 1;
         let mut source = marked.replace(['[', ']'], "");
         let (range, text) =
-            change(&source, &(start..end), input, place).map_err(|failure| failure.code)?;
+            change(&source, &(start..end), input, place, true).map_err(|failure| failure.code)?;
         source.replace_range(range, &text);
         Ok(source)
     }
@@ -821,6 +900,14 @@ mod tests {
             // CRLF is taken over, and not doubled.
             ("a\r\n[f]\r\n", "g\nh\n", Instead, "a\r\ng\r\nh\r\n"),
             ("a\r\n[f]\r\n", "g\r\nh", Instead, "a\r\ng\r\nh\r\n"),
+            // And taken out where the file has none.
+            ("a\n[f]\n", "g\r\nh\r\n", Instead, "a\ng\nh\n"),
+            ("a\n[f]\n", "g\r\nh\r\n", Before, "a\ng\nh\nf\n"),
+            ("a\n[f]\n", "g\r\nh\r\n", After, "a\nf\ng\nh\n"),
+            // A BOM is the file's alone, and does not hide the indentation.
+            ("  [f]\n", "\u{feff}  g\n", Instead, "  g\n"),
+            ("\u{feff}[f]\n", "\u{feff}g\n", Before, "\u{feff}g\nf\n"),
+            ("[f]\n", "\u{feff}g\n", After, "f\ng\n"),
             // In a mixed file the definition's first line decides, and on the last line the file's first.
             ("a\r\n[f\n]\r\n", "g\nh", Instead, "a\r\ng\nh\r\n"),
             ("a\n[f\r\n}]\n", "g\nh", Instead, "a\ng\r\nh\n"),
@@ -846,8 +933,10 @@ mod tests {
                 "{case}"
             );
         }
-        for input in ["", "\n", " \r\n"] {
-            assert_eq!(changed("[f]", input, Instead), Err("invalid_input"));
+        for input in ["", "\n", " \r\n", "\u{feff}\n"] {
+            for place in [Instead, Before, After] {
+                assert_eq!(changed("[f]", input, place), Err("invalid_input"));
+            }
         }
     }
 
@@ -872,6 +961,20 @@ mod tests {
                 "{source:?}"
             );
             assert!(!shared(Instead), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn a_shared_line_is_left_to_the_enclosing_definition_or_to_an_ordinary_edit() {
+        for (enclosed, advice) in [
+            (true, "replace the enclosing definition instead"),
+            (false, "use an ordinary edit instead"),
+        ] {
+            for place in [Place::Before, Place::After] {
+                let failure = change("a; f; b", &(3..4), "g", place, enclosed).unwrap_err();
+                assert_eq!(failure.code, "shared_line");
+                assert!(failure.message.ends_with(advice), "{}", failure.message);
+            }
         }
     }
 
@@ -945,9 +1048,10 @@ mod tests {
 
     #[test]
     fn only_an_apply_without_an_answer_has_an_unknown_outcome() {
+        let died = || Failure::new("internal_error", Exit::Internal, "m");
         let timeout = || Failure::new("timeout", Exit::Unavailable, "m");
         let id = "prv_1".to_owned();
-        let apply = interrupted(&Command::Apply { id: id.clone() }, timeout());
+        let apply = interrupted(&Command::Apply { id: id.clone() }, died());
         assert_eq!(
             (apply.code, apply.exit),
             ("apply_outcome_unknown", Exit::Recovery)
