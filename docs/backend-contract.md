@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `fa2ed6c279cfad6d3c4d55e559402340c6def6ef` (lspctl 0.1.5, as a library).
+Pinned revision: `b357e430655d63c9c9161a6ad1938d8296e30aeb` (lspctl 0.1.5, as a library).
 
 ## Relied on, not checked
 
