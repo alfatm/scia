@@ -70,7 +70,7 @@ could also start an Owner, so `scia doctor` finds this problem with `--start` on
 |---|---|
 | Exit codes differ from lspctl's | an agent decides by them what to do next: 3 is "name the symbol better", so blocked configuration and trust move to 5, and start failures and timeouts to 4. lspctl's own category and code stay in `error.backend` |
 | `capability_unavailable` keeps the backend's name | `inspect` gives the code as the reason of an `unsupported` part |
-| `refs`, `definition` and the like are never `complete` | a server knows the code it has loaded, not every use there is |
+| `refs`, `definition` and the like are never `complete`, and neither is `rename` | a server knows the code it has loaded, not every use there is |
 | A backend `retry` of `unsafe` becomes `never` | scia's callers get three values, and an unsafe retry is not one to make unattended |
 | Backend `data` over 4 KiB loses the copies of the edit and the record, then the ends of its lists, then everything; `omittedBytes` counts what is gone | some failures carry the server's whole answer, but the files a refusal names must reach the caller |
 | An answer that names a preview or a receipt is never refused for its size | the refusal would hide a write that has happened |

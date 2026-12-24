@@ -1255,6 +1255,14 @@ fn a_rename_reaches_every_file_that_uses_the_symbol() {
     let preview = fixture.rename(&rename).ok();
     assert_eq!(fixture.digests(), before);
     assert_eq!(fixture.previews().len(), 1);
+    // The server renames only what it has loaded, so the list may be short; what the preview itself holds is known.
+    let meta = &preview["meta"];
+    assert_eq!(meta["completeness"], "unknown");
+    assert_eq!(meta["warnings"][0]["code"], "rename_scope");
+    let warning = meta["warnings"][0]["message"].as_str().unwrap();
+    assert!(warning.contains("`rg -w create`"), "{warning}");
+    let shown = fixture.scia(&["preview", "show", id(&preview)]).ok();
+    assert_eq!(shown["meta"]["completeness"], "complete");
     fixture.apply(&preview);
     let service = fixture_text(SERVICE).replace("create(&mut self, name", "enrol(&mut self, name");
     let api = fixture_text("src/api.rs").replace("service.create", "service.enrol");
@@ -1326,8 +1334,11 @@ fn a_long_diff_is_cut_and_shown_whole_by_the_command_it_names() {
     assert!(cut.stdout().len() <= 1024);
     let cut = cut.ok();
     assert_eq!(cut["result"]["diffTruncated"], true);
-    let warning = &cut["meta"]["warnings"][0];
-    assert_eq!(warning["code"], "diff_truncated");
+    let warnings = cut["meta"]["warnings"].as_array().unwrap();
+    let warning = warnings
+        .iter()
+        .find(|warning| warning["code"] == "diff_truncated")
+        .unwrap();
     let command = warning["message"].as_str().unwrap().split('`').nth(1);
     let words: Vec<&str> = command.unwrap().split(' ').skip(1).collect();
     let whole = fixture.scia(&words).ok();

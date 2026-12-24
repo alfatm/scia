@@ -49,7 +49,7 @@ $ scia apply prv_…
 | Command | What it does |
 |---|---|
 | `replace`, `insert --before`, `insert --after` | need the locator, or the symbol, `--file` and `--expected-digest`; refused when the file is no longer the one that was read |
-| `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged |
+| `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server has loaded, not macro bodies, inactive `cfg`, doc links or strings, and says so (`rename_scope`) |
 | `preview show ID`, `preview discard ID` | show the diff and why it can no longer be applied; drop it |
 | `apply ID` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing |
 | `receipt show ID`, `recovery status` | tell what an apply did, and which one was interrupted |

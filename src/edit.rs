@@ -27,6 +27,7 @@ const MAX_REFERENCES: usize = 1000;
 /// `command` is one of those that change files or show such changes.
 pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Failure> {
     let mut warnings = Vec::new();
+    let mut completeness = Completeness::Complete;
     let result = match command {
         Command::Replace(edit) => range(session, edit, Place::Instead)?,
         Command::Insert { side, edit } if side.before => range(session, edit, Place::Before)?,
@@ -38,6 +39,8 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
             locator,
         } => {
             let target = rename_target(session, names, file.as_deref(), *kind, locator.as_ref())?;
+            completeness = Completeness::Unknown;
+            warnings.push(rename_scope(target.symbol.name()));
             rename(session, &target, names.last().map_or("", String::as_str))?
         }
         Command::Preview {
@@ -83,7 +86,7 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
             return Err(Failure::new("internal_error", Exit::Internal, message));
         }
     };
-    let mut meta = session.meta(Completeness::Complete);
+    let mut meta = session.meta(completeness);
     meta.warnings.extend(warnings);
     Ok((result, meta))
 }
@@ -291,6 +294,16 @@ fn rename_target(
             let message = "use rename SYMBOL NEW_NAME, or rename --locator JSON NEW_NAME";
             Err(Failure::new("invalid_arguments", Exit::Input, message))
         }
+    }
+}
+
+fn rename_scope(name: &str) -> Warning {
+    let message = format!(
+        "the server renames only what it has loaded: not code in macro bodies, behind an inactive cfg, in doc links and doctests, in strings, or in a file or target added since it started; after the apply check with `rg -w {name}` and the project's build"
+    );
+    Warning {
+        code: "rename_scope",
+        message,
     }
 }
 

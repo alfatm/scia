@@ -29,8 +29,11 @@ scia rename UserService/create register
 scia rename Repository/load fetch --file src/service.rs
 ```
 
-It changes every use the server knows, in all files at once. Text in comments, strings and documentation stays: look for
-it with `rg`. To rename a method of a trait, name the trait's method and not one implementation.
+It changes every use the server knows, in all files at once, and that is never proven to be all of them
+(`completeness` is `unknown`, warning `rename_scope`). What stays: code in macro bodies and behind an inactive `cfg`,
+doc links and doctests, comments and strings, and any file or target added since the server started. After the apply look
+for the old name with `rg -w OLD_NAME`, and build. To rename a method of a trait, name the trait's method and not one
+implementation.
 
 - `incomplete_references`: the server does not know all uses yet. Retry, or raise `--timeout`.
 - `external_references`: the symbol is also used or declared outside the workspace.

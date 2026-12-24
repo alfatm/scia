@@ -240,7 +240,7 @@ pub enum Command {
         #[command(flatten)]
         edit: EditArgs,
     },
-    /// Preview the rename of one symbol in every file that uses it; `scia apply` then writes it
+    /// Preview the rename of one symbol at every use the language server knows; `scia apply` then writes it
     Rename {
         /// The symbol and its new name; with --locator only the new name
         #[arg(required = true, num_args = 1..=2, value_names = ["SYMBOL", "NEW_NAME"])]
