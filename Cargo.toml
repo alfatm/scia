@@ -11,3 +11,10 @@ keywords = ["lsp", "agent", "mcp", "code-intelligence", "language-server"]
 categories = ["development-tools"]
 
 [dependencies]
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[dev-dependencies]
+tempfile = "3"
