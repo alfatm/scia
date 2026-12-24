@@ -1,0 +1,513 @@
+//! The binary against a real rust-analyzer.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+/// The workspace and its one Owner, shared by the tests that run at the same time; the last one to finish stops it.
+static SHARED: Mutex<Weak<Fixture>> = Mutex::new(Weak::new());
+
+struct Fixture {
+    directory: TempDir,
+    /// The answer of the very first command, which had to start the server.
+    first: Value,
+}
+
+struct Ran {
+    output: Output,
+}
+
+impl Ran {
+    fn exit(&self) -> i32 {
+        self.output.status.code().expect("scia was killed")
+    }
+
+    fn stdout(&self) -> &str {
+        std::str::from_utf8(&self.output.stdout).unwrap()
+    }
+
+    /// The one JSON line on stdout, with nothing on stderr.
+    fn json(&self) -> Value {
+        let stderr = String::from_utf8_lossy(&self.output.stderr);
+        assert_eq!(stderr, "", "stdout: {}", self.stdout());
+        assert_eq!(self.stdout().matches('\n').count(), 1);
+        serde_json::from_str(self.stdout()).unwrap()
+    }
+
+    #[track_caller]
+    fn ok(&self) -> Value {
+        let envelope = self.json();
+        assert_eq!(
+            (self.exit(), &envelope["ok"]),
+            (0, &json!(true)),
+            "{envelope}"
+        );
+        envelope
+    }
+
+    #[track_caller]
+    fn refused(&self, exit: i32, code: &str) -> Value {
+        let mut envelope = self.json();
+        assert_eq!(
+            (self.exit(), &envelope["error"]["code"]),
+            (exit, &json!(code)),
+            "{envelope}"
+        );
+        envelope["error"].take()
+    }
+}
+
+impl Fixture {
+    fn shared() -> Arc<Self> {
+        // A test that failed while it held the lock left nothing half done in the Weak.
+        let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+        let running = shared.upgrade();
+        running.unwrap_or_else(|| {
+            let fixture = Arc::new(Self::start());
+            *shared = Arc::downgrade(&fixture);
+            fixture
+        })
+    }
+
+    fn start() -> Self {
+        let mut fixture = Self {
+            directory: tempfile::tempdir().unwrap(),
+            first: Value::Null,
+        };
+        let workspace = fixture.workspace();
+        copy(&source(), &workspace);
+        std::fs::write(workspace.join("edited.rs"), "fn before() {}\n").unwrap();
+        std::fs::write(fixture.path("outside.rs"), "fn outside() {}\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(fixture.path("outside.rs"), workspace.join("link.rs")).unwrap();
+        let git = Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(&workspace)
+            .status()
+            .unwrap();
+        assert!(git.success());
+
+        std::fs::create_dir_all(fixture.path("config/lspctl")).unwrap();
+        std::fs::create_dir_all(fixture.path("state")).unwrap();
+        let config = format!(
+            "version = 1\n\
+             default_server = \"rust\"\n\
+             routes = [{{ server = \"rust\", language_id = \"rust\", extensions = [\".rs\"] }}]\n\
+             [servers.rust]\n\
+             executable = {}\n",
+            json!(rust_analyzer())
+        );
+        std::fs::write(fixture.path("config/lspctl/config.toml"), config).unwrap();
+        fixture.first = fixture.scia(&["find", "create"]).ok();
+        fixture
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    fn workspace(&self) -> PathBuf {
+        self.path("workspace")
+    }
+
+    fn scia(&self, arguments: &[&str]) -> Ran {
+        self.scia_in(&self.workspace(), arguments)
+    }
+
+    fn scia_in(&self, directory: &Path, arguments: &[&str]) -> Ran {
+        let output = Command::new(env!("CARGO_BIN_EXE_scia"))
+            .args(arguments)
+            .current_dir(directory)
+            .env("XDG_CONFIG_HOME", self.path("config"))
+            .env("XDG_STATE_HOME", self.path("state"))
+            .env("PATH", path_without_lspctl())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        Ran { output }
+    }
+
+    /// The list leaves out an Owner that is too busy to reply, so an empty one is asked for again.
+    fn generations(&self) -> Vec<String> {
+        let list = || {
+            let list = self.scia(&["backend", "session", "list", "--workspace", "."]);
+            let sessions = list.ok()["result"].take();
+            let generation =
+                |session: &Value| session["ownerGeneration"].as_str().map(str::to_owned);
+            sessions
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(generation)
+                .collect::<Vec<_>>()
+        };
+        (0..50)
+            .map(|_| list())
+            .find(|generations| !generations.is_empty())
+            .expect("no Owner is running")
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let stopped = self.scia(&["backend", "session", "stop", "--workspace", "."]);
+        if !stopped.output.status.success() {
+            eprintln!("the Owner was not stopped: {}", stopped.stdout());
+        }
+    }
+}
+
+fn source() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-service")
+}
+
+fn fixture_text(file: &str) -> String {
+    std::fs::read_to_string(source().join(file)).unwrap()
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if !entry.file_type().unwrap().is_dir() {
+            std::fs::copy(entry.path(), target).unwrap();
+        } else if entry.file_name() != "target" {
+            copy(&entry.path(), &target);
+        }
+    }
+}
+
+/// The real binary: the backend follows symlinks, and rustup's proxy only works under the proxy's own name.
+fn rust_analyzer() -> String {
+    let asked = [["rustup", "which"], ["mise", "which"]]
+        .iter()
+        .filter_map(|[tool, which]| {
+            Command::new(tool)
+                .args([which, "rust-analyzer"])
+                .output()
+                .ok()
+        })
+        .find(|output| output.status.success());
+    let output = asked.expect(
+        "these tests need rust-analyzer: rustup component add rust-analyzer, or install it with mise",
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Scia must not need the lspctl binary. The toolchain that runs the tests comes first, for rust-analyzer.
+fn path_without_lspctl() -> OsString {
+    let toolchain = Path::new(env!("CARGO")).parent().unwrap().to_owned();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let directories = std::iter::once(toolchain)
+        .chain(std::env::split_paths(&path))
+        .filter(|directory| !directory.join("lspctl").exists());
+    std::env::join_paths(directories).unwrap()
+}
+
+/// `path file:startLine` of each item.
+fn places(items: &Value) -> Vec<String> {
+    items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            format!(
+                "{} {}:{}",
+                item["path"].as_str().unwrap(),
+                item["file"].as_str().unwrap(),
+                item["startLine"]
+            )
+        })
+        .collect()
+}
+
+const BOTH_CREATE: [&str; 2] = [
+    "impl UserService/create src/service.rs:8",
+    "impl OrderService/create src/service.rs:20",
+];
+
+#[test]
+fn the_first_command_on_a_cold_server_gives_the_full_answer() {
+    let fixture = Fixture::shared();
+    assert_eq!(places(&fixture.first["result"]["items"]), BOTH_CREATE);
+    assert_eq!(fixture.first["meta"]["completeness"], "unknown");
+    assert_eq!(fixture.first["meta"]["warnings"], json!([]));
+}
+
+#[test]
+fn later_commands_reuse_the_owner() {
+    let fixture = Fixture::shared();
+    let before = fixture.generations();
+    fixture.scia(&["find", "create"]).ok();
+    fixture.scia(&["outline", "src/api.rs"]).ok();
+    assert_eq!(before.len(), 1);
+    assert_eq!(fixture.generations(), before);
+}
+
+#[test]
+fn find_gives_the_whole_definition_of_an_exact_name() {
+    let fixture = Fixture::shared();
+    let answer = fixture.scia(&["find", "labelled"]).ok();
+    let items = &answer["result"]["items"];
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    let item = &items[0];
+    assert_eq!(item["path"], "labelled");
+    assert_eq!(item["kind"], "function");
+    assert_eq!(
+        (&item["startLine"], &item["endLine"]),
+        (&json!(42), &json!(44))
+    );
+    assert_eq!(
+        (&item["match"], &item["precision"]),
+        (&json!("exact"), &json!("definition"))
+    );
+    assert_eq!(item["locator"]["file"], "src/service.rs");
+}
+
+#[test]
+fn find_keeps_symbols_of_the_same_name_apart() {
+    let fixture = Fixture::shared();
+    let find = |arguments: &[&str]| {
+        let all = [&["find"], arguments].concat();
+        let answer = fixture.scia(&all).ok();
+        (
+            places(&answer["result"]["items"]),
+            answer["meta"]["truncationReason"].clone(),
+        )
+    };
+    let one = |place: &str| (vec![place.to_owned()], Value::Null);
+    assert_eq!(
+        find(&["UserService/create"]).0,
+        [BOTH_CREATE[0], "UserService/created src/service.rs:4"]
+    );
+    assert_eq!(
+        find(&["OrderService/cre", "--kind", "method"]),
+        one(BOTH_CREATE[1])
+    );
+    // The server calls these functions in one answer and methods in the other.
+    assert_eq!(find(&["create", "--kind", "method"]).0, BOTH_CREATE);
+    assert_eq!(find(&["create", "--kind", "function"]).0.len(), 0);
+    assert_eq!(find(&["create", "--scope", "tests"]).0.len(), 0);
+    assert_eq!(
+        find(&["create", "--limit", "1"]),
+        (vec![BOTH_CREATE[0].to_owned()], json!("limit"))
+    );
+}
+
+#[test]
+fn find_in_one_file_is_complete() {
+    let fixture = Fixture::shared();
+    let answer = fixture
+        .scia(&["find", "create", "--file", "src/service.rs"])
+        .ok();
+    assert_eq!(answer["meta"]["completeness"], "complete");
+    let places = places(&answer["result"]["items"]);
+    assert_eq!(places[..2], BOTH_CREATE);
+    assert_eq!(places[2], "UserService/created src/service.rs:4");
+}
+
+#[test]
+fn a_function_is_found_although_a_type_matches_too() {
+    let fixture = Fixture::shared();
+    let answer = fixture.scia(&["find", "re"]).ok();
+    let places = places(&answer["result"]["items"]);
+    assert!(places.contains(&"Repository src/service.rs:26".to_owned()));
+    assert!(
+        places.contains(&"register src/api.rs:3".to_owned()),
+        "{places:?}"
+    );
+}
+
+#[test]
+fn an_ambiguous_name_is_refused_with_its_candidates() {
+    let fixture = Fixture::shared();
+    let error = fixture
+        .scia(&["read", "create"])
+        .refused(3, "ambiguous_symbol");
+    assert_eq!(places(&error["data"]["candidates"]), BOTH_CREATE);
+    assert_eq!(error["data"]["candidatesTruncated"], false);
+    fixture
+        .scia(&["read", "no_such_symbol"])
+        .refused(3, "symbol_not_found");
+}
+
+#[test]
+fn a_type_name_reads_the_struct_alone() {
+    let fixture = Fixture::shared();
+    let result = fixture.scia(&["read", "UserService"]).ok()["result"].take();
+    assert_eq!(result["kind"], "struct");
+    assert!(
+        result["source"]
+            .as_str()
+            .unwrap()
+            .ends_with("created: u32,\n}")
+    );
+}
+
+#[test]
+fn outline_lists_paths_and_depths_in_source_order() {
+    let fixture = Fixture::shared();
+    let outline = |arguments: &[&str]| -> Vec<(String, u64)> {
+        let all = [&["outline", "src/service.rs"], arguments].concat();
+        let answer = fixture.scia(&all).ok();
+        assert_eq!(answer["meta"]["completeness"], "complete");
+        let items = answer["result"]["items"].as_array().unwrap();
+        items
+            .iter()
+            .map(|item| {
+                (
+                    item["path"].as_str().unwrap().to_owned(),
+                    item["depth"].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let all = outline(&[]);
+    let expected = [
+        ("UserService", 1),
+        ("UserService/created", 2),
+        ("impl UserService", 1),
+        ("impl UserService/create", 2),
+    ];
+    assert_eq!(
+        all[..4],
+        expected.map(|(path, depth)| (path.to_owned(), depth))
+    );
+    let top: Vec<_> = all.into_iter().filter(|(_, depth)| *depth == 1).collect();
+    assert_eq!(top.len(), 9);
+    assert_eq!(outline(&["--depth", "1"]), top);
+}
+
+#[test]
+fn read_gives_the_exact_bytes() {
+    let fixture = Fixture::shared();
+    let read = |selector: &str| fixture.scia(&["read", selector]).ok()["result"].take();
+
+    let text = fixture_text("src/service.rs");
+    let start = text.find("pub fn create(&mut self, name").unwrap();
+    let end = start + text[start..].find("\n    }\n").unwrap() + "\n    }".len();
+    let unicode = read("UserService/create");
+    assert_eq!(unicode["source"], text[start..end]);
+    assert_eq!(
+        (&unicode["startLine"], &unicode["endLine"]),
+        (&json!(8), &json!(11))
+    );
+    assert_eq!(unicode["locator"]["startByte"], start);
+    assert_eq!(unicode["locator"]["endByte"], end);
+
+    // The whole file is one function, and its last line has no line end.
+    let crlf = fixture_text("src/crlf.rs");
+    assert_eq!(crlf.matches("\r\n").count(), 3);
+    assert_eq!(read("windows_line")["source"], crlf);
+}
+
+#[test]
+fn a_locator_is_stale_after_an_edit() {
+    let fixture = Fixture::shared();
+    let found = fixture
+        .scia(&["find", "before", "--file", "edited.rs"])
+        .ok();
+    let locator = found["result"]["items"][0]["locator"].to_string();
+    let read = || fixture.scia(&["read", "--locator", &locator]);
+    assert_eq!(read().ok()["result"]["source"], "fn before() {}");
+
+    // The function itself keeps its bytes and its place.
+    let edited = fixture.workspace().join("edited.rs");
+    std::fs::write(edited, "fn before() {}\nfn after() {}\n").unwrap();
+    read().refused(5, "stale_locator");
+
+    let mut elsewhere: Value = serde_json::from_str(&locator).unwrap();
+    elsewhere["workspace"] = json!("/elsewhere");
+    fixture
+        .scia(&["read", "--locator", &elsewhere.to_string()])
+        .refused(5, "workspace_mismatch");
+}
+
+#[test]
+fn files_outside_the_workspace_are_refused() {
+    let fixture = Fixture::shared();
+    let outside = fixture.path("outside.rs");
+    let mut files = vec!["../outside.rs", outside.to_str().unwrap()];
+    if cfg!(unix) {
+        files.push("link.rs");
+    }
+    for file in files {
+        fixture
+            .scia(&["outline", file])
+            .refused(5, "outside_workspace");
+        fixture
+            .scia(&["read", "outside", "--file", file])
+            .refused(5, "outside_workspace");
+    }
+    fixture
+        .scia(&["outline", "src/missing.rs"])
+        .refused(2, "file_not_found");
+}
+
+#[test]
+fn a_file_is_relative_to_the_current_directory_inside_the_workspace_only() {
+    let fixture = Fixture::shared();
+    let workspace = fixture.workspace();
+    let inside = fixture.scia_in(&workspace.join("src"), &["outline", "api.rs"]);
+    assert_eq!(inside.ok()["result"]["file"], "src/api.rs");
+    let root = workspace.to_str().unwrap();
+    let elsewhere = fixture.scia_in(
+        &fixture.path("state"),
+        &["outline", "src/api.rs", "--workspace", root],
+    );
+    assert_eq!(elsewhere.ok()["result"]["file"], "src/api.rs");
+}
+
+#[test]
+fn a_small_budget_gives_a_valid_answer_marked_as_cut() {
+    let fixture = Fixture::shared();
+    let ran = fixture.scia(&["outline", "src/service.rs", "--max-output-bytes", "1024"]);
+    assert!(ran.stdout().len() <= 1024);
+    let answer = ran.ok();
+    assert_eq!(answer["meta"]["truncated"], true);
+    assert_eq!(answer["meta"]["truncationReason"], "max_output_bytes");
+    let kept = answer["result"]["items"].as_array().unwrap().len();
+    assert!((1..16).contains(&kept));
+}
+
+#[test]
+fn compact_answers_are_lines_with_relative_paths() {
+    let fixture = Fixture::shared();
+    let found = fixture.scia(&["find", "create", "--format", "compact"]);
+    assert_eq!(
+        found.stdout(),
+        "impl UserService/create  method  src/service.rs:8-11\n\
+         impl OrderService/create  method  src/service.rs:20-23\n"
+    );
+    let refused = fixture.scia(&["read", "create", "--format", "compact"]);
+    let lines: Vec<&str> = refused.stdout().lines().collect();
+    assert_eq!((refused.exit(), lines.len()), (3, 3));
+    assert!(lines[0].starts_with("error ambiguous_symbol: "));
+    assert_eq!(
+        lines[1],
+        "impl UserService/create  method  src/service.rs:8"
+    );
+}
+
+#[test]
+fn version_needs_no_workspace_and_backend_takes_only_its_groups() {
+    let fixture = Fixture::shared();
+    let outside = fixture.path("state");
+    let version = fixture.scia_in(&outside, &["version"]).ok();
+    assert_eq!(version["result"]["scia"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        version["result"]["backend"]["commit"],
+        "f7843c8d1161fad72733a459ae3324da4604325f"
+    );
+    fixture
+        .scia_in(&outside, &["find", "create"])
+        .refused(2, "workspace_not_found");
+    fixture
+        .scia(&["backend", "apply"])
+        .refused(2, "invalid_arguments");
+}
