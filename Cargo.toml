@@ -1,0 +1,13 @@
+[package]
+name = "scia"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.89"
+description = "Semantic Code Intelligence for Agents: symbol-level code navigation and editing on top of LSP servers"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/alfatm/scia"
+readme = "README.md"
+keywords = ["lsp", "agent", "mcp", "code-intelligence", "language-server"]
+categories = ["development-tools"]
+
+[dependencies]
