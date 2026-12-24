@@ -46,6 +46,17 @@ pub struct Meta {
 }
 
 impl Meta {
+    /// Of an answer that needed no language server.
+    pub fn without_server() -> Self {
+        Self {
+            server: None,
+            completeness: Completeness::Complete,
+            truncated: None,
+            warnings: Vec::new(),
+            timings: None,
+        }
+    }
+
     /// Several reasons are joined with a comma.
     pub fn truncate(&mut self, reason: &str) {
         self.completeness = Completeness::Partial;
@@ -498,6 +509,9 @@ fn success_compact(success: &Success) -> String {
         "hover" => hover(&mut text, result),
         "diagnostics" => diagnostics(&mut text, result),
         "inspect" => inspected(&mut text, result),
+        "doctor" => examined(&mut text, result),
+        "schema" => described(&mut text, result),
+        "skill install" => installed(&mut text, result),
         _ if result["files"].is_array() => {
             let files = result["files"].as_array().map_or(&[][..], Vec::as_slice);
             changes(&mut text, result, files);
@@ -531,6 +545,123 @@ fn symbols(text: &mut String, result: &Value) {
     } else {
         fields(text, "", result);
     }
+}
+
+fn examined(text: &mut String, result: &Value) {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let ready = result["ready"] == true;
+    line(text, if ready { "ready" } else { "not ready" });
+    let sessions = list(&result["sessions"]);
+    for server in list(&result["servers"]) {
+        let name = server["name"].as_str().unwrap_or_default();
+        let mut shown = format!("server {name}");
+        if server["default"] == true {
+            shown.push_str("  default");
+        }
+        for known in [&server["executable"], &server["refusal"]] {
+            if let Some(known) = known.as_str() {
+                shown.push_str("  ");
+                shown.push_str(known);
+            }
+        }
+        for session in sessions
+            .iter()
+            .filter(|session| session["server"] == server["name"])
+        {
+            let state = session["state"].as_str().unwrap_or_default();
+            let indexing = session["indexing"] == true;
+            shown.push_str(&format!(
+                "  {state}{}",
+                if indexing { ", indexing" } else { "" }
+            ));
+        }
+        line(text, &shown);
+    }
+    for problem in list(&result["problems"]) {
+        let field = |name: &str| problem[name].as_str().unwrap_or_default();
+        let head = format!("! {}: {}", field("code"), field("message"));
+        // The text of a configuration file is to be copied as it is.
+        if field("fix").contains('\n') {
+            line(text, &format!("{head}; fix:"));
+            block(text, field("fix"));
+        } else {
+            line(text, &format!("{head}; fix: {}", field("fix")));
+        }
+    }
+    let capabilities = result["capabilities"].as_object();
+    let unsupported: Vec<&str> = capabilities
+        .into_iter()
+        .flatten()
+        .filter(|(_, supported)| **supported == false)
+        .map(|(command, _)| command.as_str())
+        .collect();
+    if !unsupported.is_empty() {
+        let unsupported = unsupported.join(", ");
+        line(
+            text,
+            &format!("! the server does not support: {unsupported}"),
+        );
+    }
+}
+
+fn described(text: &mut String, result: &Value) {
+    let field = |item: &Value, name: &str| item[name].as_str().unwrap_or_default().to_owned();
+    for command in result["commands"].as_array().into_iter().flatten() {
+        let described = format!(
+            "{}  {}",
+            field(command, "name"),
+            field(command, "description")
+        );
+        line(text, &described);
+    }
+    for exit in result["exitCodes"].as_array().into_iter().flatten() {
+        let meaning = format!("exit {}  {}", exit["code"], field(exit, "meaning"));
+        line(text, &meaning);
+    }
+    if result["command"].is_string() {
+        let head = format!(
+            "{}  {}",
+            field(result, "command"),
+            field(result, "description")
+        );
+        line(text, &head);
+    }
+    for argument in result["arguments"].as_array().into_iter().flatten() {
+        let required = argument["required"] == true;
+        let mut shown = format!(
+            "  {}  {}{}",
+            field(argument, "name"),
+            field(argument, "kind"),
+            if required { ", required" } else { "" }
+        );
+        for name in ["values", "default"] {
+            if !argument[name].is_null() {
+                shown.push_str(&format!("  {name} {}", argument[name]));
+            }
+        }
+        line(
+            text,
+            &format!("{shown}  {}", field(argument, "description")),
+        );
+    }
+    for one_of in result["requiresOneOf"].as_array().into_iter().flatten() {
+        line(text, &format!("  requires one of {one_of}"));
+    }
+    for name in ["result", "envelope"] {
+        if !result[name].is_null() {
+            line(text, &format!("{name}  {}", result[name]));
+        }
+    }
+}
+
+fn installed(text: &mut String, result: &Value) {
+    line(text, result["directory"].as_str().unwrap_or_default());
+    for file in result["files"].as_array().into_iter().flatten() {
+        let field = |name: &str| file[name].as_str().unwrap_or_default();
+        line(text, &format!("  {}  {}", field("file"), field("action")));
+    }
+    let next = result["next"].as_str().unwrap_or_default();
+    line(text, &format!("next: {next}"));
 }
 
 /// Text of several lines as it is, closed by a line end.

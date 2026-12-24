@@ -11,10 +11,13 @@
 pub mod backend;
 pub mod cli;
 pub mod commands;
+pub mod doctor;
 pub mod edit;
 pub mod inspect;
 pub mod navigation;
 pub mod output;
 pub mod resolve;
+pub mod schema;
+pub mod skill;
 pub mod symbols;
 pub mod text;

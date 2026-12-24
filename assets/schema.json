@@ -1,0 +1,792 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The answers of scia: `success` and `failure` are the envelopes, a definition named as a command is the `result` of that command.",
+  "$defs": {
+    "success": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {"const": 1},
+        "ok": {"const": true},
+        "command": {"type": "string"},
+        "workspace": {"type": ["string", "null"], "description": "the canonical root"},
+        "result": {"description": "see `scia schema COMMAND`"},
+        "meta": {
+          "type": "object",
+          "properties": {
+            "server": {"type": ["string", "null"]},
+            "completeness": {
+              "enum": ["complete", "partial", "unknown"],
+              "description": "unknown: the server knows only the code it has loaded"
+            },
+            "truncated": {"type": "boolean"},
+            "warnings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
+                "required": ["code", "message"],
+                "additionalProperties": false
+              }
+            },
+            "truncationReason": {"type": "string", "description": "one or more, joined by a comma"},
+            "timings": {
+              "type": "object",
+              "properties": {
+                "backendCalls": {"type": "integer", "minimum": 0},
+                "filesRead": {"type": "integer", "minimum": 0},
+                "waitedForIndexMs": {"type": "integer", "minimum": 0},
+                "elapsedMs": {"type": "integer", "minimum": 0}
+              },
+              "required": ["backendCalls", "filesRead", "waitedForIndexMs", "elapsedMs"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["server", "completeness", "truncated", "warnings"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["schemaVersion", "ok", "command", "workspace", "result", "meta"],
+      "additionalProperties": false
+    },
+    "failure": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {"const": 1},
+        "ok": {"const": false},
+        "command": {"type": ["string", "null"]},
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {"type": "string"},
+            "message": {"type": "string"},
+            "retry": {"enum": ["never", "safe", "after_change"]},
+            "data": {
+              "type": "object",
+              "properties": {
+                "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
+                "candidatesTruncated": {"type": "boolean"},
+                "reason": {"type": "string"},
+                "mismatch": {"type": "string"},
+                "delivery": {"type": "string"},
+                "actualDigest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+                "uri": {"type": "string"},
+                "files": {
+                  "type": ["integer", "array"],
+                  "items": {"type": "string"},
+                  "description": "their number, or their names"
+                },
+                "directory": {"type": "string"}
+              },
+              "additionalProperties": false
+            },
+            "backend": {
+              "type": "object",
+              "properties": {
+                "category": {"type": "string"},
+                "code": {"type": "string"},
+                "stage": {"type": "string"},
+                "delivery": {"type": "string"},
+                "retry": {"type": "string"},
+                "message": {"type": "string"},
+                "data": {}
+              },
+              "required": ["category", "code", "stage", "delivery", "retry", "message", "data"],
+              "additionalProperties": false,
+              "description": "the refusal of the backend as it gave it"
+            }
+          },
+          "required": ["code", "message", "retry"],
+          "additionalProperties": false
+        },
+        "workspace": {"type": "string"}
+      },
+      "required": ["schemaVersion", "ok", "command", "error"],
+      "additionalProperties": false
+    },
+    "sourceLocator": {
+      "type": "object",
+      "description": "Names one definition in one state of its file; pass it to --locator as it is",
+      "properties": {
+        "workspace": {"type": "string"},
+        "file": {"type": "string"},
+        "startByte": {"type": "integer", "minimum": 0},
+        "endByte": {"type": "integer", "minimum": 0},
+        "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+      },
+      "required": ["workspace", "file", "startByte", "endByte", "digest"],
+      "additionalProperties": false
+    },
+    "symbolKind": {
+      "enum": [
+        "file",
+        "module",
+        "namespace",
+        "package",
+        "class",
+        "method",
+        "property",
+        "field",
+        "constructor",
+        "enum",
+        "interface",
+        "function",
+        "variable",
+        "constant",
+        "string",
+        "number",
+        "boolean",
+        "array",
+        "object",
+        "key",
+        "null",
+        "enum-member",
+        "struct",
+        "event",
+        "operator",
+        "type-parameter"
+      ]
+    },
+    "candidate": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "kind": {"$ref": "#/$defs/symbolKind"},
+        "file": {"type": "string"},
+        "startLine": {"type": ["integer", "null"]}
+      },
+      "required": ["path", "kind", "file", "startLine"],
+      "additionalProperties": false
+    },
+    "foundItem": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "kind": {"$ref": "#/$defs/symbolKind"},
+        "file": {"type": "string"},
+        "match": {"enum": ["exact", "prefix", "substring"]},
+        "precision": {"enum": ["definition", "location-only"]},
+        "startLine": {"type": "integer", "minimum": 1},
+        "endLine": {"type": "integer", "minimum": 1},
+        "locator": {"$ref": "#/$defs/sourceLocator"}
+      },
+      "required": ["path", "kind", "file", "match", "precision"],
+      "additionalProperties": false
+    },
+    "placeItem": {
+      "type": "object",
+      "properties": {
+        "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1, "description": "counts characters, from 1"},
+        "endLine": {"type": "integer", "minimum": 1},
+        "endColumn": {"type": "integer", "minimum": 1},
+        "external": {"const": true},
+        "stale": {"const": true, "description": "the file is not the one the server was shown"},
+        "path": {"type": "string"},
+        "kind": {"$ref": "#/$defs/symbolKind"}
+      },
+      "required": ["file", "line"],
+      "additionalProperties": false
+    },
+    "referenceItem": {
+      "type": "object",
+      "properties": {
+        "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1, "description": "counts characters, from 1"},
+        "endLine": {"type": "integer", "minimum": 1},
+        "endColumn": {"type": "integer", "minimum": 1},
+        "external": {"const": true},
+        "stale": {"const": true, "description": "the file is not the one the server was shown"},
+        "symbol": {"type": "string", "description": "the definition the use stands in"},
+        "text": {"type": "string"},
+        "textTruncated": {"const": true}
+      },
+      "required": ["file", "line"],
+      "additionalProperties": false
+    },
+    "diagnosticItem": {
+      "type": "object",
+      "properties": {
+        "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
+        "line": {"type": "integer", "minimum": 1},
+        "severity": {"enum": ["error", "warning", "information", "hint", "unknown"]},
+        "message": {"type": "string"},
+        "column": {"type": "integer", "minimum": 1, "description": "counts characters, from 1"},
+        "endLine": {"type": "integer", "minimum": 1},
+        "endColumn": {"type": "integer", "minimum": 1},
+        "external": {"const": true},
+        "stale": {"const": true, "description": "the file is not the one the server was shown"},
+        "code": {"type": ["string", "integer"]},
+        "source": {"type": "string"}
+      },
+      "required": ["file", "line", "severity", "message"],
+      "additionalProperties": false
+    },
+    "failedPart": {
+      "type": "object",
+      "properties": {"status": {"enum": ["stale", "unsupported", "unavailable"]}, "reason": {"type": "string"}},
+      "required": ["status", "reason"],
+      "additionalProperties": false
+    },
+    "fileState": {
+      "type": "object",
+      "properties": {
+        "file": {"type": "string"},
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "absent when the file is not there"
+        }
+      },
+      "required": ["file"],
+      "additionalProperties": false
+    },
+    "find": {
+      "type": "object",
+      "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/foundItem"}}},
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "outline": {
+      "type": "object",
+      "properties": {
+        "file": {"type": "string"},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {"type": "string"},
+              "kind": {"$ref": "#/$defs/symbolKind"},
+              "depth": {"type": "integer", "minimum": 1},
+              "startLine": {"type": "integer", "minimum": 1},
+              "endLine": {"type": "integer", "minimum": 1},
+              "detail": {"type": "string"}
+            },
+            "required": ["path", "kind", "depth"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["file", "items"],
+      "additionalProperties": false
+    },
+    "read": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "kind": {"$ref": "#/$defs/symbolKind"},
+        "file": {"type": "string"},
+        "precision": {"const": "definition"},
+        "locator": {"anyOf": [{"$ref": "#/$defs/sourceLocator"}, {"type": "null"}]},
+        "source": {"type": "string"},
+        "startLine": {"type": "integer", "minimum": 1},
+        "endLine": {"type": "integer", "minimum": 1},
+        "sourceTruncated": {"const": true}
+      },
+      "required": ["path", "kind", "file", "precision", "locator", "source"],
+      "additionalProperties": false
+    },
+    "refs": {
+      "type": "object",
+      "properties": {
+        "total": {"type": ["integer", "null"], "description": "null when the server did not list all"},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}}
+      },
+      "required": ["total", "items"],
+      "additionalProperties": false
+    },
+    "definition": {
+      "type": "object",
+      "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/placeItem"}}},
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "declaration": {
+      "type": "object",
+      "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/placeItem"}}},
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "type-definition": {
+      "type": "object",
+      "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/placeItem"}}},
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "implementations": {
+      "type": "object",
+      "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/placeItem"}}},
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "hover": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "markup": {"enum": ["markdown", "plaintext"]},
+            "text": {"type": "string"},
+            "path": {"type": "string"}
+          },
+          "required": ["markup", "text"],
+          "additionalProperties": false
+        },
+        {"type": "null"}
+      ],
+      "description": "null when the server has nothing to say"
+    },
+    "diagnostics": {
+      "type": "object",
+      "properties": {
+        "freshness": {"enum": ["fresh", "stale", "unknown"]},
+        "source": {"type": ["string", "null"], "description": "how the server gave them"},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/diagnosticItem"}}
+      },
+      "required": ["freshness", "source", "items"],
+      "additionalProperties": false
+    },
+    "inspect": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "properties": {
+            "path": {"type": "string"},
+            "kind": {"$ref": "#/$defs/symbolKind"},
+            "file": {"type": "string"},
+            "startLine": {"type": "integer", "minimum": 1},
+            "endLine": {"type": "integer", "minimum": 1},
+            "detail": {"type": "string"},
+            "locator": {"$ref": "#/$defs/sourceLocator"}
+          },
+          "required": ["path", "kind", "file"],
+          "additionalProperties": false
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "source": {"type": "string"},
+                "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
+                "reason": {"type": "string", "description": "why the status is not ok"}
+              },
+              "required": ["source", "status"],
+              "additionalProperties": false
+            },
+            {"$ref": "#/$defs/failedPart"}
+          ]
+        },
+        "refs": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "total": {"type": ["integer", "null"], "description": "null when the server did not list all"},
+                "items": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}},
+                "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
+                "reason": {"type": "string", "description": "why the status is not ok"}
+              },
+              "required": ["total", "items", "status"],
+              "additionalProperties": false
+            },
+            {"$ref": "#/$defs/failedPart"}
+          ]
+        },
+        "diagnostics": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "freshness": {"enum": ["fresh", "stale", "unknown"]},
+                "source": {"type": ["string", "null"], "description": "how the server gave them"},
+                "items": {"type": "array", "items": {"$ref": "#/$defs/diagnosticItem"}},
+                "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
+                "reason": {"type": "string", "description": "why the status is not ok"}
+              },
+              "required": ["freshness", "source", "items", "status"],
+              "additionalProperties": false
+            },
+            {"$ref": "#/$defs/failedPart"}
+          ]
+        }
+      },
+      "required": ["target"],
+      "additionalProperties": false
+    },
+    "replace": {
+      "description": "A new preview, or word that the edit changes nothing",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "previewId": {"type": "string"},
+            "expiresAt": {"type": "string"},
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"file": {"type": "string"}, "edits": {"type": "integer", "minimum": 0}},
+                "required": ["file", "edits"],
+                "additionalProperties": false
+              }
+            },
+            "diff": {"type": "string"},
+            "diffTruncated": {"const": true},
+            "filesTruncated": {"const": true}
+          },
+          "required": ["previewId", "expiresAt", "files", "diff"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"unchanged": {"const": true}},
+          "required": ["unchanged"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "insert": {
+      "description": "A new preview, or word that the edit changes nothing",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "previewId": {"type": "string"},
+            "expiresAt": {"type": "string"},
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"file": {"type": "string"}, "edits": {"type": "integer", "minimum": 0}},
+                "required": ["file", "edits"],
+                "additionalProperties": false
+              }
+            },
+            "diff": {"type": "string"},
+            "diffTruncated": {"const": true},
+            "filesTruncated": {"const": true}
+          },
+          "required": ["previewId", "expiresAt", "files", "diff"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"unchanged": {"const": true}},
+          "required": ["unchanged"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "rename": {
+      "description": "A new preview, or word that the edit changes nothing",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "previewId": {"type": "string"},
+            "expiresAt": {"type": "string"},
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"file": {"type": "string"}, "edits": {"type": "integer", "minimum": 0}},
+                "required": ["file", "edits"],
+                "additionalProperties": false
+              }
+            },
+            "diff": {"type": "string"},
+            "diffTruncated": {"const": true},
+            "filesTruncated": {"const": true}
+          },
+          "required": ["previewId", "expiresAt", "files", "diff"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"unchanged": {"const": true}},
+          "required": ["unchanged"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "preview show": {
+      "type": "object",
+      "properties": {
+        "previewId": {"type": "string"},
+        "expiresAt": {"type": "string"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"file": {"type": "string"}, "edits": {"type": "integer", "minimum": 0}},
+            "required": ["file", "edits"],
+            "additionalProperties": false
+          }
+        },
+        "stale": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"code": {}, "message": {}, "file": {"type": "string"}},
+            "required": ["code", "message"],
+            "additionalProperties": false
+          },
+          "description": "why it can no longer be applied"
+        },
+        "diff": {"type": "string", "description": "absent when the preview is stale"},
+        "diffTruncated": {"const": true},
+        "filesTruncated": {"const": true}
+      },
+      "required": ["previewId", "expiresAt", "files", "stale"],
+      "additionalProperties": false
+    },
+    "preview discard": {
+      "type": "object",
+      "properties": {"previewId": {"type": "string"}, "discarded": {"const": true}},
+      "required": ["previewId", "discarded"],
+      "additionalProperties": false
+    },
+    "apply": {
+      "type": "object",
+      "properties": {
+        "previewId": {"type": "string"},
+        "receiptId": {"type": "string"},
+        "outcome": {"type": "string"},
+        "filesystemState": {"type": "string"},
+        "sessionSynchronized": {"type": "boolean"},
+        "files": {"type": "array", "items": {"$ref": "#/$defs/fileState"}},
+        "filesTruncated": {"const": true}
+      },
+      "required": ["previewId", "receiptId", "outcome", "filesystemState", "sessionSynchronized", "files"],
+      "additionalProperties": false
+    },
+    "receipt show": {
+      "type": "object",
+      "properties": {
+        "receiptId": {"type": "string"},
+        "previewId": {"type": ["string", "null"]},
+        "outcome": {"type": "string"},
+        "filesystemState": {"type": "string"},
+        "files": {"type": "array", "items": {"$ref": "#/$defs/fileState"}},
+        "appliedAt": {"type": "string"},
+        "filesTruncated": {"const": true}
+      },
+      "required": ["receiptId", "previewId", "outcome", "filesystemState", "files"],
+      "additionalProperties": false
+    },
+    "recovery status": {
+      "type": "object",
+      "properties": {
+        "required": {"type": "boolean"},
+        "transactions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {"type": "string"},
+              "transactionId": {},
+              "receiptId": {},
+              "filesystemState": {},
+              "manifestDigest": {},
+              "problems": {},
+              "record": {"type": "string"},
+              "files": {"type": "array", "items": {"$ref": "#/$defs/fileState"}}
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["required", "transactions"],
+      "additionalProperties": false
+    },
+    "backendBuild": {
+      "type": "object",
+      "properties": {
+        "version": {"type": "string"},
+        "commit": {"type": "string"},
+        "ownerProtocolVersion": {"type": "integer", "minimum": 0},
+        "capabilityProfileVersion": {"type": "integer", "minimum": 0}
+      },
+      "required": ["version", "commit", "ownerProtocolVersion", "capabilityProfileVersion"],
+      "additionalProperties": false
+    },
+    "configFile": {
+      "type": "object",
+      "properties": {
+        "path": {"type": ["string", "null"], "description": "null when the backend did not name it"},
+        "exists": {"type": ["boolean", "null"]}
+      },
+      "required": ["path", "exists"],
+      "additionalProperties": false
+    },
+    "doctor": {
+      "type": "object",
+      "properties": {
+        "ready": {"type": "boolean"},
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {"type": "string"},
+              "message": {"type": "string"},
+              "fix": {"type": "string", "description": "the one next step"}
+            },
+            "required": ["code", "message", "fix"],
+            "additionalProperties": false
+          }
+        },
+        "build": {
+          "type": "object",
+          "properties": {"scia": {"type": "string"}, "backend": {"$ref": "#/$defs/backendBuild"}},
+          "required": ["scia", "backend"],
+          "additionalProperties": false
+        },
+        "config": {
+          "type": "object",
+          "properties": {"user": {"$ref": "#/$defs/configFile"}, "project": {"$ref": "#/$defs/configFile"}},
+          "required": ["user", "project"],
+          "additionalProperties": false
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string"},
+              "default": {"type": "boolean"},
+              "extensions": {"type": "array", "items": {"type": "string"}},
+              "executable": {"type": ["string", "null"]},
+              "refusal": {"type": ["string", "null"], "description": "why it cannot be started; the code of a problem"}
+            },
+            "required": ["name", "default", "extensions", "executable", "refusal"],
+            "additionalProperties": false
+          }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "server": {"type": "string"},
+              "ownerGeneration": {"type": "string"},
+              "state": {"type": "string"},
+              "indexing": {"type": "boolean"}
+            },
+            "required": ["server", "ownerGeneration", "state", "indexing"],
+            "additionalProperties": false
+          }
+        },
+        "recoveryRequired": {"type": "boolean"},
+        "capabilities": {
+          "type": "object",
+          "description": "with --start: which commands the server supports",
+          "additionalProperties": {"type": "boolean"}
+        }
+      },
+      "required": ["ready", "problems", "build", "config", "servers", "sessions", "recoveryRequired"],
+      "additionalProperties": false
+    },
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "description": {"type": "string"}},
+                "required": ["name", "description"],
+                "additionalProperties": false
+              }
+            },
+            "exitCodes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"code": {"type": "integer", "minimum": 0}, "meaning": {"type": "string"}},
+                "required": ["code", "meaning"],
+                "additionalProperties": false
+              }
+            },
+            "envelope": {
+              "type": "object",
+              "properties": {"success": {"type": "object"}, "failure": {"type": "object"}},
+              "required": ["success", "failure"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["commands", "exitCodes", "envelope"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {"type": "string"},
+            "description": {"type": "string"},
+            "arguments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {"type": "string"},
+                  "kind": {"enum": ["positional", "option", "flag"]},
+                  "required": {"type": "boolean"},
+                  "repeatable": {"type": "boolean"},
+                  "description": {"type": "string"},
+                  "values": {"type": "array", "items": {"type": "string"}},
+                  "default": {"type": "string"},
+                  "conflictsWith": {"type": "array", "items": {"type": "string"}}
+                },
+                "required": ["name", "kind", "required", "repeatable", "description"],
+                "additionalProperties": false
+              }
+            },
+            "result": {"type": "object"},
+            "requiresOneOf": {
+              "type": "array",
+              "items": {"type": "array", "items": {"type": "string"}},
+              "description": "of each list at least one must be given"
+            }
+          },
+          "required": ["command", "description", "arguments", "result"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "skill install": {
+      "type": "object",
+      "properties": {
+        "target": {"enum": ["claude", "opencode"]},
+        "directory": {"type": "string"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"file": {"type": "string"}, "action": {"enum": ["written", "unchanged"]}},
+            "required": ["file", "action"],
+            "additionalProperties": false
+          }
+        },
+        "next": {"type": "string", "description": "a line to suggest for the client's instructions"}
+      },
+      "required": ["target", "directory", "files", "next"],
+      "additionalProperties": false
+    },
+    "version": {
+      "type": "object",
+      "properties": {
+        "scia": {"type": "string"},
+        "schemaVersion": {"type": "integer", "minimum": 0},
+        "backend": {"$ref": "#/$defs/backendBuild"}
+      },
+      "required": ["scia", "schemaVersion", "backend"],
+      "additionalProperties": false
+    }
+  }
+}

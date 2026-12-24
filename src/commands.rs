@@ -5,11 +5,10 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile};
-use crate::cli::{Cli, Command, SymbolArgs};
-use crate::edit;
+use crate::cli::{Cli, Command, SkillCommand, SymbolArgs};
 use crate::inspect::inspect;
 use crate::navigation::{self, Occurrence, Refs, Scope};
-use crate::output::{Completeness, Failure, Meta, Report, SCHEMA_VERSION, Success};
+use crate::output::{Completeness, Exit, Failure, Meta, Report, SCHEMA_VERSION, Success};
 use crate::resolve::{
     MAX_FILES, Search, Target, parse_selector, range_unknown, resolve_named, search_workspace,
     still_indexing,
@@ -18,13 +17,29 @@ use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
 };
 use crate::text::PositionEncoding;
+use crate::{doctor, edit, schema, skill};
 
 pub fn run(cli: &Cli) -> Report {
     let options = &cli.options;
     let command = cli.command.name();
     let mut workspace = None;
+    let mut max_bytes = options.max_bytes();
     let answer = match &cli.command {
         Command::Version => Ok(version()),
+        Command::Schema { command } => schema::describe(command),
+        Command::Doctor { start } => doctor::examine(options, *start, &mut workspace),
+        Command::Skill {
+            command:
+                SkillCommand::Install {
+                    target,
+                    user,
+                    force,
+                },
+        } => {
+            // A refusal for its size would hide that the files were written.
+            max_bytes = usize::MAX;
+            skill::install(options, *target, *user, *force, &mut workspace)
+        }
         _ => Session::open(options).and_then(|mut session| {
             workspace = Some(session.workspace().to_owned());
             answer(&mut session, &cli.command)
@@ -39,21 +54,27 @@ pub fn run(cli: &Cli) -> Report {
                 meta,
             },
             options.format,
-            options.max_bytes(),
+            max_bytes,
         ),
         Err(failure) => Report::failure(
             Some(command),
             workspace.as_deref(),
             &failure,
             options.format,
-            options.max_bytes(),
+            max_bytes,
         ),
     }
 }
 
 fn answer(session: &mut Session, command: &Command) -> Result<(Value, Meta), Failure> {
     match command {
-        Command::Version => Ok(version()),
+        Command::Version
+        | Command::Schema { .. }
+        | Command::Doctor { .. }
+        | Command::Skill { .. } => {
+            let message = format!("{} opens no session", command.name());
+            Err(Failure::new("internal_error", Exit::Internal, message))
+        }
         Command::Find {
             pattern,
             file,
@@ -143,14 +164,7 @@ fn version() -> (Value, Meta) {
         "schemaVersion": SCHEMA_VERSION,
         "backend": lspctl::build_info(),
     });
-    let meta = Meta {
-        server: None,
-        completeness: Completeness::Complete,
-        truncated: None,
-        warnings: Vec::new(),
-        timings: None,
-    };
-    (result, meta)
+    (result, Meta::without_server())
 }
 
 struct Find<'a> {

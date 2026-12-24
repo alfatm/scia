@@ -1,0 +1,79 @@
+# Questions
+
+## Find the symbol
+
+```bash
+scia find create --format compact
+scia find UserService/cre --kind method --scope src --limit 50
+scia outline src/service.rs --depth 1 --format compact
+```
+
+`find` takes a part of a name; in a path such as `Type/method` only the last name may be a part. It searches the
+server's index, which leaves out fields and impl blocks: name their file with `--file`. A name that fits several
+symbols is refused with the candidates (exit code 3), never guessed.
+
+## Read it
+
+```bash
+scia read UserService/create
+scia read UserService/create --file src/service.rs --kind method
+scia inspect UserService/create --source --refs 20 --diagnostics
+scia hover UserService/create --format compact
+```
+
+`read` gives the whole definition with its doc comments, and `result.locator`: the file, the bytes and their digest. Pass
+the locator back as it is instead of a name; it is refused once the file has changed.
+
+`inspect` finds the symbol once and gives each part a `status`: `ok`, `partial`, `stale`, `unsupported` or
+`unavailable`, with a `reason`. It costs less than the same commands one by one.
+
+## Follow it
+
+```bash
+scia refs UserService/create --include-source --format compact
+scia refs UserService/create --group-by symbol --limit 100
+scia implementations Repository/load --format compact
+scia declaration UserService/create
+scia definition --file src/api.rs --position 4:13
+scia type-definition --file src/api.rs --position 4:5
+```
+
+`--position LINE:COLUMN` asks about what stands at a place; both numbers start at 1, and a column counts characters.
+The uses of a trait's method include the calls through the trait; those of one implementation do not.
+
+## Check it
+
+```bash
+scia diagnostics --file src/service.rs --format compact
+scia diagnostics UserService/create
+```
+
+`freshness` is `fresh`, `stale` or `unknown`; an empty list proves something only when it is `fresh`. For Rust these are
+rust-analyzer's own checks: `cargo check` finds more, so it has the last word.
+
+## Keep the answer small
+
+- `--format compact` for reading, JSON when you need a locator or a `previewId`.
+- `--limit N` for lists. `--max-output-bytes N` cuts an answer to N bytes: at least 1024, by default 16384 for compact
+  and 1048576 for JSON. A cut answer says `truncated`.
+- Ask for sources only when you will read them: `refs` without `--include-source` gives places alone.
+
+## What an answer may lack
+
+| Sign | Meaning |
+|---|---|
+| `completeness: complete` | nothing is missing from what was asked |
+| `completeness: unknown` | all that the server knows; it knows only the code it has loaded |
+| `completeness: partial` | something is missing: see `warnings` and `truncationReason` |
+| `stale` on an item | the file is not the one the server was shown; ask again |
+| `server_indexing` | the index was not finished in time; ask again or raise `--timeout` |
+| `capability_unavailable` | this server cannot do it; `scia doctor --start` lists what it can |
+
+An empty list with `partial` is not "nothing found". When it matters, for example before a deletion, check with `rg` too.
+
+The arguments of a command and the JSON Schema of its answer:
+
+```bash
+scia schema
+scia schema refs
+```

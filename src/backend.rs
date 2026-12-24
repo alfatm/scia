@@ -81,20 +81,7 @@ impl Session {
     pub fn open(options: &GlobalOptions) -> Result<Self, Failure> {
         let opened_at = Instant::now();
         let deadline = opened_at + options.timeout;
-        let chosen = match &options.workspace {
-            Some(path) => path.clone(),
-            None => enclosing_workspace(&current_directory()?).ok_or_else(|| {
-                let message = "no enclosing directory holds .git; pass --workspace PATH";
-                Failure::new("workspace_not_found", Exit::Input, message)
-            })?,
-        };
-        let root = chosen.canonicalize().map_err(|error| {
-            let message = format!(
-                "cannot open the workspace {}: {error}; pass --workspace PATH",
-                chosen.display()
-            );
-            Failure::new("workspace_not_found", Exit::Input, message)
-        })?;
+        let root = workspace_root(options)?;
         let backend =
             lspctl::Backend::open(&root, options.server.as_deref(), Some(options.timeout))?;
         Ok(Self {
@@ -360,8 +347,7 @@ impl Session {
         while !indexed {
             let settled = self.wait_for_index(&result.evidence.owner_generation)?;
             if !settled {
-                let message = "the language server is still indexing; results may be missing";
-                self.warn("server_indexing", message.to_owned());
+                self.warn_indexing();
                 break;
             }
             result = self.call(&call)?;
@@ -470,6 +456,32 @@ impl Session {
         Ok(answer)
     }
 
+    /// Starts the server unless it runs, waits for its index, and gives what it declared it can do.
+    pub fn start(&mut self) -> Result<Value, Failure> {
+        // The first question of a cold server, because it can only be answered after the index was begun: right after
+        // its start a server looks idle.
+        let asked = self.query(|backend| backend.workspace_symbols("scia", 1));
+        let unsupported = asked
+            .as_ref()
+            .is_err_and(|failure| failure.code == "capability_unavailable");
+        if !unsupported {
+            asked?;
+        }
+        let mut capabilities = self.call(&lspctl::Backend::capabilities)?;
+        if unsupported {
+            let settled = self.wait_for_index(&capabilities.evidence.owner_generation)?;
+            if !settled {
+                self.warn_indexing();
+            }
+        }
+        Ok(capabilities.result["providers"].take())
+    }
+
+    fn warn_indexing(&mut self) {
+        let message = "the language server is still indexing; results may be missing";
+        self.warn("server_indexing", message.to_owned());
+    }
+
     /// Whether the rules measured on rust-analyzer apply to the server that answers workspace queries.
     pub fn server_is_rust_analyzer(&mut self) -> Result<bool, Failure> {
         if let Some(known) = self.server_is_rust_analyzer.get() {
@@ -487,7 +499,7 @@ fn has_no_symbols(answer: &QueryResult) -> bool {
 }
 
 /// `cargo check` runs under progress too, but no answer waits for it.
-fn is_idle(progress: &[Value]) -> bool {
+pub fn is_idle(progress: &[Value]) -> bool {
     progress.iter().all(|work| {
         work["token"]
             .as_str()
@@ -535,7 +547,25 @@ pub fn malformed(error: &SymbolError) -> Failure {
     Failure::new("malformed_server_result", Exit::Internal, message)
 }
 
-fn current_directory() -> Result<PathBuf, Failure> {
+/// The canonical root of the code to work on: the one asked for, or the git worktree around the current directory.
+pub fn workspace_root(options: &GlobalOptions) -> Result<PathBuf, Failure> {
+    let chosen = match &options.workspace {
+        Some(path) => path.clone(),
+        None => enclosing_workspace(&current_directory()?).ok_or_else(|| {
+            let message = "no enclosing directory holds .git; pass --workspace PATH";
+            Failure::new("workspace_not_found", Exit::Input, message)
+        })?,
+    };
+    chosen.canonicalize().map_err(|error| {
+        let message = format!(
+            "cannot open the workspace {}: {error}; pass --workspace PATH",
+            chosen.display()
+        );
+        Failure::new("workspace_not_found", Exit::Input, message)
+    })
+}
+
+pub fn current_directory() -> Result<PathBuf, Failure> {
     std::env::current_dir()
         .and_then(|path| path.canonicalize())
         .map_err(|error| {
@@ -553,7 +583,7 @@ fn enclosing_workspace(start: &Path) -> Option<PathBuf> {
         .map(Path::to_owned)
 }
 
-fn text_of(path: &Path) -> Result<&str, Failure> {
+pub fn text_of(path: &Path) -> Result<&str, Failure> {
     path.to_str().ok_or_else(|| {
         let message = format!("the path {} is not valid UTF-8", path.display());
         Failure::new("unsupported_path", Exit::Input, message)

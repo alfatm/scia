@@ -39,6 +39,7 @@ pub struct GlobalOptions {
     /// Time limit of the whole command: 500ms, 30s, 2m
     #[arg(long, global = true, value_name = "DURATION", default_value = "30s", value_parser = parse_duration)]
     pub timeout: Duration,
+    /// One JSON object, or lines for reading
     #[arg(long, global = true, value_enum, default_value = "json")]
     pub format: Format,
     /// Largest output, at least 1024 [default: 1048576 for json, 16384 for compact]
@@ -60,6 +61,7 @@ impl GlobalOptions {
 pub struct SymbolArgs {
     /// name, Type/method, or /name for the top level of a file
     pub symbol: Option<String>,
+    /// The file the symbol is in
     #[arg(long)]
     pub file: Option<String>,
     /// function, method, struct, …
@@ -112,6 +114,7 @@ fn parse_items() -> clap::builder::RangedI64ValueParser<u16> {
 pub enum Command {
     /// Find symbols by a part of their name, or by a path such as Type/method
     Find {
+        /// A part of a name, or a path whose last name may be a part
         pattern: String,
         /// Only this file's symbols
         #[arg(long)]
@@ -122,11 +125,13 @@ pub enum Command {
         /// function, method, struct, …
         #[arg(long, value_parser = parse_kind)]
         kind: Option<SymbolKind>,
+        /// Largest number of symbols
         #[arg(long, value_name = "N", default_value = "20", value_parser = clap::value_parser!(u16).range(1..=200))]
         limit: u16,
     },
     /// List the symbols of one file
     Outline {
+        /// A file in the workspace
         file: String,
         /// Levels to show; 1 is the top level only
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
@@ -143,6 +148,7 @@ pub enum Command {
     Refs {
         #[command(flatten)]
         target: PlaceArgs,
+        /// Largest number of items
         #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items())]
         limit: u16,
         /// Name the definition each use stands in
@@ -193,6 +199,7 @@ pub enum Command {
         /// The whole workspace, where the server supports it
         #[arg(long, conflicts_with_all = ["symbol", "file", "kind", "locator"])]
         all: bool,
+        /// Largest number of items
         #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items())]
         limit: u16,
     },
@@ -227,6 +234,7 @@ pub enum Command {
         /// The symbol and its new name; with --locator only the new name
         #[arg(required = true, num_args = 1..=2, value_names = ["SYMBOL", "NEW_NAME"])]
         names: Vec<String>,
+        /// The file the symbol is in
         #[arg(long)]
         file: Option<String>,
         /// function, method, struct, …
@@ -242,7 +250,10 @@ pub enum Command {
         command: PreviewCommand,
     },
     /// Write exactly what a preview shows; a second apply of the same ID writes nothing
-    Apply { id: String },
+    Apply {
+        /// The `previewId` of a preview
+        id: String,
+    },
     /// Show what an apply did
     Receipt {
         #[command(subcommand)]
@@ -253,6 +264,23 @@ pub enum Command {
         #[command(subcommand)]
         command: RecoveryCommand,
     },
+    /// Tell whether scia can work here, and the next step for each problem
+    Doctor {
+        /// Start the language server, wait for its index, and tell which commands it supports
+        #[arg(long)]
+        start: bool,
+    },
+    /// Describe the arguments and the answer of a command; without COMMAND list the commands
+    Schema {
+        /// A command, such as `find` or `preview show`
+        #[arg(value_name = "COMMAND", num_args = 0..=2)]
+        command: Vec<String>,
+    },
+    /// Install the instructions that teach a coding agent to use scia
+    Skill {
+        #[command(subcommand)]
+        command: SkillCommand,
+    },
     /// Show the versions of scia and its backend
     Version,
 }
@@ -261,6 +289,7 @@ pub enum Command {
 pub struct EditArgs {
     /// name, Type/method, or /name for the top level of a file
     pub symbol: Option<String>,
+    /// The file the symbol is in
     #[arg(long)]
     pub file: Option<String>,
     /// The locator that `scia read` gave; the edit is refused when the file has changed since
@@ -298,20 +327,53 @@ pub struct SideArgs {
 #[derive(Debug, Clone, Subcommand)]
 pub enum PreviewCommand {
     /// Show the diff of a preview, and why it can no longer be applied
-    Show { id: String },
+    Show {
+        /// The `previewId` of a preview
+        id: String,
+    },
     /// Delete a preview; no source file changes
-    Discard { id: String },
+    Discard {
+        /// The `previewId` of a preview
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum ReceiptCommand {
-    /// ID is the one of the preview or of the receipt
-    Show { id: String },
+    /// Show what one apply did
+    Show {
+        /// The ID of the preview or of the receipt
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum RecoveryCommand {
+    /// Show whether an apply was interrupted, and which files it touched
     Status,
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum SkillCommand {
+    /// Write the skill's files for one client; files you changed are kept
+    Install {
+        /// The client that will read the skill
+        #[arg(long, value_enum)]
+        target: Client,
+        /// For all your projects instead of this one
+        #[arg(long)]
+        user: bool,
+        /// Overwrite files that were changed, or that scia did not install
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+/// A coding agent that reads skills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Client {
+    Claude,
+    Opencode,
 }
 
 impl Command {
@@ -340,6 +402,9 @@ impl Command {
             Self::Apply { .. } => "apply",
             Self::Receipt { .. } => "receipt show",
             Self::Recovery { .. } => "recovery status",
+            Self::Doctor { .. } => "doctor",
+            Self::Schema { .. } => "schema",
+            Self::Skill { .. } => "skill install",
             Self::Version => "version",
         }
     }
