@@ -21,7 +21,8 @@ Pinned revision: `c00dd74f5e39ecadd448f1d1c328c44e9c328cf8` (lspctl 0.1.5, as a 
 | Previews | `preview_edit` and `rename` refuse an edit of any file that is not expected in exactly the given state, and leave no preview behind |
 | `apply` | writes only the recorded plan, on the recorded bytes, while the Owner that computed it is alive; a repeated one returns the first receipt with the outcome `already_applied` |
 | `delivery` of a failed `apply` | `not_sent` and `not_applicable` mean that nothing was written; anything else is `apply_outcome_unknown`. The exception: `state_unavailable`, `state_capacity_exceeded` and `stored_state_version_unsupported` say `not_applicable` also when the backend's records fail after the write, so they count as unknown too |
-| `deadline` | bounds only the wait before dispatch; a hung Owner is caught by scia's own watchdog, two seconds after `--timeout` |
+| `deadline` | bounds only the wait before dispatch, and an `apply` up to its first write; a hung Owner is caught by scia's own watchdog, two seconds after `--timeout` |
+| An `apply` that was killed | the backend's journal knows it: `recovery status` lists it, and every later apply in the workspace is refused until it is settled |
 
 ## Measured
 
@@ -73,6 +74,7 @@ could also start an Owner, so `scia doctor` finds this problem with `--start` on
 | A backend `retry` of `unsafe` becomes `never` | scia's callers get three values, and an unsafe retry is not one to make unattended |
 | Backend `data` over 4 KiB loses the copies of the edit and the record, then the ends of its lists, then everything; `omittedBytes` counts what is gone | some failures carry the server's whole answer, but the files a refusal names must reach the caller |
 | An answer that names a preview or a receipt is never refused for its size | the refusal would hide a write that has happened |
+| `--timeout` does not bound `apply`: scia gives the backend no deadline for it and waits for the answer without a limit | an end in the middle of the writing leaves some files written and others not. A caller that must stop kills the process, which the journal is made for |
 | `rename` asks for the references first, then `prepareRename` | only the former waits for the index, without which the server refuses every rename |
 | clap without default features | no colours and no suggestions: the reader is a program. `std` and `derive` build the parser, `help` and `usage` the help text, `error-context` names the argument that is wrong |
 | `assets/schema.json` is written by hand | the answers are built as JSON, so a derived schema would need types that exist for nothing else. The tests check every answer they get against it |

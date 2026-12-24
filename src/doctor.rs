@@ -405,7 +405,7 @@ fn real_executable(name: &str) -> Option<PathBuf> {
 }
 
 fn started(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
-    let mut session = Session::open(options)?;
+    let mut session = Session::open(options, Some(options.timeout))?;
     let providers = session.start()?;
     Ok((providers, session.meta(Completeness::Complete)))
 }

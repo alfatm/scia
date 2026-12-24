@@ -88,7 +88,8 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
     Ok((result, meta))
 }
 
-/// What the watchdog reports for a command that gave no answer: of an apply nobody knows whether it has written.
+/// What is reported for a command that gave no answer: of an apply whose thread died nobody knows whether it has
+/// written.
 pub fn interrupted(command: &Command, failure: Failure) -> Failure {
     match command {
         Command::Apply { id } => Failure {
@@ -945,9 +946,10 @@ mod tests {
 
     #[test]
     fn only_an_apply_without_an_answer_has_an_unknown_outcome() {
+        let died = || Failure::new("internal_error", Exit::Internal, "m");
         let timeout = || Failure::new("timeout", Exit::Unavailable, "m");
         let id = "prv_1".to_owned();
-        let apply = interrupted(&Command::Apply { id: id.clone() }, timeout());
+        let apply = interrupted(&Command::Apply { id: id.clone() }, died());
         assert_eq!(
             (apply.code, apply.exit),
             ("apply_outcome_unknown", Exit::Recovery)

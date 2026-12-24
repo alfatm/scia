@@ -62,12 +62,16 @@ fn backend(arguments: &[OsString]) -> ExitCode {
 fn watched(cli: Cli) -> Report {
     let options = cli.options.clone();
     let command = cli.command.clone();
+    let limit = cli.time_limit();
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         // The receiver is gone only after the watchdog has already answered.
         let _ = sender.send(commands::run(&cli));
     });
-    let answer = receiver.recv_timeout(options.timeout.saturating_add(GRACE));
+    let answer = match limit {
+        Some(limit) => receiver.recv_timeout(limit.saturating_add(GRACE)),
+        None => receiver.recv().map_err(RecvTimeoutError::from),
+    };
     let failure = match answer {
         Ok(report) => return report,
         Err(RecvTimeoutError::Timeout) => Failure {

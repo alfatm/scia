@@ -50,6 +50,8 @@ the edit changes nothing, and there is no preview.
 `apply` writes exactly the preview. It is refused (exit code 5) when a file changed since, or the language server was
 restarted: read the symbol again and make a new preview. Never force an old one by hand.
 
+Let it end by itself: `--timeout` does not bound it, and a killed `apply` leaves some files written and others not.
+
 One edit at a time: after an `apply` every locator of a file it changed is stale.
 
 ## When the outcome is unknown

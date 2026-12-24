@@ -40,7 +40,7 @@ pub fn run(cli: &Cli) -> Report {
             max_bytes = usize::MAX;
             skill::install(options, *target, *user, *force, &mut workspace)
         }
-        _ => Session::open(options).and_then(|mut session| {
+        _ => Session::open(options, cli.time_limit()).and_then(|mut session| {
             workspace = Some(session.workspace().to_owned());
             answer(&mut session, &cli.command)
         }),

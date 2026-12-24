@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -140,18 +141,21 @@ impl Fixture {
         self.scia_with(directory, arguments, "")
     }
 
-    fn scia_with(&self, directory: &Path, arguments: &[&str], input: &str) -> Ran {
-        let mut scia = Command::new(env!("CARGO_BIN_EXE_scia"))
-            .args(arguments)
+    fn command(&self, directory: &Path, arguments: &[&str]) -> Command {
+        let mut scia = Command::new(env!("CARGO_BIN_EXE_scia"));
+        scia.args(arguments)
             .current_dir(directory)
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("XDG_STATE_HOME", self.path("state"))
             .env("PATH", path_without_lspctl())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::piped());
+        scia
+    }
+
+    fn scia_with(&self, directory: &Path, arguments: &[&str], input: &str) -> Ran {
+        let mut scia = self.command(directory, arguments).spawn().unwrap();
         // A command that takes no text may have ended already.
         let _ = scia.stdin.take().unwrap().write_all(input.as_bytes());
         let output = scia.wait_with_output().unwrap();
@@ -1401,28 +1405,66 @@ fn a_link_out_of_the_workspace_is_never_written_through() {
     assert_eq!(fixture.digests(), digests);
 }
 
+/// A function that `count` files use, one use in each.
+fn widely_used(workspace: &Path, count: usize) {
+    let many = workspace.join("src/many");
+    std::fs::create_dir(&many).unwrap();
+    let mut modules = "pub fn widely_used() -> u32 {\n    1\n}\n".to_owned();
+    for number in 0..count {
+        modules.push_str(&format!("pub mod m{number};\n"));
+        let user = "pub fn user() -> u32 {\n    super::widely_used()\n}\n";
+        std::fs::write(many.join(format!("m{number}.rs")), user).unwrap();
+    }
+    std::fs::write(workspace.join("src/many.rs"), modules).unwrap();
+    let library = workspace.join("src/lib.rs");
+    let text = std::fs::read_to_string(&library).unwrap();
+    std::fs::write(library, format!("{text}pub mod many;\n")).unwrap();
+}
+
+/// How many files of `widely_used` hold `text`.
+fn users_with(fixture: &Fixture, text: &str) -> usize {
+    let users = std::fs::read_dir(fixture.workspace().join("src/many")).unwrap();
+    users
+        .map(|user| std::fs::read_to_string(user.unwrap().path()).unwrap())
+        .filter(|user| user.contains(text))
+        .count()
+}
+
+#[test]
+fn an_apply_writes_every_file_however_short_the_time_limit() {
+    let fixture = Fixture::cold_with(|workspace| widely_used(workspace, 60));
+    let preview = fixture.rename(&["widely_used", "renamed"]).ok();
+    let started = Instant::now();
+    let applied = fixture
+        .scia(&["apply", id(&preview), "--timeout", "100ms"])
+        .ok();
+    // Else the limit and its two seconds of grace were never in the way, and this proves nothing: use more files.
+    assert!(started.elapsed() > Duration::from_millis(2500));
+    assert_eq!(applied["result"]["outcome"], "applied");
+    assert_eq!(users_with(&fixture, "super::renamed()"), 60);
+    assert!(fixture.text("src/many.rs").contains("fn renamed()"));
+}
+
 /// The backend waits without a limit for a record that is a pipe, as it would for a disk that does not answer.
 #[cfg(unix)]
 #[test]
-fn an_apply_without_an_answer_has_an_unknown_outcome() {
+fn a_command_that_writes_nothing_ends_at_its_time_limit() {
     let fixture = Fixture::cold();
     let locator = fixture.locator("UserService/create", SERVICE);
     let replace = ["replace", "--locator", &locator];
     let preview = fixture.edit(&replace, NEW_CREATE).ok();
-    let digests = fixture.digests();
     let record = fixture.previews().remove(0);
     std::fs::remove_file(&record).unwrap();
-    let made = Command::new("mkfifo").arg(&record).status().unwrap();
-    assert!(made.success());
-    let error = fixture.scia(&["apply", id(&preview), "--timeout", "500ms"]);
-    let error = error.refused(6, "apply_outcome_unknown");
-    assert_eq!(error["retry"], "never");
-    let message = error["message"].as_str().unwrap();
-    assert!(message.contains(&format!("scia receipt show {}", id(&preview))));
+    pipe(&record);
     fixture
         .scia(&["preview", "show", id(&preview), "--timeout", "500ms"])
         .refused(4, "timeout");
-    assert_eq!(fixture.digests(), digests);
+}
+
+#[cfg(unix)]
+fn pipe(path: &Path) {
+    let made = Command::new("mkfifo").arg(path).status().unwrap();
+    assert!(made.success());
 }
 
 /// `code` of each problem.
