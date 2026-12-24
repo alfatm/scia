@@ -26,7 +26,7 @@ fn main() -> ExitCode {
         return backend(&arguments);
     }
     match cli::parse(&arguments) {
-        Parsed::Run(cli) => finish(&watched(cli)),
+        Parsed::Run(cli) => finish(&watched(*cli)),
         Parsed::Exit(report) => finish(&report),
     }
 }

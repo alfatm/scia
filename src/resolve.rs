@@ -7,6 +7,7 @@ use std::rc::Rc;
 use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile, encoding, malformed};
+use crate::cli::SymbolArgs;
 use crate::output::{Exit, Failure};
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
@@ -75,9 +76,9 @@ pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Fai
     })
 }
 
-/// The file a candidate names, unless it is outside the workspace, through a symlink included. One that cannot be opened
+/// The file a location names, unless it is outside the workspace, through a symlink included. One that cannot be opened
 /// keeps its name, and fails when it is read.
-fn inside(session: &Session, uri: &str) -> Option<String> {
+pub fn inside(session: &Session, uri: &str) -> Option<String> {
     let file = session.file_of_uri(uri)?;
     let canonical = session.relative(&Path::new(session.workspace()).join(&file));
     match canonical {
@@ -106,6 +107,19 @@ pub fn still_indexing() -> Failure {
             Exit::Unavailable,
             "the language server is still indexing and has not found the symbol yet; retry, or raise --timeout",
         )
+    }
+}
+
+/// The definition a command line names, by its locator or by its selector.
+pub fn resolve_named(session: &mut Session, target: &SymbolArgs) -> Result<Target, Failure> {
+    match &target.locator {
+        Some(locator) => resolve_locator(session, locator),
+        None => resolve_target(
+            session,
+            target.symbol.as_deref().unwrap_or_default(),
+            target.file.as_deref(),
+            target.kind,
+        ),
     }
 }
 

@@ -41,6 +41,8 @@ pub struct Meta {
     /// Why something was left out.
     pub truncated: Option<String>,
     pub warnings: Vec<Warning>,
+    /// Asked for with `--timings`.
+    pub timings: Option<Value>,
 }
 
 impl Meta {
@@ -140,7 +142,7 @@ impl From<lspctl::Failure> for Failure {
 fn classify(category: &str, code: &str) -> (&'static str, Exit) {
     match (category, code) {
         ("input", _) => ("invalid_input", Exit::Input),
-        (_, "capability_unavailable") => ("unsupported", Exit::Unavailable),
+        (_, "capability_unavailable") => ("capability_unavailable", Exit::Unavailable),
         (_, "request_timeout" | "queue_deadline_exceeded") => ("timeout", Exit::Unavailable),
         ("unavailable", _) | (_, "server_start_failed" | "initialization_failed") => {
             ("backend_unavailable", Exit::Unavailable)
@@ -233,18 +235,16 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
         return Ok(whole);
     }
     success.meta.truncate("max_output_bytes");
-    let kept = if let Some(Value::Array(items)) = success.result.get("items").cloned() {
+    let kept = if success.result.get("target").is_some() {
+        shrink_parts(&mut success, max_bytes, render)
+    } else if let Some(Value::Array(items)) = success.result.get("items").cloned() {
         shrink(items.len(), max_bytes, |count| {
             success.result["items"] = json!(items[..count]);
             render(&success)
         })
     } else if let Some(Value::String(source)) = success.result.get("source").cloned() {
         success.result["sourceTruncated"] = json!(true);
-        let ends: Vec<usize> = source
-            .match_indices('\n')
-            .map(|(at, _)| at + 1)
-            .filter(|end| *end < source.len())
-            .collect();
+        let ends = line_ends(&source);
         shrink(ends.len(), max_bytes, |count| {
             success.result["source"] = json!(source[..ends[count - 1]]);
             render(&success)
@@ -259,6 +259,77 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
             format!("the answer does not fit {max_bytes} bytes; raise --max-output-bytes"),
         )
     })
+}
+
+/// Where a source can be cut: after each of its lines but the last.
+fn line_ends(source: &str) -> Vec<usize> {
+    source
+        .match_indices('\n')
+        .map(|(at, _)| at + 1)
+        .filter(|end| *end < source.len())
+        .collect()
+}
+
+/// Cuts the parts of `inspect` one after another, each only when the ones before it are empty and that was not enough.
+fn shrink_parts(
+    success: &mut Success,
+    max_bytes: usize,
+    render: impl Fn(&Success) -> String,
+) -> Option<String> {
+    for (part, field) in [
+        ("refs", "items"),
+        ("diagnostics", "items"),
+        ("source", "source"),
+    ] {
+        let whole = success.result[part][field].clone();
+        let Some(entries) = entries(&whole) else {
+            continue;
+        };
+        mark_cut(&mut success.result[part]);
+        let mut with = |count: usize| {
+            success.result[part][field] = first(&whole, count);
+            render(success)
+        };
+        let count = largest(entries, |count| with(count).len() <= max_bytes);
+        let text = with(count);
+        if text.len() <= max_bytes {
+            return Some(text);
+        }
+    }
+    None
+}
+
+/// How many entries of a list or lines of a source can stay; `None` when there is nothing to cut.
+fn entries(value: &Value) -> Option<usize> {
+    match value {
+        Value::Array(items) => (!items.is_empty()).then_some(items.len()),
+        Value::String(source) => Some(line_ends(source).len()),
+        _ => None,
+    }
+}
+
+fn first(value: &Value, count: usize) -> Value {
+    match value {
+        Value::Array(items) => json!(items[..count]),
+        Value::String(source) => {
+            let ends = line_ends(source);
+            let end = count.checked_sub(1).map_or(0, |last| ends[last]);
+            json!(source[..end])
+        }
+        _ => Value::Null,
+    }
+}
+
+/// A part that is worse than partial stays so.
+fn mark_cut(part: &mut Value) {
+    if part["status"] == "ok" {
+        part["status"] = json!("partial");
+    }
+    let earlier = part["reason"].as_str();
+    part["reason"] = json!(match earlier {
+        Some(earlier) => format!("{earlier},output_budget"),
+        None => "output_budget".to_owned(),
+    });
 }
 
 /// The text with the most entries that fits, and at least one.
@@ -306,6 +377,9 @@ fn success_json(success: &Success) -> String {
     if let Some(reason) = &meta.truncated {
         envelope["meta"]["truncationReason"] = json!(reason);
     }
+    if let Some(timings) = &meta.timings {
+        envelope["meta"]["timings"] = timings.clone();
+    }
     format!("{envelope}\n")
 }
 
@@ -331,18 +405,21 @@ fn failure_json(command: Option<&str>, workspace: Option<&str>, failure: &Failur
 fn success_compact(success: &Success) -> String {
     let result = &success.result;
     let mut text = String::new();
-    if let Some(items) = result["items"].as_array() {
-        for item in items {
-            line(&mut text, &symbol_line(item, &result["file"]));
+    match success.command {
+        "refs" => references(&mut text, result),
+        "definition" | "declaration" | "type-definition" | "implementations" => {
+            let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
+            if items.is_empty() {
+                line(&mut text, "! the server knows of none");
+            }
+            for item in items {
+                line(&mut text, &location_line(item));
+            }
         }
-    } else if let Some(source) = result["source"].as_str() {
-        line(&mut text, &symbol_line(result, &Value::Null));
-        text.push_str(source);
-        if !source.ends_with('\n') {
-            text.push('\n');
-        }
-    } else {
-        fields(&mut text, "", result);
+        "hover" => hover(&mut text, result),
+        "diagnostics" => diagnostics(&mut text, result),
+        "inspect" => inspected(&mut text, result),
+        _ => symbols(&mut text, result),
     }
     for warning in &success.meta.warnings {
         let warning = format!("! warning {}: {}", warning.code, warning.message);
@@ -353,6 +430,126 @@ fn success_compact(success: &Success) -> String {
     }
     if let Some(reason) = &success.meta.truncated {
         line(&mut text, &format!("! truncated: {reason}"));
+    }
+    if let Some(timings) = &success.meta.timings {
+        line(&mut text, &format!("timings  {timings}"));
+    }
+    text
+}
+
+fn symbols(text: &mut String, result: &Value) {
+    if let Some(items) = result["items"].as_array() {
+        for item in items {
+            line(text, &symbol_line(item, &result["file"]));
+        }
+    } else if let Some(source) = result["source"].as_str() {
+        line(text, &symbol_line(result, &Value::Null));
+        block(text, source);
+    } else {
+        fields(text, "", result);
+    }
+}
+
+/// Text of several lines as it is, closed by a line end.
+fn block(text: &mut String, content: &str) {
+    text.push_str(content);
+    if !content.is_empty() && !content.ends_with('\n') {
+        text.push('\n');
+    }
+}
+
+fn hover(text: &mut String, result: &Value) {
+    if let Some(path) = result["path"].as_str() {
+        line(text, path);
+    }
+    match result["text"].as_str() {
+        Some(content) => block(text, content),
+        None => line(text, "! no hover"),
+    }
+}
+
+/// What a server lists is what it knows of, so the count names its scope.
+fn references(text: &mut String, result: &Value) {
+    let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let count = match result["total"].as_u64() {
+        Some(total) => format!("{total} references (LSP scope)"),
+        None => format!("at least {} references (LSP scope)", items.len()),
+    };
+    line(text, &count);
+    for item in items {
+        line(text, &format!("  {}", location_line(item)));
+    }
+}
+
+fn diagnostics(text: &mut String, result: &Value) {
+    let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
+    for item in items {
+        line(text, &location_line(item));
+    }
+    // In `inspect` the budget may have cut every item.
+    let cut = result["status"]
+        .as_str()
+        .is_some_and(|status| status != "ok");
+    let freshness = match (result["freshness"].as_str(), items.is_empty()) {
+        (Some("fresh"), true) if !cut => "no diagnostics",
+        (Some("fresh"), _) => return,
+        (Some("stale"), false) => "! diagnostics stale",
+        _ => "! diagnostics unknown",
+    };
+    line(text, freshness);
+}
+
+fn inspected(text: &mut String, result: &Value) {
+    let target = &result["target"];
+    line(text, &symbol_line(target, &Value::Null));
+    if let Some(detail) = target["detail"].as_str() {
+        line(text, detail);
+    }
+    for name in ["source", "refs", "diagnostics"] {
+        let part = &result[name];
+        let Some(status) = part["status"].as_str() else {
+            continue;
+        };
+        let reason = part["reason"].as_str();
+        let reason = reason.map_or(String::new(), |reason| format!(" ({reason})"));
+        line(text, &format!("{name}: {status}{reason}"));
+        if let Some(source) = part["source"].as_str().filter(|_| name == "source") {
+            block(text, source);
+        } else if part["items"].is_array() && name == "refs" {
+            references(text, part);
+        } else if part["items"].is_array() {
+            diagnostics(text, part);
+        }
+    }
+}
+
+/// `file:line:column`, then what is known of the place.
+fn location_line(item: &Value) -> String {
+    let field = |name: &str| item[name].as_str();
+    let mut text = field("file").unwrap_or_default().to_owned();
+    for number in [&item["line"], &item["column"]] {
+        if let Some(number) = number.as_u64() {
+            // Writing to a String cannot fail.
+            let _ = write!(text, ":{number}");
+        }
+    }
+    let marks = [("external", "(external)"), ("stale", "! stale")];
+    let marks = marks.iter().filter(|(name, _)| item[*name] == true);
+    let names = ["path", "kind", "symbol", "text", "severity"];
+    let code = match &item["code"] {
+        Value::Null => None,
+        Value::String(code) => Some(code.clone()),
+        code => Some(code.to_string()),
+    };
+    let known = names
+        .iter()
+        .filter_map(|name| field(name).map(str::to_owned))
+        .chain(code)
+        .chain(field("message").map(str::to_owned))
+        .chain(marks.map(|(_, mark)| (*mark).to_owned()));
+    for word in known {
+        text.push_str("  ");
+        text.push_str(&word);
     }
     text
 }
@@ -424,6 +621,7 @@ mod tests {
                 completeness: Completeness::Complete,
                 truncated: None,
                 warnings: vec![],
+                timings: None,
             },
         }
     }
@@ -437,7 +635,12 @@ mod tests {
     fn backend_failures_keep_their_class() {
         let table = [
             ("input", "invalid_arguments", "invalid_input", 2),
-            ("blocked", "capability_unavailable", "unsupported", 4),
+            (
+                "blocked",
+                "capability_unavailable",
+                "capability_unavailable",
+                4,
+            ),
             ("unavailable", "owner_unavailable", "backend_unavailable", 4),
             ("unavailable", "queue_deadline_exceeded", "timeout", 4),
             ("query", "request_timeout", "timeout", 4),
@@ -566,6 +769,113 @@ mod tests {
              ! warning server_indexing: m\n\
              ! partial\n\
              ! truncated: limit\n"
+        );
+    }
+
+    fn inspected(refs: usize, diagnostics: usize, lines: usize) -> Success {
+        let item = |line: usize| json!({"file": "a.rs", "line": line, "column": 1});
+        let list = |count: usize| (1..=count).map(item).collect::<Vec<_>>();
+        let mut success = success(json!({
+            "target": {"path": "f", "kind": "function", "file": "a.rs", "startLine": 1, "endLine": 2},
+            "refs": {"status": "ok", "total": refs, "items": list(refs)},
+            "diagnostics": {"status": "stale", "reason": "source_changed", "freshness": "stale", "items": list(diagnostics)},
+            "source": {"status": "ok", "source": "let a = 1;\n".repeat(lines)},
+        }));
+        success.command = "inspect";
+        success
+    }
+
+    #[test]
+    fn inspect_gives_up_references_then_diagnostics_then_source() {
+        let cut = |success: Success| {
+            let report = Report::success(success, Format::Json, 1024);
+            assert!(report.text.len() <= 1024, "{}", report.text);
+            let mut envelope: Value = serde_json::from_str(&report.text).unwrap();
+            assert_eq!(envelope["ok"], true, "{envelope}");
+            assert_eq!(envelope["meta"]["truncated"], true);
+            let result = envelope["result"].take();
+            let count = |part: &str| result[part]["items"].as_array().unwrap().len();
+            let lines = result["source"]["source"].as_str().unwrap().lines().count();
+            (count("refs"), count("diagnostics"), lines, result.clone())
+        };
+        let (refs, diagnostics, lines, result) = cut(inspected(100, 3, 3));
+        assert!((1..100).contains(&refs));
+        assert_eq!((diagnostics, lines), (3, 3));
+        assert_eq!(result["refs"]["status"], "partial");
+        assert_eq!(result["refs"]["reason"], "output_budget");
+        assert_eq!(result["refs"]["total"], 100);
+        assert_eq!(result["source"]["status"], "ok");
+
+        let (refs, diagnostics, lines, result) = cut(inspected(3, 100, 3));
+        assert!((1..100).contains(&diagnostics));
+        assert_eq!((refs, lines), (0, 3));
+        // Being cut does not make a stale part any better.
+        assert_eq!(result["diagnostics"]["status"], "stale");
+        assert_eq!(
+            result["diagnostics"]["reason"],
+            "source_changed,output_budget"
+        );
+
+        let (refs, diagnostics, lines, result) = cut(inspected(3, 3, 100));
+        assert!((1..100).contains(&lines));
+        assert_eq!((refs, diagnostics), (0, 0));
+        assert_eq!(result["source"]["reason"], "output_budget");
+    }
+
+    #[test]
+    fn a_part_without_entries_is_not_marked_as_cut() {
+        let report = Report::success(inspected(0, 100, 3), Format::Json, 1024);
+        let envelope: Value = serde_json::from_str(&report.text).unwrap();
+        assert_eq!(envelope["result"]["refs"]["status"], "ok");
+    }
+
+    #[test]
+    fn compact_never_shows_missing_diagnostics_as_none() {
+        let shown = |command: &'static str, result: Value| {
+            let mut success = success(result);
+            success.command = command;
+            success_compact(&success)
+        };
+        let answer = |freshness: &str, items: Value| {
+            shown(
+                "diagnostics",
+                json!({"freshness": freshness, "items": items}),
+            )
+        };
+        let item = json!([{"file": "a.rs", "line": 2, "column": 3, "severity": "error", "code": "E0308", "message": "expected\nu32"}]);
+        assert_eq!(answer("fresh", json!([])), "no diagnostics\n");
+        assert_eq!(answer("unknown", json!([])), "! diagnostics unknown\n");
+        assert_eq!(answer("stale", json!([])), "! diagnostics unknown\n");
+        assert_eq!(
+            answer("fresh", item.clone()),
+            "a.rs:2:3  error  E0308  expected u32\n"
+        );
+        assert!(answer("stale", item).ends_with("! diagnostics stale\n"));
+
+        let cut = json!({
+            "target": {"path": "f", "kind": "function", "file": "a.rs"},
+            "diagnostics": {"status": "partial", "reason": "output_budget", "freshness": "fresh", "items": []},
+        });
+        assert_eq!(
+            shown("inspect", cut),
+            "f  function  a.rs\ndiagnostics: partial (output_budget)\n"
+        );
+    }
+
+    #[test]
+    fn compact_references_have_a_count_and_a_line_each() {
+        let mut success = success(json!({"total": null, "items": [
+            {"file": "a.rs", "line": 4, "column": 13, "symbol": "register", "text": "service.create(name)"},
+            {"file": "b.rs", "line": 5, "stale": true},
+            {"file": "/std/lib.rs", "line": 6, "external": true},
+        ]}));
+        success.command = "refs";
+        assert_eq!(
+            success_compact(&success),
+            "at least 3 references (LSP scope)\n  \
+             a.rs:4:13  register  service.create(name)\n  \
+             b.rs:5  ! stale\n  \
+             /std/lib.rs:6  (external)\n"
         );
     }
 }

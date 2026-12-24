@@ -5,11 +5,12 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile};
-use crate::cli::{Cli, Command};
+use crate::cli::{Cli, Command, SymbolArgs};
+use crate::inspect::inspect;
+use crate::navigation::{self, Occurrence, Refs, Scope};
 use crate::output::{Completeness, Exit, Failure, Meta, Report, SCHEMA_VERSION, Success};
 use crate::resolve::{
-    MAX_FILES, Search, parse_selector, resolve_locator, resolve_target, search_workspace,
-    still_indexing,
+    MAX_FILES, Search, Target, parse_selector, resolve_named, search_workspace, still_indexing,
 };
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
@@ -72,18 +73,58 @@ fn answer(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fai
             find.run(session, file.as_deref())
         }
         Command::Outline { file, depth } => outline(session, file, *depth),
-        Command::Read {
-            symbol,
-            file,
-            kind,
-            locator,
-        } => read(
-            session,
-            symbol.as_deref(),
-            file.as_deref(),
-            *kind,
-            locator.as_ref(),
-        ),
+        Command::Read { target } => read(session, target),
+        Command::Refs {
+            target,
+            limit,
+            group_by,
+            include_source,
+            include_declaration,
+        } => {
+            let options = Refs {
+                limit: usize::from(*limit),
+                group: group_by.is_some(),
+                source: *include_source,
+                declaration: *include_declaration,
+            };
+            let occurrence = Occurrence::named(session, target)?;
+            Ok(navigation::refs(session, &occurrence, &options)?.answer(session))
+        }
+        Command::Definition { target } => {
+            navigation::go_to(session, target, lspctl::Backend::definition)
+        }
+        Command::Declaration { target } => {
+            navigation::go_to(session, target, lspctl::Backend::declaration)
+        }
+        Command::TypeDefinition { target } => {
+            navigation::go_to(session, target, lspctl::Backend::type_definition)
+        }
+        Command::Implementations { target } => {
+            navigation::go_to(session, target, lspctl::Backend::implementation)
+        }
+        Command::Hover { target } => navigation::hover(session, target),
+        Command::Diagnostics { target, all, limit } => {
+            let scope = if *all {
+                Scope::Workspace
+            } else if let (None, None, Some(file)) = (&target.symbol, &target.locator, &target.file)
+            {
+                let file = session.argument(file)?;
+                Scope::File(session.file(&file)?)
+            } else {
+                Scope::Symbol(resolve_named(session, target)?)
+            };
+            let part = navigation::diagnostics(session, &scope, usize::from(*limit))?;
+            Ok(part.answer(session))
+        }
+        Command::Inspect {
+            target,
+            source,
+            refs,
+            diagnostics,
+        } => {
+            let target = resolve_named(session, target)?;
+            Ok(inspect(session, target, *source, *refs, *diagnostics))
+        }
     }
 }
 
@@ -98,6 +139,7 @@ fn version() -> (Value, Meta) {
         completeness: Completeness::Complete,
         truncated: None,
         warnings: Vec::new(),
+        timings: None,
     };
     (result, meta)
 }
@@ -220,7 +262,7 @@ impl Find<'_> {
             }
             let source = if files.contains(file) || files.len() < MAX_FILES {
                 files.insert(file);
-                self.source(session, file)
+                session.file_if_readable(file)
             } else {
                 None
             };
@@ -242,18 +284,6 @@ impl Find<'_> {
             reasons.push("file_limit");
         }
         (items, reasons)
-    }
-
-    /// A file that cannot be read costs its candidates their detail, not the whole answer.
-    fn source(&self, session: &mut Session, file: &str) -> Option<std::rc::Rc<SourceFile>> {
-        match session.file(file) {
-            Ok(source) => Some(source),
-            Err(failure) => {
-                let message = format!("{file}: {}", failure.message);
-                session.warn("file_not_read", message);
-                None
-            }
-        }
     }
 
     /// Servers call a method a function in one answer and a method in the other, so these are told apart only later.
@@ -354,7 +384,7 @@ fn candidate_item(file: &str, candidate: &WorkspaceCandidate, rank: MatchRank) -
 }
 
 /// `{path, kind, startLine, endLine?}`: a symbol known only by its location has no known end.
-fn symbol_item(source: &SourceFile, symbol: &Symbol) -> Value {
+pub fn symbol_item(source: &SourceFile, symbol: &Symbol) -> Value {
     let mut item = json!({"path": symbol.qualified(), "kind": symbol.kind});
     if let Some((first, last)) = source.snapshot.display_lines(&symbol.range) {
         item["startLine"] = json!(first);
@@ -392,37 +422,29 @@ fn outline(
     Ok((result, session.meta(Completeness::Complete)))
 }
 
-fn read(
-    session: &mut Session,
-    symbol: Option<&str>,
-    file: Option<&str>,
-    kind: Option<SymbolKind>,
-    locator: Option<&SourceLocator>,
-) -> Result<(Value, Meta), Failure> {
-    let target = match locator {
-        Some(locator) => resolve_locator(session, locator)?,
-        None => resolve_target(session, symbol.unwrap_or_default(), file, kind)?,
-    };
+/// The bytes of the whole definition.
+pub fn definition_text(target: &Target) -> Result<&str, Failure> {
+    let symbol = &target.symbol;
+    (symbol.precision == Precision::Definition)
+        .then(|| target.file.snapshot.slice(&symbol.range))
+        .flatten()
+        .ok_or_else(|| {
+            let message = format!(
+                "the language server gives only the location of {}, not where its definition ends",
+                symbol.qualified()
+            );
+            Failure::new("definition_range_unknown", Exit::Unavailable, message)
+        })
+}
+
+fn read(session: &mut Session, target: &SymbolArgs) -> Result<(Value, Meta), Failure> {
+    let target = resolve_named(session, target)?;
     let (source, symbol) = (&target.file, &target.symbol);
-    let definition = target
-        .locator
-        .as_ref()
-        .and_then(|locator| Some((locator, source.snapshot.slice(&symbol.range)?)));
-    let Some((locator, text)) = definition else {
-        let message = format!(
-            "the language server gives only the location of {}, not where its definition ends",
-            symbol.qualified()
-        );
-        return Err(Failure::new(
-            "definition_range_unknown",
-            Exit::Unavailable,
-            message,
-        ));
-    };
+    let text = definition_text(&target)?;
     let mut result = symbol_item(source, symbol);
     result["file"] = json!(source.file);
     result["precision"] = json!(symbol.precision);
-    result["locator"] = json!(locator);
+    result["locator"] = json!(target.locator);
     result["source"] = json!(text);
     Ok((result, session.meta(Completeness::Complete)))
 }

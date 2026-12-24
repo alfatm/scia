@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use lspctl::{Evidence, QueryResult};
-use serde_json::Value;
+use lspctl::{DocumentEvidence, Evidence, QueryResult};
+use serde_json::{Value, json};
 
 use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
@@ -34,6 +34,19 @@ pub struct Session {
     /// The name of the server that answered last.
     server: Option<String>,
     server_is_rust_analyzer: OnceCell<bool>,
+    /// The Owner generations last seen without work an answer depends on.
+    idle: BTreeSet<String>,
+    timings: Timings,
+    report_timings: bool,
+    opened_at: Instant,
+}
+
+/// What a command cost. Calls count every round trip to the backend, repeated ones and status reads too.
+#[derive(Debug, Default)]
+struct Timings {
+    backend_calls: usize,
+    files_read: usize,
+    waited_for_index: Duration,
 }
 
 /// One file's bytes and symbols, both of the same moment.
@@ -41,20 +54,32 @@ pub struct SourceFile {
     /// Workspace-relative, `/` separated.
     pub file: String,
     pub uri: String,
-    pub snapshot: Snapshot,
+    pub snapshot: Rc<Snapshot>,
     pub symbols: Vec<Symbol>,
     pub evidence: Evidence,
+}
+
+/// The text the positions of an answer are read in.
+#[derive(Debug, Clone)]
+pub struct Text {
+    /// `None` when the file cannot be read.
+    pub snapshot: Option<Rc<Snapshot>>,
+    /// The server was shown other bytes than these.
+    pub stale: bool,
 }
 
 pub struct Answer {
     pub result: QueryResult,
     /// False when the server was still indexing: what the answer lacks may exist.
     pub indexed: bool,
+    /// False when the server lost open files it could not read again.
+    pub refreshed: bool,
 }
 
 impl Session {
     pub fn open(options: &GlobalOptions) -> Result<Self, Failure> {
-        let deadline = Instant::now() + options.timeout;
+        let opened_at = Instant::now();
+        let deadline = opened_at + options.timeout;
         let chosen = match &options.workspace {
             Some(path) => path.clone(),
             None => enclosing_workspace(&current_directory()?).ok_or_else(|| {
@@ -80,6 +105,10 @@ impl Session {
             warnings: Vec::new(),
             server: options.server.clone(),
             server_is_rust_analyzer: OnceCell::new(),
+            idle: BTreeSet::new(),
+            timings: Timings::default(),
+            report_timings: options.timings,
+            opened_at,
         })
     }
 
@@ -88,21 +117,31 @@ impl Session {
         &self.root_text
     }
 
-    /// The `meta` of an answer; one that needed an index the server was still building is never better than partial.
+    /// The `meta` of an answer; one the server gave without its whole index or all its files is never better than
+    /// partial.
     pub fn meta(&self, completeness: Completeness) -> Meta {
-        let indexing = self
+        let lacking = self
             .warnings
             .iter()
-            .any(|warning| warning.code == "server_indexing");
+            .any(|warning| matches!(warning.code, "server_indexing" | "refresh_incomplete"));
+        let timings = self.report_timings.then(|| {
+            json!({
+                "backendCalls": self.timings.backend_calls,
+                "filesRead": self.timings.files_read,
+                "waitedForIndexMs": milliseconds(self.timings.waited_for_index),
+                "elapsedMs": milliseconds(self.opened_at.elapsed()),
+            })
+        });
         Meta {
             server: self.server.clone(),
-            completeness: if indexing {
+            completeness: if lacking {
                 Completeness::Partial
             } else {
                 completeness
             },
             truncated: None,
             warnings: self.warnings.clone(),
+            timings,
         }
     }
 
@@ -148,6 +187,92 @@ impl Session {
         percent_decoded(uri.strip_prefix(self.backend.workspace_uri())?)
     }
 
+    /// The absolute path in a file URI; another kind of URI stays as it is.
+    pub fn path_of_uri(&self, uri: &str) -> String {
+        uri.strip_prefix("file://")
+            .and_then(percent_decoded)
+            .unwrap_or_else(|| uri.to_owned())
+    }
+
+    /// Whether the backend itself showed the file to the server, so that its bytes are known.
+    pub fn was_shown(&self, evidence: &Evidence, file: &str) -> bool {
+        self.shown(evidence, file).is_some()
+    }
+
+    /// `None` when the backend had not opened the file.
+    fn shown<'a>(&self, evidence: &'a Evidence, file: &str) -> Option<&'a DocumentEvidence> {
+        evidence
+            .documents
+            .iter()
+            .find(|document| self.file_of_uri(&document.uri).as_deref() == Some(file))
+    }
+
+    /// Refuses an answer about a file that is no longer the one its position was taken from.
+    pub fn require_same_bytes(
+        &self,
+        source: &SourceFile,
+        evidence: &Evidence,
+    ) -> Result<(), Failure> {
+        let shown = self.shown(evidence, &source.file);
+        if shown.is_some_and(|document| document.digest == source.snapshot.digest()) {
+            return Ok(());
+        }
+        Err(source_changed(format!(
+            "{} changed after the symbol was found in it",
+            source.file
+        )))
+    }
+
+    /// The text of a file an answer points into, read after that answer unless these very bytes are already here.
+    pub fn text(&mut self, file: &str, evidence: &Evidence) -> Text {
+        let shown = self.shown(evidence, file).map(|document| &document.digest);
+        let known = self
+            .files
+            .get(file)
+            .filter(|known| shown.is_some_and(|digest| digest == known.snapshot.digest()));
+        if let Some(known) = known {
+            return Text {
+                snapshot: Some(Rc::clone(&known.snapshot)),
+                stale: false,
+            };
+        }
+        self.text_on_disk(file, evidence)
+    }
+
+    /// The file's text as it is now.
+    pub fn text_on_disk(&mut self, file: &str, evidence: &Evidence) -> Text {
+        let snapshot = match self.read_snapshot(file) {
+            Ok(snapshot) => Some(Rc::new(snapshot)),
+            Err(error) => {
+                self.warn("file_not_read", format!("{file}: {error}"));
+                None
+            }
+        };
+        let now = snapshot.as_ref().map(|snapshot| snapshot.digest());
+        let stale = self
+            .shown(evidence, file)
+            .is_some_and(|document| Some(document.digest.as_str()) != now);
+        Text { snapshot, stale }
+    }
+
+    fn read_snapshot(&mut self, file: &str) -> Result<Snapshot, SnapshotError> {
+        self.timings.files_read += 1;
+        Snapshot::read(&self.root.join(file), MAX_FILE_BYTES)
+    }
+
+    /// `file` for an answer that can do without it: a file that cannot be read costs its items their detail, not the
+    /// whole answer.
+    pub fn file_if_readable(&mut self, file: &str) -> Option<Rc<SourceFile>> {
+        match self.file(file) {
+            Ok(source) => Some(source),
+            Err(failure) => {
+                let message = format!("{file}: {}", failure.message);
+                self.warn("file_not_read", message);
+                None
+            }
+        }
+    }
+
     /// Reads and queries a file once per command. `path` is relative to the workspace.
     pub fn file(&mut self, path: &str) -> Result<Rc<SourceFile>, Failure> {
         let file = self.relative(&self.root.join(path))?;
@@ -163,14 +288,10 @@ impl Session {
         if source.is_none() {
             source = self.read_file(&file)?;
         }
-        let source = Rc::new(source.ok_or_else(|| Failure {
-            retry: "safe",
-            ..Failure::new(
-                "source_changed",
-                Exit::Conflict,
-                format!("{file} keeps changing while it is read"),
-            )
-        })?);
+        let source =
+            Rc::new(source.ok_or_else(|| {
+                source_changed(format!("{file} keeps changing while it is read"))
+            })?);
         self.files.insert(file, Rc::clone(&source));
         Ok(source)
     }
@@ -179,17 +300,18 @@ impl Session {
     fn read_file(&mut self, file: &str) -> Result<Option<SourceFile>, Failure> {
         let answer = self.call(&|backend| backend.document_symbols(Path::new(file)))?;
         let evidence = answer.evidence;
-        let document = evidence
-            .documents
-            .iter()
-            .find(|document| self.file_of_uri(&document.uri).as_deref() == Some(file))
-            .ok_or_else(|| {
-                let message = format!("the backend gave no evidence for {file}");
-                Failure::new("malformed_server_result", Exit::Internal, message)
-            })?;
-        let read = Snapshot::read(&self.root.join(file), MAX_FILE_BYTES);
+        if is_idle(&evidence.progress) {
+            self.idle.insert(evidence.owner_generation.clone());
+        } else {
+            self.idle.remove(&evidence.owner_generation);
+        }
+        let document = self.shown(&evidence, file).ok_or_else(|| {
+            let message = format!("the backend gave no evidence for {file}");
+            Failure::new("malformed_server_result", Exit::Internal, message)
+        })?;
+        let read = self.read_snapshot(file);
         let snapshot = match read {
-            Ok(snapshot) if snapshot.digest() == document.digest => snapshot,
+            Ok(snapshot) if snapshot.digest() == document.digest => Rc::new(snapshot),
             Ok(_) | Err(SnapshotError::Read(_)) => return Ok(None),
             Err(error) => {
                 let message = format!("{file}: {error}");
@@ -214,60 +336,85 @@ impl Session {
         &mut self,
         call: impl Fn(&lspctl::Backend) -> Result<QueryResult, lspctl::Failure>,
     ) -> Result<Answer, Failure> {
-        // The state is read before and after: an index finished in between answered an incomplete question.
-        let mut idle_before = self.idle_generations()?;
+        // The evidence tells the progress at the moment of the answer. An index finished between the question and that
+        // moment answered an incomplete question, so the state before the question counts too.
+        if self.idle.is_empty() {
+            self.idle = self.idle_generations()?;
+        }
         let mut result = self.call(&call)?;
-        let mut idle_after = self.idle_generations()?;
-        while !(idle_before.contains(&result.evidence.owner_generation)
-            && idle_after.contains(&result.evidence.owner_generation))
-        {
+        let mut indexed = self.stayed_idle(&result.evidence);
+        while !indexed {
             let settled = self.wait_for_index(&result.evidence.owner_generation)?;
-            let Some(idle) = settled else {
+            if !settled {
                 let message = "the language server is still indexing; results may be missing";
                 self.warn("server_indexing", message.to_owned());
-                return Ok(Answer {
-                    result,
-                    indexed: false,
-                });
-            };
-            idle_before = idle;
+                break;
+            }
             result = self.call(&call)?;
-            idle_after = self.idle_generations()?;
+            indexed = self.stayed_idle(&result.evidence);
+        }
+        let lost = result.evidence.refresh_failures.len();
+        if lost > 0 {
+            let message = format!(
+                "the server lost {lost} open files that could not be read again; results in them may be missing"
+            );
+            self.warn("refresh_incomplete", message);
         }
         Ok(Answer {
             result,
-            indexed: true,
+            indexed,
+            refreshed: lost == 0,
         })
     }
 
+    /// Whether the Owner was idle both before the question and when it answered.
+    fn stayed_idle(&mut self, evidence: &Evidence) -> bool {
+        if !is_idle(&evidence.progress) {
+            self.idle.remove(&evidence.owner_generation);
+        }
+        self.idle.contains(&evidence.owner_generation)
+    }
+
     /// Returns once two polls in a row show the generation idle, since a server pauses between the stages of its
-    /// indexing; `None` when the time runs out first.
-    fn wait_for_index(&self, generation: &str) -> Result<Option<BTreeSet<String>>, Failure> {
+    /// indexing; false when the time runs out first.
+    fn wait_for_index(&mut self, generation: &str) -> Result<bool, Failure> {
+        let started = Instant::now();
+        let settled = self.poll_until_idle(generation);
+        self.timings.waited_for_index += started.elapsed();
+        settled
+    }
+
+    fn poll_until_idle(&mut self, generation: &str) -> Result<bool, Failure> {
         let mut idle_polls = 0;
         while Instant::now() + RESERVE < self.deadline {
             std::thread::sleep(POLL);
-            let idle = self.idle_generations()?;
-            idle_polls = if idle.contains(generation) {
+            self.idle = self.idle_generations()?;
+            idle_polls = if self.idle.contains(generation) {
                 idle_polls + 1
             } else {
                 0
             };
             if idle_polls == 2 {
-                return Ok(Some(idle));
+                return Ok(true);
             }
         }
-        Ok(None)
+        Ok(false)
     }
 
     /// The Owner generations of this workspace that run no work an answer depends on. One the backend does not list
     /// counts as busy: it leaves out an Owner that is slow to reply.
-    fn idle_generations(&self) -> Result<BTreeSet<String>, Failure> {
+    fn idle_generations(&mut self) -> Result<BTreeSet<String>, Failure> {
+        self.timings.backend_calls += 1;
         let sessions = self.backend.sessions()?;
         Ok(sessions
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|session| is_idle(session))
+            .filter(|session| {
+                session["progress"]
+                    .as_array()
+                    .is_some_and(|progress| is_idle(progress))
+            })
             .filter_map(|session| session["ownerGeneration"].as_str())
             .map(str::to_owned)
             .collect())
@@ -279,11 +426,13 @@ impl Session {
         &mut self,
         call: &impl Fn(&lspctl::Backend) -> Result<QueryResult, lspctl::Failure>,
     ) -> Result<QueryResult, Failure> {
+        self.timings.backend_calls += 1;
         let mut answer = call(&self.backend);
         let mut tries = 0;
         while is_transient(&answer, tries) && Instant::now() + POLL < self.deadline {
             tries += 1;
             std::thread::sleep(POLL);
+            self.timings.backend_calls += 1;
             answer = call(&self.backend);
         }
         let answer = answer?;
@@ -297,27 +446,30 @@ impl Session {
             return Ok(*known);
         }
         let capabilities = self.call(&lspctl::Backend::capabilities)?;
-        let answer = declares_rust_analyzer(&capabilities.result);
+        let name = &capabilities.result["initializeResult"]["serverInfo"]["name"];
+        let answer = name == "rust-analyzer";
         Ok(*self.server_is_rust_analyzer.get_or_init(|| answer))
     }
 }
 
-/// The pinned backend passes on neither the server's `serverInfo` nor its executable, so the name is the one the server
-/// itself puts on its diagnostics.
-fn declares_rust_analyzer(capabilities: &Value) -> bool {
-    capabilities["providers"]["diagnostics"]["options"]["identifier"] == "rust-analyzer"
-}
-
 /// `cargo check` runs under progress too, but no answer waits for it.
-fn is_idle(session: &Value) -> bool {
-    let matters = |work: &Value| {
-        !work["token"]
+fn is_idle(progress: &[Value]) -> bool {
+    progress.iter().all(|work| {
+        work["token"]
             .as_str()
             .is_some_and(|token| token.starts_with("rust-analyzer/flycheck/"))
-    };
-    session["progress"]
-        .as_array()
-        .is_some_and(|progress| !progress.iter().any(matters))
+    })
+}
+
+fn milliseconds(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn source_changed(message: String) -> Failure {
+    Failure {
+        retry: "safe",
+        ..Failure::new("source_changed", Exit::Conflict, message)
+    }
 }
 
 fn is_transient(answer: &Result<QueryResult, lspctl::Failure>, tries: usize) -> bool {
@@ -383,8 +535,6 @@ fn percent_decoded(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]
@@ -407,18 +557,16 @@ mod tests {
 
     #[test]
     fn only_cargo_check_may_run_in_an_idle_server() {
-        let session = |tokens: &[&str]| {
-            let progress: Vec<Value> = tokens.iter().map(|token| json!({"token": token})).collect();
-            json!({"progress": progress})
+        let progress = |tokens: &[&str]| -> Vec<Value> {
+            tokens.iter().map(|token| json!({"token": token})).collect()
         };
-        assert!(is_idle(&session(&[])));
-        assert!(is_idle(&session(&["rust-analyzer/flycheck/0"])));
-        assert!(!is_idle(&session(&[
+        assert!(is_idle(&progress(&[])));
+        assert!(is_idle(&progress(&["rust-analyzer/flycheck/0"])));
+        assert!(!is_idle(&progress(&[
             "rust-analyzer/flycheck/0",
             "rustAnalyzer/Indexing"
         ])));
-        assert!(!is_idle(&json!({"progress": [{"token": 7}]})));
-        assert!(!is_idle(&json!({})));
+        assert!(!is_idle(&[json!({"token": 7})]));
     }
 
     #[test]
@@ -430,5 +578,62 @@ mod tests {
         for broken in ["%", "%2", "%zz", "%FF"] {
             assert_eq!(percent_decoded(broken), None, "{broken}");
         }
+    }
+
+    fn session(root: &Path) -> Session {
+        let words = ["scia", "version", "--workspace", root.to_str().unwrap()];
+        let arguments: Vec<_> = words.iter().map(std::ffi::OsString::from).collect();
+        match crate::cli::parse(&arguments) {
+            crate::cli::Parsed::Run(cli) => Session::open(&cli.options).unwrap(),
+            crate::cli::Parsed::Exit(report) => panic!("{report:?}"),
+        }
+    }
+
+    fn evidence(documents: Vec<DocumentEvidence>, progress: Vec<Value>) -> Evidence {
+        Evidence {
+            workspace_uri: String::new(),
+            server: "rust".to_owned(),
+            session_identity: String::new(),
+            owner_generation: "gen_1".to_owned(),
+            position_encoding: lspctl::PositionEncoding::Utf8,
+            documents,
+            progress,
+            refresh_failures: vec![],
+        }
+    }
+
+    #[test]
+    fn an_answer_counts_only_when_the_server_was_idle_before_the_question_too() {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut session = session(temporary.path());
+        let idle = evidence(vec![], vec![]);
+        let busy = evidence(vec![], vec![json!({"token": "rustAnalyzer/Indexing"})]);
+        assert!(!session.stayed_idle(&idle));
+        session.idle.insert("gen_1".to_owned());
+        assert!(session.stayed_idle(&idle));
+        assert!(!session.stayed_idle(&busy));
+        // The index was finished between this question and its answer.
+        assert!(!session.stayed_idle(&idle));
+    }
+
+    #[test]
+    fn a_text_is_stale_when_the_server_was_shown_other_bytes() {
+        let temporary = tempfile::tempdir().unwrap();
+        std::fs::write(temporary.path().join("a.rs"), "new").unwrap();
+        let mut session = session(temporary.path());
+        let shown = |session: &Session, file: &str, text: &str| DocumentEvidence {
+            uri: format!("{}{file}", session.backend.workspace_uri()),
+            digest: Snapshot::from_text(text.to_owned()).digest().to_owned(),
+            version: 1,
+        };
+        let same = evidence(vec![shown(&session, "a.rs", "new")], vec![]);
+        assert!(!session.text("a.rs", &same).stale);
+        let other = evidence(vec![shown(&session, "a.rs", "old")], vec![]);
+        assert!(session.text("a.rs", &other).stale);
+        // Never opened by the backend, so there is nothing to compare with.
+        assert!(!session.text("a.rs", &evidence(vec![], vec![])).stale);
+        let gone = evidence(vec![shown(&session, "gone.rs", "old")], vec![]);
+        let text = session.text("gone.rs", &gone);
+        assert!(text.stale && text.snapshot.is_none());
     }
 }
