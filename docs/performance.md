@@ -1,0 +1,170 @@
+# Performance
+
+What scia costs, measured against the budgets of [section 15 of the specification](scia-spec.md) and section 7.2 of the
+[MVP plan](scia-mvp-plan.md). The samples behind every number are in [performance.json](performance.json), one run in
+each element.
+
+## Method
+
+`examples/measure.rs` runs the release binaries on throwaway workspaces, with a configuration, a state directory and an
+environment of their own, and stops every Owner it started. Its head names the commands. Each series has 100 samples
+of whole processes, from the start to the last byte read; percentiles are nearest-rank. Two programs under comparison
+run in turn, each first in every other pair, against one Owner and one language server.
+
+| | |
+|---|---|
+| Date and runs | 2026-12-24, three full runs one after another; a range below is the lowest and the highest of the three |
+| scia | 0.0.1, commit `7aa41f4` |
+| lspctl | 0.1.5, `b357e43`: the pinned library, and a release build of the command at the same commit |
+| Language server, compiler | rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), rustc of the same toolchain |
+| Machine | Threadripper 9960X (24 cores, 48 threads), 251 GiB, CachyOS, Linux 7.3.6; workspaces on a tmpfs |
+| Load | **not idle**: other builds ran on it, and the load average was between 42 and 81 at the start and the end of the runs. The specification asks for an idle host |
+
+| Workspace | What it is |
+|---|---|
+| fixture | the small crate of the tests |
+| generated | one file with 1000 functions that each use one more |
+| clone | lspctl at `931b30c`; the symbol asked for, `ContractFailure`, has 345 references |
+
+## Budgets
+
+| Budget | Measured | |
+|---|---|---|
+| One equal backend call, scia against lspctl: p95 at most 10 ms more | `outline` against `document-symbols`: 0.2 to 0.7 ms **less**; p95 of the paired differences 0.5 to 0.7 ms more | met |
+| An answer from 1000 symbols: p95 at most 5 ms | 1.4 to 2.5 ms as JSON, 1.0 to 2.0 ms compact | met |
+| An answer from 1000 references: p95 at most 5 ms | see [below](#an-answer-from-1000-references) | **missed** |
+| Exact lookup in 10 000 symbols: p95 at most 1 ms | 0.08 to 0.16 ms for `Type/method`, 0.04 ms for a unique name | met |
+| Peak memory of scia, small answer: at most 24 MiB | 8.4 to 10.7 MiB for `find`, `read` and `refs` | met |
+| Peak memory of scia, bounded `inspect`: at most 64 MiB | 8.9 to 10.7 MiB with 20 references, 19 MiB with 1000 | met |
+| `outline`: at most 1 backend call | 1 | met |
+| `refs`: at most 1 call, and 1 for each file needed, resolution apart | with `--file`: 1 to resolve and 1 for the references; `--group-by symbol` adds 1 for each of the 2 files | met |
+| Language server restarts in a warm run | 0: the same Owner generation and server process before and after | met |
+| Owners for one workspace, after 1, 4 and 8 clients | 1 Owner, 1 language server | met |
+
+The symbols are measured in the process: reading the server's answer, building the items and printing them, on a
+synthetic answer with 100 `impl` blocks of nine methods. The time to receive and parse the backend's message is not in it.
+
+### An answer from 1000 references
+
+Building it cannot be called apart from the question to the server, so the same process ran it whole and ran its one
+backend call alone, in turn. The table is processor time of that process, which leaves out waiting for the server and
+for a core.
+
+| Processor time, ms | Median of the paired differences | p95 whole minus p95 of the call | p95 of the paired differences |
+|---|---|---|---|
+| locations only | 3.3 to 4.0 | 3.9 to 4.8 | 6.8 to 7.9 |
+| `--group-by symbol --include-source` | 4.9 to 5.5 | 6.6 to 6.9 | 7.7 to 9.1 |
+
+- The grouped form misses the budget by either p95. Locations alone meet it by the first and miss it by the second; the
+  call that is subtracted varies by 2 to 3 ms itself, so this method cannot show that they meet it.
+- Two parts of the cause are known. The path of every reference is resolved on disk again, also when all are in one
+  file: 1000 such calls take 0.7 ms here. Printing the JSON takes 0.5 ms. The rest was not profiled.
+- On the wall a user meets more: `refs --limit 1000` took 23 to 32 ms (median of the pairs) longer than
+  `lspctl references`. It asks for the symbols of the file as well, a call of about 21 ms here. The p95 is 60 to 116 ms
+  apart, because some answers of the server, for either program, take about 65 ms longer than the others.
+
+## Where the time goes
+
+The rows below are not one equal call each, so the budget does not judge them.
+
+| Warm, fixture | Backend calls | scia p50 / p95, ms | lspctl p50 / p95, ms | p95 difference, ms |
+|---|---|---|---|---|
+| `version`: the process alone | 0 and 0 | 0.7 to 0.8 / 1.0 to 1.1 | 1.1 to 1.2 / 1.4 to 1.7 | −0.7 to −0.4 |
+| `outline` and `document-symbols` | 1 and 1 | 3.8 to 4.1 / 4.6 to 5.1 | 4.1 to 4.5 / 5.0 to 5.9 | −0.7 to −0.2 |
+| `refs --file` and `references` | 2 and 1 | 6.3 to 6.6 / 7.2 to 8.0 | 4.0 to 4.3 / 4.7 to 5.4 | 2.6 to 3.0 |
+| `find` and `workspace-symbols` | 4 and 1 | 9.9 to 10.3 / 11.4 to 13.2 | 3.9 to 4.2 / 4.8 to 5.6 | 6.7 to 7.6 |
+
+A round trip costs 2 to 3 ms, and that is nearly all scia adds. A name without `--file` costs three of them before the
+file is even read: whether the server is idle, which server it is, and the search. `inspect` with source, references and
+diagnostics makes 4 calls with `--file` and 6 without.
+
+## Several clients
+
+| `find`, 100 commands from each client | p50, ms | p95, ms | p99, ms | Failures |
+|---|---|---|---|---|
+| 1 client | 9.5 to 10.4 | 10.8 to 12.4 | 11.3 to 16.6 | 0 |
+| 4 clients, one workspace | 12.4 to 13.0 | 13.8 to 14.6 | 14.7 to 15.2 | 0 |
+| 8 clients, one workspace | 15.4 to 17.3 | 17.9 to 27.0 | 26.3 to 35.6 | 0 |
+| 4 clients in 4 worktrees of one repository, cold start included | 12.1 to 12.8 | 13.9 to 14.9 | 15.9 to 17.3 | 0 |
+
+- An answer that differs from the expected one counts as a failure. In the worktrees each client got only the symbol
+  that exists in its own; there were 4 Owners with one language server each.
+- The tail with 8 clients is not stable. Seven earlier runs, on the lspctl revision pinned before (`fa2ed6c`), gave a
+  p95 between 22 and 135 ms, in bursts that hit all clients at once. Whether the machine or the backend caused them is not
+  known, nor whether the new revision ended them.
+
+Memory of the processes behind scia, once each:
+
+| | Owner | rust-analyzer | its two macro servers |
+|---|---|---|---|
+| fixture | 11 MiB | 661 to 692 MiB | 27 MiB each |
+| clone | 12 to 13 MiB | 1.5 GiB | 48 and 33 MiB |
+
+## A larger workspace
+
+Starting is rust-analyzer's work: loading the crates, building their scripts, indexing.
+
+| Clone | |
+|---|---|
+| no Owner to the complete `find`, nothing built yet | 5.6 to 6.1 s |
+| the same with the build scripts already built | 3.1 to 6.3 s |
+| the first `refs` after that | 0.8 to 1.5 s |
+| the same start on the fixture | 1.5 to 1.9 s |
+
+| Warm, clone | Backend calls | p50, ms | p95, ms |
+|---|---|---|---|
+| `find ContractFailure` | 4 | 12.3 to 13.7 | 15.2, 18.7 and 82.2 |
+| `read ContractFailure` | 4 | 11.7 to 12.9 | 13.2 to 14.9 |
+| `refs ContractFailure` | 5 | 24.1 to 25.6 | 27.6 to 31.0 |
+| `inspect ContractFailure --source --refs 20 --diagnostics` | 6 | 30.0 to 32.1 | 34.2 to 56.9 |
+
+## What an agent reads
+
+To find a definition, read it and list its first 50 uses, in bytes of output. There is no tokenizer in this, and no
+prompt or tool description.
+
+| | Calls | Fixture | Clone |
+|---|---|---|---|
+| lspctl | 4 | 4538 | 10 882 to 11 498 |
+| scia, JSON | 3 | 1931 | 5905 |
+| scia, `--format compact` | 3 | 405 | 2095 |
+| `scia inspect`, JSON | 1 | 986 | 5279 |
+| `scia inspect`, compact | 1 | 353 | 2082 |
+
+The commands on the fixture; on the clone the name is `ContractFailure`:
+
+```bash
+lspctl workspace-symbols --query create
+lspctl definition --file src/service.rs --line 7 --column 11      # gives the lines of the whole definition
+sed -n 8,11p src/service.rs
+lspctl references --file src/service.rs --line 7 --column 11 --include-declaration false --limit 50
+
+scia find create
+scia read UserService/create
+scia refs UserService/create --limit 50
+
+scia inspect UserService/create --source --refs 50
+```
+
+`inspect` needs the name to be known already, so it replaces the chain only then.
+
+The answers of lspctl also list every open document with its digest, which is why their size grows with the session.
+
+## Limits
+
+- One machine under load, one language server, one language. The clone has 27 500 lines of Rust; Tokio, RMPX and a Rust and
+  Svelte repository, which the specification names, were not measured.
+- Peak memory comes from the kernel's account of the ended process. The largest of five runs counts.
+- Processor use of the Owner and the server, and the time a request waits in the Owner's queue, were not measured
+  apart; the latency under 4 and 8 clients contains the queue.
+
+## Not run
+
+| | Why |
+|---|---|
+| Comparison with Serena: bytes, tokens, wall time | needs agent runs or a harness for its tools |
+| Agents solving tasks from end to end with scia, lspctl and Serena, five runs each | costs money, and needs the owner's go-ahead |
+| Token counts | no tokenizer was used |
+
+The budgets that rest on them, wall time and context no worse than Serena's, are **open**. The target of 20% less context
+than lspctl for find, read and refs is reached in bytes: 46 to 57% less as JSON, 81 to 91% less in the compact form.
