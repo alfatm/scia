@@ -1,6 +1,5 @@
 //! The one answer of a command: its JSON envelope, its compact form, and the output budget.
 
-use std::borrow::Cow;
 use std::fmt::Write;
 
 use clap::ValueEnum;
@@ -65,7 +64,7 @@ pub enum Completeness {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Warning {
-    pub code: Cow<'static, str>,
+    pub code: &'static str,
     pub message: String,
 }
 
@@ -280,7 +279,7 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
             "the diff is cut; see all of it with `scia preview show {id} --max-output-bytes {enough}`"
         );
         success.meta.warnings.push(Warning {
-            code: "diff_truncated".into(),
+            code: "diff_truncated",
             message,
         });
         success.result["diffTruncated"] = json!(true);
@@ -708,7 +707,7 @@ mod tests {
             {"path": "g", "kind": "function", "file": "b.rs", "startLine": 2},
         ]}));
         success.meta.warnings.push(Warning {
-            code: "server_indexing".into(),
+            code: "server_indexing",
             message: "m".to_owned(),
         });
         success.meta.truncate("limit");

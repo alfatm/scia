@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
+use crate::resolve::still_indexing;
 use crate::symbols::{Symbol, SymbolError, from_document_symbols};
 use crate::text::{PositionEncoding, Snapshot, SnapshotError};
 
@@ -109,10 +110,7 @@ impl Session {
     /// A warning with the same code is replaced.
     pub fn warn(&mut self, code: &'static str, message: String) {
         self.warnings.retain(|warning| warning.code != code);
-        self.warnings.push(Warning {
-            code: code.into(),
-            message,
-        });
+        self.warnings.push(Warning { code, message });
     }
 
     /// The workspace-relative path of a FILE or DIR argument.
@@ -180,7 +178,23 @@ impl Session {
 
     /// `None` when the bytes on disk are not the ones the server was shown.
     fn read_file(&mut self, file: &str) -> Result<Option<SourceFile>, Failure> {
-        let answer = self.call(&|backend| backend.document_symbols(Path::new(file)))?;
+        let ask = |backend: &lspctl::Backend| backend.document_symbols(Path::new(file));
+        let mut answer = self.call(&ask)?;
+        // rust-analyzer finds no symbols in any file while it loads the workspace, also when it loads it again.
+        let mut idle_polls = 0;
+        while has_no_symbols(&answer) && idle_polls < 2 {
+            if Instant::now() + RESERVE >= self.deadline {
+                return Err(still_indexing());
+            }
+            std::thread::sleep(POLL);
+            let idle = self.idle_generations()?;
+            idle_polls = if idle.contains(&answer.evidence.owner_generation) {
+                idle_polls + 1
+            } else {
+                0
+            };
+            answer = self.call(&ask)?;
+        }
         let evidence = answer.evidence;
         let document = evidence
             .documents
@@ -322,6 +336,10 @@ impl Session {
 /// itself puts on its diagnostics.
 fn declares_rust_analyzer(capabilities: &Value) -> bool {
     capabilities["providers"]["diagnostics"]["options"]["identifier"] == "rust-analyzer"
+}
+
+fn has_no_symbols(answer: &QueryResult) -> bool {
+    answer.result.as_array().is_none_or(Vec::is_empty)
 }
 
 /// `cargo check` runs under progress too, but no answer waits for it.

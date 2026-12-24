@@ -435,7 +435,9 @@ fn complete(answer: &Answer) -> Result<(), Failure> {
     if !answer.indexed {
         return Err(Failure {
             retry: "safe",
-            ..incomplete("the language server is still indexing; retry, or raise --timeout")
+            ..incomplete(
+                "the language server is still indexing; retry, or raise --timeout; when it never ends, restart it with `scia backend session stop --workspace PATH`",
+            )
         });
     }
     if result.page.is_some_and(|page| !page.complete) {
@@ -665,13 +667,18 @@ fn relative(session: &Session, path: &str) -> String {
 }
 
 fn backend_warnings(answer: &Value) -> Vec<Warning> {
-    let warning = |warning: &Value| Warning {
-        code: warning["code"]
-            .as_str()
-            .unwrap_or("backend_warning")
-            .to_owned()
-            .into(),
-        message: warning["message"].as_str().unwrap_or_default().to_owned(),
+    let warning = |warning: &Value| {
+        let message = warning["message"].as_str().unwrap_or_default();
+        match warning["code"].as_str() {
+            Some("session_synchronization_failed") => Warning {
+                code: "session_synchronization_failed",
+                message: message.to_owned(),
+            },
+            code => Warning {
+                code: "backend_warning",
+                message: format!("{}: {message}", code.unwrap_or("unnamed")),
+            },
+        }
     };
     let warnings = answer["warnings"].as_array().into_iter().flatten();
     warnings.map(warning).collect()
