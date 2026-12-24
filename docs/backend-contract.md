@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `7c37a97b0554188d6380dba15d1aafef0f3de88c` (lspctl 0.1.5, as a library).
+Pinned revision: `c00dd74f5e39ecadd448f1d1c328c44e9c328cf8` (lspctl 0.1.5, as a library).
 
 ## Relied on, not checked
 
@@ -49,12 +49,6 @@ without that index. So scia also needs to know that the server was idle before i
 An answer may point into a file the backend never opened. Scia reads that file after the answer, but there is no digest
 to compare with, so an edit in between is noticed only when the range no longer exists. Of an opened file every change
 is noticed, and marked `stale`.
-
-## Gaps in the pinned revision
-
-| Gap | Effect | How often |
-|---|---|---|
-| the Owner handles `$/progress` at once but queues `window/workDoneProgress/create`; when the `end` overtakes the `create`, the token stays in `progress` until the Owner stops | every later answer waits for the whole `--timeout` and is `partial` with `server_indexing`; `scia backend session stop --workspace .` clears it | 1 in 360 to 1 in 20 cold starts, the more loaded the machine the more often; always `rustAnalyzer/Loading proc-macros` |
 
 ## Decisions
 
