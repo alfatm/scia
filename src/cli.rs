@@ -440,6 +440,7 @@ pub fn parse(arguments: &[OsString]) -> Parsed {
             text,
             exit: 0,
             on_stderr: false,
+            record: None,
         });
     }
     let failure = Failure::new("invalid_arguments", Exit::Input, complaint(&text));

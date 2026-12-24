@@ -1576,6 +1576,46 @@ fn an_apply_writes_every_file_however_short_the_time_limit() {
     assert!(fixture.text("src/many.rs").contains("fn renamed()"));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn an_answer_that_cannot_be_written_is_not_lost_in_silence() {
+    let fixture = Fixture::cold();
+    let locator = fixture.locator("UserService/create", SERVICE);
+    let replace = ["replace", "--locator", &locator, "--stdin"];
+    let full = |arguments: &[&str]| {
+        let mut scia = fixture.command(&fixture.workspace(), arguments);
+        let full = std::fs::File::options().write(true).open("/dev/full");
+        let mut scia = scia.stdout(full.unwrap()).spawn().unwrap();
+        let _ = scia.stdin.take().unwrap().write_all(NEW_CREATE.as_bytes());
+        let output = scia.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(8), "{arguments:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(stderr.contains("the answer was lost"), "{stderr}");
+        stderr
+    };
+    assert!(!full(&["version"]).contains("prv_"));
+    let lost = full(&replace);
+    let record = fixture.previews().remove(0);
+    let preview = record.file_stem().unwrap().to_str().unwrap();
+    assert!(lost.contains(preview), "{lost}");
+    assert!(full(&["apply", preview]).contains(preview));
+    assert!(fixture.text(SERVICE).contains(NEW_CREATE));
+    // A refused apply has no receipt to name, but the caller still has to know which one it was.
+    let unknown = format!("prv_{}", "0".repeat(32));
+    assert!(full(&["apply", &unknown]).contains(&unknown));
+
+    // Nobody reads a closed pipe, so there is nobody to tell.
+    let locator = fixture.locator("UserService/create", SERVICE);
+    let replace = ["replace", "--locator", &locator, "--stdin"];
+    let mut scia = fixture.command(&fixture.workspace(), &replace);
+    let mut scia = scia.spawn().unwrap();
+    drop(scia.stdout.take());
+    drop(scia.stdin.take());
+    let output = scia.wait_with_output().unwrap();
+    assert_eq!((output.status.code(), output.stderr), (Some(2), vec![]));
+}
+
 /// Starts the apply, and kills it as soon as `reached` holds.
 fn kill_apply(fixture: &Fixture, preview: &Value, reached: impl Fn() -> bool) {
     let mut apply = fixture.command(&fixture.workspace(), &["apply", id(preview)]);

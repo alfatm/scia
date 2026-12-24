@@ -69,6 +69,9 @@ scia receipt show prv_0123456789abcdef0123456789abcdef
 scia recovery status
 ```
 
+The same holds when stdout could not be written (exit code 8): the line on stderr, `the answer was lost about prv_…`,
+names the ID to ask for.
+
 A receipt with the outcome `applied` means it is done. When there is no receipt and `required` is `false`, nothing was
 written: make a new preview. The old one may stay reserved for ever (`application_busy`).
 

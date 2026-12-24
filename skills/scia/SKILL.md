@@ -56,7 +56,7 @@ A symbol is `name`, `Type/method`, or `/name` for the top level of a file; `--fi
 | 4 | the server cannot answer, or not yet | retry when `error.retry` is `safe`, else `scia doctor`, else `rg` |
 | 5 | refused: a file changed, or the change is not safe | read the symbol again and make a new preview |
 | 6 | files may have been written | never repeat; `scia receipt show ID`, then `scia recovery status` |
-| 8 | scia or the server failed | go on without scia |
+| 8 | scia or the server failed | go on without scia; when stderr says `the answer was lost about ID`, first `scia receipt show ID` |
 
 ## Rules
 

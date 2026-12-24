@@ -1,12 +1,12 @@
 #![forbid(unsafe_code)]
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-use scia::cli::{self, Cli, Parsed};
+use scia::cli::{self, Cli, Command, Parsed};
 use scia::commands;
 use scia::edit;
 use scia::output::{Exit, Failure, Format, Report};
@@ -30,7 +30,17 @@ fn main() -> ExitCode {
         return backend(&arguments);
     }
     match cli::parse(&arguments) {
-        Parsed::Run(cli) => finish(&watched(*cli)),
+        Parsed::Run(cli) => {
+            let applied = match &cli.command {
+                Command::Apply { id } => Some(id.clone()),
+                _ => None,
+            };
+            let report = watched(*cli);
+            finish(&Report {
+                record: report.record.or(applied),
+                ..report
+            })
+        }
         Parsed::Exit(report) => finish(&report),
     }
 }
@@ -109,11 +119,25 @@ fn watched(cli: Cli) -> Report {
 }
 
 fn finish(report: &Report) -> ExitCode {
-    // A reader that closed the pipe has nobody left to tell.
-    let _ = if report.on_stderr {
-        std::io::stderr().write_all(report.text.as_bytes())
-    } else {
-        std::io::stdout().write_all(report.text.as_bytes())
-    };
-    ExitCode::from(report.exit)
+    let text = report.text.as_bytes();
+    if report.on_stderr {
+        // There is no other place left to tell of a failure.
+        let _ = std::io::stderr().write_all(text);
+        return ExitCode::from(report.exit);
+    }
+    let mut stdout = std::io::stdout();
+    let written = stdout.write_all(text).and_then(|()| stdout.flush());
+    match written {
+        // A reader that closed the pipe has nobody left to tell.
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => {
+            let record = report.record.as_deref();
+            let about = record.map_or(String::new(), |id| format!(" about {id}"));
+            let _ = writeln!(
+                std::io::stderr(),
+                "scia: the answer was lost{about}: cannot write to standard output: {error}"
+            );
+            ExitCode::from(Exit::Internal as u8)
+        }
+        _ => ExitCode::from(report.exit),
+    }
 }
