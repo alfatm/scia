@@ -1,0 +1,893 @@
+//! Questions about one place in the code: where it is used, defined and implemented, what it is, and what is wrong
+//! with it.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::path::Path;
+use std::rc::Rc;
+
+use lspctl::{DiagnosticState, Evidence, QueryResult, SourcePosition};
+use serde_json::{Value, json};
+
+use crate::backend::{Answer, Session, SourceFile, Text, encoding};
+use crate::cli::PlaceArgs;
+use crate::output::{Completeness, Exit, Failure, Meta};
+use crate::resolve::{MAX_FILES, Target, inside, resolve_named};
+use crate::symbols::{Precision, Symbol};
+use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
+
+/// The backend's own largest page.
+const PAGE: usize = 1000;
+const MAX_LINE_CHARACTERS: usize = 200;
+
+/// The name an LSP question is asked about.
+pub struct Occurrence {
+    pub file: Rc<SourceFile>,
+    at: SourcePosition,
+    /// The symbol's path, when a symbol was named and not a position.
+    path: Option<String>,
+}
+
+impl Occurrence {
+    pub fn named(session: &mut Session, place: &PlaceArgs) -> Result<Self, Failure> {
+        let Some(at) = place.position else {
+            let target = resolve_named(session, &place.symbol)?;
+            return Self::of(&target);
+        };
+        let file = session.argument(place.symbol.file.as_deref().unwrap_or_default())?;
+        let file = session.file(&file)?;
+        if !holds(&file.snapshot, at) {
+            let (line, column) = (u64::from(at.line) + 1, u64::from(at.column) + 1);
+            let message = format!("{} has no position {line}:{column}", file.file);
+            return Err(Failure::new("invalid_position", Exit::Input, message));
+        }
+        Ok(Self {
+            file,
+            at,
+            path: None,
+        })
+    }
+
+    /// The name in a definition.
+    pub fn of(target: &Target) -> Result<Self, Failure> {
+        let name = target.symbol.selection.start;
+        let (line, column) = target
+            .file
+            .snapshot
+            .scalar_position(name)
+            .ok_or_else(|| malformed("a symbol's name"))?;
+        Ok(Self {
+            file: Rc::clone(&target.file),
+            at: SourcePosition { line, column },
+            path: Some(target.symbol.qualified()),
+        })
+    }
+
+    fn ask(
+        &self,
+        session: &mut Session,
+        call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
+    ) -> Result<Answer, Failure> {
+        let answer = session.query(|backend| call(backend, Path::new(&self.file.file), self.at))?;
+        session.require_same_bytes(&self.file, &answer.result.evidence)?;
+        Ok(answer)
+    }
+}
+
+/// The end of a line is a position too.
+fn holds(snapshot: &Snapshot, at: SourcePosition) -> bool {
+    let (Ok(line), Ok(column)) = (usize::try_from(at.line), usize::try_from(at.column)) else {
+        return false;
+    };
+    snapshot.text().split('\n').nth(line).is_some_and(|text| {
+        let text = text.strip_suffix('\r').unwrap_or(text);
+        column <= text.chars().count()
+    })
+}
+
+/// The answer to one question, for its own command or as a part of `inspect`.
+pub struct Part {
+    pub result: Value,
+    completeness: Completeness,
+    /// Some of it was computed from bytes the server did not see.
+    stale: bool,
+    /// Why it is less than what was asked for, other than by a limit.
+    lacking: Option<&'static str>,
+    truncated: Option<&'static str>,
+}
+
+impl Part {
+    fn new(result: Value, completeness: Completeness, answer: &Answer) -> Self {
+        let lacking = if !answer.indexed {
+            Some("server_indexing")
+        } else if !answer.refreshed {
+            Some("refresh_incomplete")
+        } else {
+            None
+        };
+        Self {
+            result,
+            completeness,
+            stale: false,
+            lacking,
+            truncated: None,
+        }
+    }
+
+    /// The first reason stays.
+    fn lacks(&mut self, reason: &'static str) {
+        self.lacking = self.lacking.or(Some(reason));
+    }
+
+    fn take_state(&mut self, items: &Items) {
+        self.stale |= items.stale;
+        if items.unread {
+            self.lacks("file_not_read");
+        }
+    }
+
+    pub fn answer(self, session: &Session) -> (Value, Meta) {
+        let mut meta = session.meta(self.completeness());
+        if let Some(reason) = self.truncated {
+            meta.truncate(reason);
+        }
+        (self.result, meta)
+    }
+
+    pub fn completeness(&self) -> Completeness {
+        if self.stale || self.lacking.is_some() || self.truncated.is_some() {
+            Completeness::Partial
+        } else {
+            self.completeness
+        }
+    }
+
+    pub fn truncated(&self) -> Option<&'static str> {
+        self.truncated
+    }
+
+    /// The status in `inspect`, and the reason for any but `ok`.
+    pub fn status(&self) -> (&'static str, Option<&'static str>) {
+        if self.stale {
+            return ("stale", Some("source_changed"));
+        }
+        let reason = self.lacking.or(self.truncated);
+        let status = if reason.is_some() { "partial" } else { "ok" };
+        (status, reason)
+    }
+}
+
+/// Where a server points: the range of a name, and the end of what it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Location {
+    uri: String,
+    name: LspRange,
+    end: Position,
+}
+
+/// Reads `Location`, `Location[]`, `LocationLink[]` or null.
+fn locations(result: &Value) -> Result<Vec<Location>, Failure> {
+    let items = match result {
+        Value::Null => &[],
+        Value::Array(items) => items.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    items.iter().map(location).collect()
+}
+
+fn location(item: &Value) -> Result<Location, Failure> {
+    let is_link = item.get("targetUri").is_some();
+    let (uri, name, whole) = if is_link {
+        ("targetUri", "targetSelectionRange", "targetRange")
+    } else {
+        ("uri", "range", "range")
+    };
+    let uri = item[uri]
+        .as_str()
+        .ok_or_else(|| malformed("a location's uri"))?;
+    Ok(Location {
+        uri: uri.to_owned(),
+        name: lsp_range(&item[name])?,
+        end: lsp_range(&item[whole])?.end,
+    })
+}
+
+fn lsp_range(value: &Value) -> Result<LspRange, Failure> {
+    serde_json::from_value(value.clone()).map_err(|_| malformed("a range"))
+}
+
+fn malformed(what: &str) -> Failure {
+    let message = format!("the language server gave {what} that cannot be read");
+    Failure::new("malformed_server_result", Exit::Internal, message)
+}
+
+/// A location by the file it is in: relative to the workspace, or as the server names it when it is elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Spot {
+    file: String,
+    external: bool,
+    name: LspRange,
+    end: Position,
+}
+
+impl Spot {
+    fn new(session: &Session, location: Location) -> Self {
+        let inside = inside(session, &location.uri);
+        Self {
+            external: inside.is_none(),
+            file: inside.unwrap_or_else(|| session.path_of_uri(&location.uri)),
+            name: location.name,
+            end: location.end,
+        }
+    }
+
+    fn order(&self) -> (&str, Position, Position, Position) {
+        (&self.file, self.name.start, self.name.end, self.end)
+    }
+}
+
+/// Sorted by place, each once.
+fn spots(session: &Session, result: &Value) -> Result<Vec<Spot>, Failure> {
+    let mut spots: Vec<Spot> = locations(result)?
+        .into_iter()
+        .map(|location| Spot::new(session, location))
+        .collect();
+    spots.sort_by(|left, right| left.order().cmp(&right.order()));
+    spots.dedup();
+    Ok(spots)
+}
+
+/// The items of an answer, with the state of the files they point into.
+#[derive(Default)]
+struct Items {
+    texts: BTreeMap<String, Text>,
+    /// Files whose symbols are known too.
+    opened: BTreeMap<String, Rc<SourceFile>>,
+    items: Vec<Value>,
+    stale: bool,
+    unread: bool,
+}
+
+/// What stands at a spot, when its columns could be read.
+struct Found {
+    snapshot: Rc<Snapshot>,
+    name: Range<usize>,
+    /// `None` when the file was not opened, or changed since the answer.
+    source: Option<Rc<SourceFile>>,
+}
+
+impl Items {
+    /// Opens the files of the spots, up to the limit; false when some were left out.
+    fn open(&mut self, session: &mut Session, spots: &[Spot]) -> bool {
+        let files: BTreeSet<&str> = spots
+            .iter()
+            .filter(|spot| !spot.external)
+            .map(|spot| spot.file.as_str())
+            .collect();
+        for file in files.iter().take(MAX_FILES) {
+            let source = session.file_if_readable(file);
+            match source {
+                Some(source) => {
+                    self.opened.insert((*file).to_owned(), source);
+                }
+                None => self.unread = true,
+            }
+        }
+        files.len() <= MAX_FILES
+    }
+
+    /// Adds `{file, line, column, endLine, endColumn}`, or less where that would be a guess.
+    fn add(&mut self, session: &mut Session, evidence: &Evidence, spot: &Spot) -> Option<Found> {
+        let mut item = json!({"file": spot.file, "line": u64::from(spot.name.start.line) + 1});
+        if spot.external {
+            item["external"] = json!(true);
+            self.items.push(item);
+            return None;
+        }
+        let text = self
+            .texts
+            .entry(spot.file.clone())
+            .or_insert_with(|| session.text(&spot.file, evidence))
+            .clone();
+        let Some(snapshot) = text.snapshot else {
+            self.unread = true;
+            self.mark(&mut item, text.stale);
+            self.items.push(item);
+            return None;
+        };
+        let name = columns(&mut item, &snapshot, spot, encoding(evidence));
+        let source = self.opened.get(&spot.file).cloned();
+        let changed = source
+            .as_ref()
+            .is_some_and(|source| source.snapshot.digest() != snapshot.digest());
+        self.mark(&mut item, text.stale || changed || name.is_none());
+        self.items.push(item);
+        Some(Found {
+            source: source.filter(|_| !changed),
+            snapshot,
+            name: name?,
+        })
+    }
+
+    fn mark(&mut self, item: &mut Value, stale: bool) {
+        if stale {
+            item["stale"] = json!(true);
+            self.stale = true;
+        }
+    }
+
+    fn set(&mut self, field: &str, value: Value) {
+        if let Some(item) = self.items.last_mut() {
+            item[field] = value;
+        }
+    }
+}
+
+/// Adds the columns, and gives the bytes of the name; `None` when the text has no such range.
+fn columns(
+    item: &mut Value,
+    snapshot: &Snapshot,
+    spot: &Spot,
+    encoding: PositionEncoding,
+) -> Option<Range<usize>> {
+    let name = snapshot.byte_range(spot.name, encoding)?;
+    let end = snapshot.byte_offset(spot.end, encoding)?;
+    let (_, column) = snapshot.scalar_position(name.start)?;
+    let (end_line, end_column) = snapshot.scalar_position(end)?;
+    item["column"] = json!(u64::from(column) + 1);
+    item["endLine"] = json!(u64::from(end_line) + 1);
+    item["endColumn"] = json!(u64::from(end_column) + 1);
+    Some(name)
+}
+
+pub fn go_to(
+    session: &mut Session,
+    place: &PlaceArgs,
+    call: fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
+) -> Result<(Value, Meta), Failure> {
+    let place = Occurrence::named(session, place)?;
+    let answer = place.ask(session, call)?;
+    let spots = spots(session, &answer.result.result)?;
+    let mut items = Items::default();
+    // A file over the limit costs its items `path` and `kind`, which are extra.
+    items.open(session, &spots);
+    for spot in &spots {
+        let found = items.add(session, &answer.result.evidence, spot);
+        let symbol = found.as_ref().and_then(|found| {
+            let symbols = &found.source.as_ref()?.symbols;
+            symbols.iter().find(|symbol| symbol.selection == found.name)
+        });
+        if let Some(symbol) = symbol {
+            items.set("path", json!(symbol.qualified()));
+            items.set("kind", json!(symbol.kind));
+        }
+    }
+    let result = json!({"items": items.items});
+    let mut part = Part::new(result, Completeness::Unknown, &answer);
+    part.take_state(&items);
+    Ok(part.answer(session))
+}
+
+pub fn hover(session: &mut Session, place: &PlaceArgs) -> Result<(Value, Meta), Failure> {
+    let place = Occurrence::named(session, place)?;
+    let answer = place.ask(session, lspctl::Backend::hover)?;
+    let result = match hover_text(&answer.result.result)? {
+        Some((markup, text)) => {
+            let mut result = json!({"markup": markup, "text": text});
+            if let Some(path) = &place.path {
+                result["path"] = json!(path);
+            }
+            result
+        }
+        None => Value::Null,
+    };
+    let completeness = if result.is_null() {
+        Completeness::Unknown
+    } else {
+        Completeness::Complete
+    };
+    Ok(Part::new(result, completeness, &answer).answer(session))
+}
+
+/// The markup and text of a hover; the backend wraps the one there is in a list. Blank text is no hover.
+fn hover_text(result: &Value) -> Result<Option<(&'static str, String)>, Failure> {
+    let hover = result.as_array().map_or(Some(result), |list| list.first());
+    let Some(hover) = hover.filter(|hover| !hover.is_null()) else {
+        return Ok(None);
+    };
+    let contents = &hover["contents"];
+    let (markup, text) = match contents {
+        Value::Array(parts) => {
+            let parts: Vec<String> = parts.iter().map(marked).collect::<Result<_, _>>()?;
+            ("markdown", parts.join("\n\n"))
+        }
+        Value::Object(content) if content.contains_key("kind") => {
+            let markup = match content["kind"].as_str() {
+                Some("markdown") => "markdown",
+                Some("plaintext") => "plaintext",
+                _ => return Err(malformed("a hover")),
+            };
+            let text = contents["value"]
+                .as_str()
+                .ok_or_else(|| malformed("a hover"))?;
+            (markup, text.to_owned())
+        }
+        one => ("markdown", marked(one)?),
+    };
+    Ok((!text.trim().is_empty()).then_some((markup, text)))
+}
+
+/// A `MarkedString`: Markdown, or code with its language.
+fn marked(value: &Value) -> Result<String, Failure> {
+    if let Some(text) = value.as_str() {
+        return Ok(text.to_owned());
+    }
+    let code = value["language"].as_str().zip(value["value"].as_str());
+    code.map(|(language, code)| format!("```{language}\n{code}\n```"))
+        .ok_or_else(|| malformed("a hover"))
+}
+
+pub struct Refs {
+    pub limit: usize,
+    /// Name the definition each reference stands in.
+    pub group: bool,
+    /// Add the line.
+    pub source: bool,
+    pub declaration: bool,
+}
+
+pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result<Part, Failure> {
+    let answer = place.ask(session, |backend, file, at| {
+        backend.references(file, at, options.declaration, PAGE)
+    })?;
+    let mut spots = spots(session, &answer.result.result)?;
+    let total = spots.len();
+    let whole_page = answer.result.page.is_none_or(|page| page.complete);
+    spots.truncate(options.limit);
+
+    let mut items = Items::default();
+    let mut grouped = true;
+    if options.group {
+        grouped = items.open(session, &spots);
+    }
+    for spot in &spots {
+        let found = items.add(session, &answer.result.evidence, spot);
+        let Some(found) = found else {
+            continue;
+        };
+        if options.source {
+            let (text, cut) = line_text(&found.snapshot, found.name.start);
+            items.set("text", json!(text));
+            if cut {
+                items.set("textTruncated", json!(true));
+            }
+        }
+        let symbol = found
+            .source
+            .as_ref()
+            .and_then(|source| enclosing(&source.symbols, &found.name));
+        if let Some(symbol) = symbol {
+            items.set("symbol", json!(symbol.qualified()));
+        }
+    }
+
+    let known = whole_page && answer.indexed;
+    let result = json!({"total": known.then_some(total), "items": items.items});
+    let mut part = Part::new(result, Completeness::Unknown, &answer);
+    part.take_state(&items);
+    if !grouped {
+        let message =
+            format!("only the references in the first {MAX_FILES} files name their symbol");
+        session.warn("grouping_limited", message);
+        part.lacks("grouping_limited");
+    }
+    if total > options.limit {
+        part.truncated = Some("limit");
+    } else if !whole_page {
+        part.truncated = Some("server_limit");
+    }
+    Ok(part)
+}
+
+/// The trimmed line holding `byte`, and whether its end was cut off.
+fn line_text(snapshot: &Snapshot, byte: usize) -> (String, bool) {
+    let (before, after) = snapshot.text().split_at(byte);
+    let start = before.rfind('\n').map_or(0, |at| at + 1);
+    let end = byte + after.find('\n').unwrap_or(after.len());
+    let line = snapshot.text()[start..end].trim();
+    let text: String = line.chars().take(MAX_LINE_CHARACTERS).collect();
+    let cut = text.len() < line.len();
+    (text, cut)
+}
+
+/// The smallest definition that holds the whole range; of two alike, the inner one.
+fn enclosing<'a>(symbols: &'a [Symbol], range: &Range<usize>) -> Option<&'a Symbol> {
+    symbols
+        .iter()
+        .filter(|symbol| symbol.precision == Precision::Definition)
+        .filter(|symbol| symbol.range.start <= range.start && range.end <= symbol.range.end)
+        .min_by_key(|symbol| (symbol.range.len(), Reverse(symbol.depth())))
+}
+
+/// What diagnostics are asked for.
+pub enum Scope {
+    File(Rc<SourceFile>),
+    Symbol(Target),
+    Workspace,
+}
+
+pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result<Part, Failure> {
+    let file = match scope {
+        Scope::File(file) => Some(file),
+        Scope::Symbol(target) => Some(&target.file),
+        Scope::Workspace => None,
+    };
+    let answer = match file {
+        Some(file) => file_diagnostics(session, file)?,
+        None => session.query(|backend| backend.workspace_diagnostics(PAGE))?,
+    };
+    let evidence = &answer.result.evidence;
+    if let Scope::Symbol(target) = scope {
+        session.require_same_bytes(&target.file, evidence)?;
+    }
+
+    let mut found = match file {
+        Some(file) => reported(&file.file, &answer.result.result)?,
+        None => reported_by_file(session, &answer.result.result)?,
+    };
+    if let Scope::Symbol(target) = scope {
+        let (snapshot, encoding) = (&target.file.snapshot, encoding(evidence));
+        found.retain(|(spot, _)| {
+            // One that cannot be placed is kept: it may be in the symbol.
+            snapshot
+                .byte_range(spot.name, encoding)
+                .is_none_or(|range| meets(&range, &target.symbol.range))
+        });
+    }
+    found.sort_by(|(left, _), (right, _)| left.order().cmp(&right.order()));
+    let total = found.len();
+    found.truncate(limit);
+
+    let mut items = Items::default();
+    for (spot, diagnostic) in &found {
+        items.add(session, evidence, spot);
+        items.set("severity", json!(severity(&diagnostic["severity"])));
+        items.set("message", diagnostic["message"].clone());
+        for field in ["code", "source"] {
+            if !diagnostic[field].is_null() {
+                items.set(field, diagnostic[field].clone());
+            }
+        }
+    }
+
+    let files = match file {
+        Some(file) => BTreeSet::from([(file.file.as_str(), false)]),
+        None => found
+            .iter()
+            .map(|(spot, _)| (spot.file.as_str(), spot.external))
+            .collect(),
+    };
+    let bytes = compare_with_disk(session, evidence, &files);
+    let state = answer.result.diagnostics.as_ref();
+    let freshness = if items.stale {
+        "stale"
+    } else {
+        freshness(state, answer.indexed && answer.refreshed, bytes)
+    };
+    let result = json!({
+        "freshness": freshness,
+        "source": state.map(|state| &state.source),
+        "items": items.items,
+    });
+    let mut part = Part::new(result, Completeness::Complete, &answer);
+    part.take_state(&items);
+    part.stale |= freshness == "stale";
+    if freshness == "unknown" {
+        part.lacks("diagnostics_unknown");
+    }
+    if total > limit {
+        part.truncated = Some("limit");
+    } else if answer.result.page.is_some_and(|page| !page.complete) {
+        part.truncated = Some("server_limit");
+    }
+    let rust_analyzer = session.server_is_rust_analyzer()?;
+    if rust_analyzer {
+        let message = "these are rust-analyzer's own checks; cargo check finds more";
+        session.warn("native_diagnostics_only", message.to_owned());
+    }
+    Ok(part)
+}
+
+/// Asks for them, or takes what the server last published when it cannot be asked.
+fn file_diagnostics(session: &mut Session, file: &SourceFile) -> Result<Answer, Failure> {
+    let path = Path::new(&file.file);
+    let pulled = session.query(|backend| backend.document_diagnostics(path));
+    match pulled {
+        Err(failure) if failure.code == "capability_unavailable" => {
+            session.query(|backend| backend.published_diagnostics(path, PAGE))
+        }
+        pulled => pulled,
+    }
+}
+
+/// The diagnostics of one file: a pull report, or the list that was published.
+fn reported(file: &str, report: &Value) -> Result<Vec<(Spot, Value)>, Failure> {
+    let items = report.as_array().or_else(|| report["items"].as_array());
+    let items = items.ok_or_else(|| malformed("a list of diagnostics"))?;
+    let diagnostic = |item: &Value| {
+        if !item["message"].is_string() {
+            return Err(malformed("a diagnostic"));
+        }
+        let range = lsp_range(&item["range"])?;
+        let spot = Spot {
+            file: file.to_owned(),
+            external: false,
+            name: range,
+            end: range.end,
+        };
+        Ok((spot, item.clone()))
+    };
+    items.iter().map(diagnostic).collect()
+}
+
+/// The diagnostics of a workspace report, file by file.
+fn reported_by_file(session: &Session, report: &Value) -> Result<Vec<(Spot, Value)>, Failure> {
+    let reports = report["items"]
+        .as_array()
+        .ok_or_else(|| malformed("a workspace report"))?;
+    let mut found = Vec::new();
+    for report in reports {
+        let uri = report["uri"]
+            .as_str()
+            .ok_or_else(|| malformed("a report's uri"))?;
+        let inside = inside(session, uri);
+        let external = inside.is_none();
+        let file = inside.unwrap_or_else(|| session.path_of_uri(uri));
+        for (spot, diagnostic) in reported(&file, report)? {
+            found.push((Spot { external, ..spot }, diagnostic));
+        }
+    }
+    Ok(found)
+}
+
+/// Whether a diagnostic lies in the definition, at least in part. An empty one points between two characters, and
+/// belongs to what ends there as well.
+fn meets(diagnostic: &Range<usize>, definition: &Range<usize>) -> bool {
+    if diagnostic.is_empty() {
+        definition.start <= diagnostic.start && diagnostic.start <= definition.end
+    } else {
+        diagnostic.start < definition.end && definition.start < diagnostic.end
+    }
+}
+
+fn severity(number: &Value) -> &'static str {
+    match number.as_u64() {
+        Some(1) => "error",
+        Some(2) => "warning",
+        Some(3) => "information",
+        Some(4) => "hint",
+        _ => "unknown",
+    }
+}
+
+/// The files of an answer against what the server was shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bytes {
+    Same,
+    Changed,
+    /// The server read one of them by itself, or it is outside the workspace.
+    Unknown,
+}
+
+/// Takes each file with whether it is external; such a file is not opened.
+fn compare_with_disk(
+    session: &mut Session,
+    evidence: &Evidence,
+    files: &BTreeSet<(&str, bool)>,
+) -> Bytes {
+    let mut bytes = Bytes::Same;
+    for (file, external) in files {
+        if *external || !session.was_shown(evidence, file) {
+            bytes = Bytes::Unknown;
+            continue;
+        }
+        let text = session.text_on_disk(file, evidence);
+        if text.stale {
+            return Bytes::Changed;
+        }
+    }
+    bytes
+}
+
+fn freshness(state: Option<&DiagnosticState>, settled: bool, bytes: Bytes) -> &'static str {
+    let reported_fresh = state.is_some_and(|state| state.fresh && state.complete);
+    match bytes {
+        Bytes::Changed => "stale",
+        Bytes::Same if reported_fresh && settled => "fresh",
+        Bytes::Same | Bytes::Unknown => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::symbols::SymbolKind;
+
+    fn range(numbers: [u32; 4]) -> Value {
+        let [line, character, end_line, end_character] = numbers;
+        json!({
+            "start": {"line": line, "character": character},
+            "end": {"line": end_line, "character": end_character},
+        })
+    }
+
+    #[test]
+    fn every_location_shape_is_read_and_nothing_is_guessed() {
+        let plain = json!({"uri": "file:///a", "range": range([1, 2, 1, 5])});
+        let expected = Location {
+            uri: "file:///a".to_owned(),
+            name: lsp_range(&range([1, 2, 1, 5])).unwrap(),
+            end: Position {
+                line: 1,
+                character: 5,
+            },
+        };
+        assert_eq!(locations(&Value::Null).unwrap(), []);
+        assert_eq!(locations(&json!([])).unwrap(), []);
+        assert_eq!(locations(&plain).unwrap(), std::slice::from_ref(&expected));
+        // The name of a link is its selection, and its end the end of the whole definition.
+        let link = json!({
+            "targetUri": "file:///a",
+            "targetRange": range([0, 0, 9, 1]),
+            "targetSelectionRange": range([1, 2, 1, 5]),
+        });
+        let linked = Location {
+            end: Position {
+                line: 9,
+                character: 1,
+            },
+            ..expected.clone()
+        };
+        assert_eq!(
+            locations(&json!([plain, link])).unwrap(),
+            [expected, linked]
+        );
+        for broken in [
+            json!([{"uri": "file:///a"}]),
+            json!([{"range": range([1, 2, 1, 5])}]),
+            json!([{"targetUri": "file:///a", "targetRange": range([0, 0, 9, 1])}]),
+            json!("file:///a"),
+        ] {
+            let failure = locations(&broken).unwrap_err();
+            assert_eq!(failure.code, "malformed_server_result", "{broken}");
+        }
+    }
+
+    #[test]
+    fn every_hover_shape_is_read() {
+        let text = |contents: Value| hover_text(&json!([{"contents": contents}])).unwrap();
+        let some = |markup, text: &str| Some((markup, text.to_owned()));
+        assert_eq!(
+            text(json!({"kind": "markdown", "value": "*a*"})),
+            some("markdown", "*a*")
+        );
+        assert_eq!(
+            text(json!({"kind": "plaintext", "value": "a"})),
+            some("plaintext", "a")
+        );
+        assert_eq!(text(json!("*a*")), some("markdown", "*a*"));
+        let code = json!({"language": "rust", "value": "fn a()"});
+        assert_eq!(text(code.clone()), some("markdown", "```rust\nfn a()\n```"));
+        assert_eq!(
+            text(json!([code, "docs"])),
+            some("markdown", "```rust\nfn a()\n```\n\ndocs")
+        );
+        for nothing in [
+            json!(""),
+            json!([]),
+            json!({"kind": "markdown", "value": " \n"}),
+        ] {
+            assert_eq!(text(nothing), None);
+        }
+        assert_eq!(hover_text(&json!([])).unwrap(), None);
+        assert_eq!(hover_text(&Value::Null).unwrap(), None);
+        for broken in [json!(7), json!({"kind": "html", "value": "a"}), json!([{}])] {
+            assert!(hover_text(&json!([{"contents": broken}])).is_err());
+        }
+    }
+
+    fn symbol(path: &[&str], range: Range<usize>, precision: Precision) -> Symbol {
+        Symbol {
+            path: path.iter().map(|name| (*name).to_owned()).collect(),
+            kind: SymbolKind::Function,
+            detail: None,
+            selection: range.clone(),
+            range,
+            precision,
+        }
+    }
+
+    #[test]
+    fn the_enclosing_symbol_is_the_innermost_one_that_holds_the_whole_range() {
+        let symbols = [
+            symbol(&["outer"], 10..50, Precision::Definition),
+            symbol(&["outer", "inner"], 20..30, Precision::Definition),
+            symbol(&["outer", "inner", "same"], 20..30, Precision::Definition),
+            symbol(&["hint"], 41..43, Precision::LocationOnly),
+        ];
+        let at = |range: Range<usize>| enclosing(&symbols, &range).map(Symbol::name);
+        assert_eq!(at(20..22), Some("same"));
+        assert_eq!(at(28..30), Some("same"));
+        assert_eq!(at(28..31), Some("outer"));
+        assert_eq!(at(19..21), Some("outer"));
+        assert_eq!(at(10..12), Some("outer"));
+        assert_eq!(at(48..50), Some("outer"));
+        assert_eq!(at(41..43), Some("outer"));
+        assert_eq!(at(9..11), None);
+        assert_eq!(at(50..51), None);
+    }
+
+    #[test]
+    fn a_diagnostic_belongs_to_the_definitions_it_touches() {
+        let definition = 10..20;
+        for (range, inside) in [
+            (5..10, false),
+            (5..11, true),
+            (12..13, true),
+            (19..25, true),
+            (20..25, false),
+            (10..10, true),
+            (20..20, true),
+            (21..21, false),
+        ] {
+            assert_eq!(meets(&range, &definition), inside, "{range:?}");
+        }
+    }
+
+    #[test]
+    fn severities_have_names() {
+        let names = [1, 2, 3, 4, 5].map(|number| severity(&json!(number)));
+        assert_eq!(
+            names,
+            ["error", "warning", "information", "hint", "unknown"]
+        );
+        assert_eq!(severity(&Value::Null), "unknown");
+    }
+
+    #[test]
+    fn only_a_settled_server_that_saw_these_bytes_is_fresh() {
+        let state = |fresh, complete| DiagnosticState {
+            source: "published".to_owned(),
+            fresh,
+            complete,
+            workspace_complete: None,
+        };
+        let whole = state(true, true);
+        assert_eq!(freshness(Some(&whole), true, Bytes::Same), "fresh");
+        assert_eq!(freshness(Some(&whole), true, Bytes::Changed), "stale");
+        assert_eq!(freshness(Some(&whole), true, Bytes::Unknown), "unknown");
+        assert_eq!(freshness(Some(&whole), false, Bytes::Same), "unknown");
+        for part in [state(false, true), state(true, false)] {
+            assert_eq!(freshness(Some(&part), true, Bytes::Same), "unknown");
+        }
+        assert_eq!(freshness(None, true, Bytes::Same), "unknown");
+    }
+
+    #[test]
+    fn a_line_is_trimmed_and_cut_by_characters() {
+        let long = "я".repeat(MAX_LINE_CHARACTERS + 1);
+        let file = Snapshot::from_text(format!("a\n\t b c \r\n{long}"));
+        assert_eq!(line_text(&file, 4), ("b c".to_owned(), false));
+        let (text, cut) = line_text(&file, 10);
+        assert_eq!((text.chars().count(), cut), (MAX_LINE_CHARACTERS, true));
+    }
+
+    #[test]
+    fn a_position_must_exist_in_the_text() {
+        let file = Snapshot::from_text("🦀x\r\n".to_owned());
+        let at = |line, column| holds(&file, SourcePosition { line, column });
+        assert!(at(0, 0) && at(0, 2) && at(1, 0));
+        assert!(!at(0, 3) && !at(1, 1) && !at(2, 0));
+    }
+}

@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::error::ErrorKind;
-use clap::{Args, Parser, Subcommand};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use lspctl::SourcePosition;
 
 use crate::output::{Exit, Failure, Format, Report};
 use crate::symbols::{SourceLocator, SymbolKind};
@@ -43,12 +44,68 @@ pub struct GlobalOptions {
     /// Largest output, at least 1024 [default: 1048576 for json, 16384 for compact]
     #[arg(long, global = true, value_name = "N", value_parser = parse_max_bytes)]
     pub max_output_bytes: Option<usize>,
+    /// Add what the command cost to `meta.timings`
+    #[arg(long, global = true)]
+    pub timings: bool,
 }
 
 impl GlobalOptions {
     pub fn max_bytes(&self) -> usize {
         self.max_output_bytes.unwrap_or(self.format.default_bytes())
     }
+}
+
+/// How a command names one definition.
+#[derive(Debug, Clone, Args)]
+pub struct SymbolArgs {
+    /// name, Type/method, or /name for the top level of a file
+    pub symbol: Option<String>,
+    #[arg(long)]
+    pub file: Option<String>,
+    /// function, method, struct, …
+    #[arg(long, value_parser = parse_kind, requires = "symbol")]
+    pub kind: Option<SymbolKind>,
+    /// A locator from an earlier answer, instead of SYMBOL
+    #[arg(long, value_name = "JSON", value_parser = parse_locator, conflicts_with_all = ["symbol", "file", "kind"])]
+    pub locator: Option<SourceLocator>,
+}
+
+/// How a command names one definition, or one occurrence of any name.
+#[derive(Debug, Clone, Args)]
+pub struct PlaceArgs {
+    #[command(flatten)]
+    pub symbol: SymbolArgs,
+    /// A place in FILE instead of SYMBOL, both numbers from 1, the column in characters
+    #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position, requires = "file")]
+    pub position: Option<SourcePosition>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum GroupBy {
+    Symbol,
+}
+
+fn one_symbol() -> ArgGroup {
+    ArgGroup::new("target")
+        .args(["symbol", "locator"])
+        .required(true)
+}
+
+fn one_place() -> ArgGroup {
+    ArgGroup::new("target")
+        .args(["symbol", "locator", "position"])
+        .required(true)
+}
+
+fn diagnosed() -> ArgGroup {
+    ArgGroup::new("target")
+        .args(["symbol", "locator", "file", "all"])
+        .required(true)
+        .multiple(true)
+}
+
+fn parse_items() -> clap::builder::RangedI64ValueParser<u16> {
+    clap::value_parser!(u16).range(1..=1000)
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -76,18 +133,83 @@ pub enum Command {
         depth: Option<u16>,
     },
     /// Print the full definition of one symbol
+    #[command(group = one_symbol())]
     Read {
-        /// name, Type/method, or /name for the top level of a file
-        #[arg(required_unless_present = "locator")]
-        symbol: Option<String>,
+        #[command(flatten)]
+        target: SymbolArgs,
+    },
+    /// List the uses of a symbol that the language server knows
+    #[command(group = one_place())]
+    Refs {
+        #[command(flatten)]
+        target: PlaceArgs,
+        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items())]
+        limit: u16,
+        /// Name the definition each use stands in
+        #[arg(long, value_enum)]
+        group_by: Option<GroupBy>,
+        /// Add the line of each use
         #[arg(long)]
-        file: Option<String>,
-        /// function, method, struct, …
-        #[arg(long, value_parser = parse_kind)]
-        kind: Option<SymbolKind>,
-        /// A locator from an earlier answer, instead of SYMBOL
-        #[arg(long, value_name = "JSON", value_parser = parse_locator, conflicts_with_all = ["symbol", "file", "kind"])]
-        locator: Option<SourceLocator>,
+        include_source: bool,
+        /// List the symbol's own definition too
+        #[arg(long)]
+        include_declaration: bool,
+    },
+    /// Show where a symbol is defined
+    #[command(group = one_place())]
+    Definition {
+        #[command(flatten)]
+        target: PlaceArgs,
+    },
+    /// Show where a symbol is declared, such as the trait's method of an impl's
+    #[command(group = one_place())]
+    Declaration {
+        #[command(flatten)]
+        target: PlaceArgs,
+    },
+    /// Show where the type of a symbol is defined
+    #[command(group = one_place())]
+    TypeDefinition {
+        #[command(flatten)]
+        target: PlaceArgs,
+    },
+    /// List the implementations of a trait, interface or method
+    #[command(group = one_place())]
+    Implementations {
+        #[command(flatten)]
+        target: PlaceArgs,
+    },
+    /// Show the type, signature and documentation of a symbol
+    #[command(group = one_place())]
+    Hover {
+        #[command(flatten)]
+        target: PlaceArgs,
+    },
+    /// List the language server's diagnostics of a file, a symbol, or the workspace
+    #[command(group = diagnosed())]
+    Diagnostics {
+        #[command(flatten)]
+        target: SymbolArgs,
+        /// The whole workspace, where the server supports it
+        #[arg(long, conflicts_with_all = ["symbol", "file", "kind", "locator"])]
+        all: bool,
+        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items())]
+        limit: u16,
+    },
+    /// Show a symbol with its source, uses and diagnostics in one answer
+    #[command(group = one_symbol())]
+    Inspect {
+        #[command(flatten)]
+        target: SymbolArgs,
+        /// Add the full definition
+        #[arg(long)]
+        source: bool,
+        /// Add up to N uses
+        #[arg(long, value_name = "N", value_parser = parse_items())]
+        refs: Option<u16>,
+        /// Add the diagnostics in the definition
+        #[arg(long)]
+        diagnostics: bool,
     },
     /// Show the versions of scia and its backend
     Version,
@@ -99,20 +221,28 @@ impl Command {
             Self::Find { .. } => "find",
             Self::Outline { .. } => "outline",
             Self::Read { .. } => "read",
+            Self::Refs { .. } => "refs",
+            Self::Definition { .. } => "definition",
+            Self::Declaration { .. } => "declaration",
+            Self::TypeDefinition { .. } => "type-definition",
+            Self::Implementations { .. } => "implementations",
+            Self::Hover { .. } => "hover",
+            Self::Diagnostics { .. } => "diagnostics",
+            Self::Inspect { .. } => "inspect",
             Self::Version => "version",
         }
     }
 }
 
 pub enum Parsed {
-    Run(Cli),
+    Run(Box<Cli>),
     /// Help, or the command line was refused.
     Exit(Report),
 }
 
 pub fn parse(arguments: &[OsString]) -> Parsed {
     let error = match Cli::try_parse_from(arguments) {
-        Ok(cli) => return Parsed::Run(cli),
+        Ok(cli) => return Parsed::Run(Box::new(cli)),
         Err(error) => error,
     };
     let text = error.render().to_string();
@@ -185,6 +315,19 @@ fn parse_kind(text: &str) -> Result<SymbolKind, String> {
     SymbolKind::parse(text).ok_or_else(|| {
         "use a symbol kind, such as function, method, struct, enum, interface or module".to_owned()
     })
+}
+
+/// From the one-based numbers people and compilers use to the backend's zero-based ones.
+fn parse_position(text: &str) -> Result<SourcePosition, String> {
+    let number = |text: &str| text.parse::<u32>().ok()?.checked_sub(1);
+    text.split_once(':')
+        .and_then(|(line, column)| {
+            Some(SourcePosition {
+                line: number(line)?,
+                column: number(column)?,
+            })
+        })
+        .ok_or_else(|| "use LINE:COLUMN, both numbers from 1".to_owned())
 }
 
 fn parse_locator(text: &str) -> Result<SourceLocator, String> {
@@ -273,7 +416,39 @@ mod tests {
             let words = [&["scia", "read", "--locator", locator], other].concat();
             assert_eq!(refusal(&words).exit, 2, "{other:?}");
         }
+        let position = ["scia", "refs", "--locator", locator, "--position", "1:1"];
+        assert_eq!(refusal(&position).exit, 2);
         assert_eq!(refusal(&["scia", "read"]).exit, 2);
         assert_eq!(refusal(&["scia", "read", "--locator", "{}"]).exit, 2);
+    }
+
+    #[test]
+    fn a_position_is_one_based_and_names_the_target_alone_with_its_file() {
+        let at = |line, column| Ok(SourcePosition { line, column });
+        assert_eq!(parse_position("1:1"), at(0, 0));
+        assert_eq!(parse_position("10:27"), at(9, 26));
+        for text in ["", "3", "0:1", "1:0", "1:", ":1", "1:2:3", "-1:1"] {
+            assert!(parse_position(text).is_err(), "{text:?}");
+        }
+        let position = ["scia", "refs", "--file", "a.rs", "--position", "1:1"];
+        assert!(matches!(parsed(&position), Parsed::Run(_)));
+        assert_eq!(refusal(&[&position[..], &["name"]].concat()).exit, 2);
+        for words in [&["--position", "1:1"][..], &["--file", "a.rs"], &[]] {
+            let words = [&["scia", "refs"], words].concat();
+            assert_eq!(refusal(&words).exit, 2, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn diagnostics_without_a_target_name_the_three_there_are() {
+        let refused = refusal(&["scia", "diagnostics"]);
+        assert_eq!(refused.exit, 2);
+        for target in ["--file", "SYMBOL", "--all"] {
+            assert!(refused.text.contains(target), "{}", refused.text);
+        }
+        assert_eq!(
+            refusal(&["scia", "diagnostics", "--all", "--file", "a.rs"]).exit,
+            2
+        );
     }
 }
