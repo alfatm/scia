@@ -1,0 +1,428 @@
+//! The commands: each opens one session, resolves or searches once, and gives one answer.
+
+use std::collections::BTreeSet;
+
+use serde_json::{Value, json};
+
+use crate::backend::{Session, SourceFile};
+use crate::cli::{Cli, Command};
+use crate::output::{Completeness, Exit, Failure, Meta, Report, SCHEMA_VERSION, Success};
+use crate::resolve::{
+    MAX_FILES, Search, parse_selector, resolve_locator, resolve_target, search_workspace,
+    still_indexing,
+};
+use crate::symbols::{
+    MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
+};
+use crate::text::PositionEncoding;
+
+pub fn run(cli: &Cli) -> Report {
+    let options = &cli.options;
+    let command = cli.command.name();
+    let mut workspace = None;
+    let answer = match &cli.command {
+        Command::Version => Ok(version()),
+        _ => Session::open(options).and_then(|mut session| {
+            workspace = Some(session.workspace().to_owned());
+            answer(&mut session, &cli.command)
+        }),
+    };
+    match answer {
+        Ok((result, meta)) => Report::success(
+            Success {
+                command,
+                workspace,
+                result,
+                meta,
+            },
+            options.format,
+            options.max_bytes(),
+        ),
+        Err(failure) => Report::failure(
+            Some(command),
+            workspace.as_deref(),
+            &failure,
+            options.format,
+            options.max_bytes(),
+        ),
+    }
+}
+
+fn answer(session: &mut Session, command: &Command) -> Result<(Value, Meta), Failure> {
+    match command {
+        Command::Version => Ok(version()),
+        Command::Find {
+            pattern,
+            file,
+            scope,
+            kind,
+            limit,
+        } => {
+            parse_selector(pattern)?;
+            let scope = scope
+                .as_deref()
+                .map(|scope| session.argument(scope))
+                .transpose()?;
+            let find = Find {
+                pattern,
+                scope,
+                kind: *kind,
+                limit: usize::from(*limit),
+            };
+            find.run(session, file.as_deref())
+        }
+        Command::Outline { file, depth } => outline(session, file, *depth),
+        Command::Read {
+            symbol,
+            file,
+            kind,
+            locator,
+        } => read(
+            session,
+            symbol.as_deref(),
+            file.as_deref(),
+            *kind,
+            locator.as_ref(),
+        ),
+    }
+}
+
+fn version() -> (Value, Meta) {
+    let result = json!({
+        "scia": env!("CARGO_PKG_VERSION"),
+        "schemaVersion": SCHEMA_VERSION,
+        "backend": lspctl::build_info(),
+    });
+    let meta = Meta {
+        server: None,
+        completeness: Completeness::Complete,
+        truncated: None,
+        warnings: Vec::new(),
+    };
+    (result, meta)
+}
+
+struct Find<'a> {
+    pattern: &'a str,
+    /// Workspace-relative directory; empty is the whole workspace.
+    scope: Option<String>,
+    kind: Option<SymbolKind>,
+    limit: usize,
+}
+
+/// The order of the answer: the best match first, then by place.
+type Place = (MatchRank, String, usize);
+
+impl Find<'_> {
+    fn run(&self, session: &mut Session, file: Option<&str>) -> Result<(Value, Meta), Failure> {
+        if let Some(file) = file {
+            let file = session.argument(file)?;
+            let mut found = Vec::new();
+            if self.in_scope(&file) {
+                let source = session.file(&file)?;
+                self.collect(session.workspace(), &source, &mut found);
+            }
+            let mut meta = session.meta(Completeness::Complete);
+            return Ok((self.items(found, &mut meta), meta));
+        }
+        let name = self.pattern.rsplit('/').next().unwrap_or_default();
+        let mut search = search_workspace(session, name)?;
+        if search.external > 0 {
+            let message = format!("{} symbols outside the workspace", search.external);
+            session.warn("external_symbols_omitted", message);
+        }
+        search.candidates.retain(|(file, _)| self.in_scope(file));
+        let (cut, indexed) = (search.cut, search.indexed);
+        let (items, reasons) = if self.pattern.contains('/') {
+            self.nested(session, &search, name)?
+        } else {
+            self.named(session, search)
+        };
+        if items.is_empty() && !indexed {
+            return Err(still_indexing());
+        }
+        let mut meta = session.meta(Completeness::Unknown);
+        if cut {
+            meta.truncate("server_limit");
+        }
+        for reason in reasons {
+            meta.truncate(reason);
+        }
+        Ok((json!({"items": items}), meta))
+    }
+
+    fn in_scope(&self, file: &str) -> bool {
+        self.scope.as_deref().is_none_or(|scope| {
+            scope.is_empty()
+                || file
+                    .strip_prefix(scope)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
+
+    /// A pattern with a path matches the symbols of the files its last name was found in.
+    fn nested(
+        &self,
+        session: &mut Session,
+        search: &Search,
+        name: &str,
+    ) -> Result<(Vec<Value>, Vec<&'static str>), Failure> {
+        let files: BTreeSet<&str> = search
+            .candidates
+            .iter()
+            .filter(|(_, candidate)| rank(&candidate.name, name).is_some())
+            .map(|(file, _)| file.as_str())
+            .collect();
+        let mut found = Vec::new();
+        for file in files.iter().take(MAX_FILES) {
+            let source = session.file(file)?;
+            self.collect(session.workspace(), &source, &mut found);
+        }
+        let mut reasons = Vec::new();
+        if files.len() > MAX_FILES {
+            reasons.push("file_limit");
+        }
+        if found.len() > self.limit {
+            reasons.push("limit");
+        }
+        Ok((self.sorted(found), reasons))
+    }
+
+    /// A plain name matches the server's candidates; the best of them are then looked up in their files.
+    fn named(&self, session: &mut Session, search: Search) -> (Vec<Value>, Vec<&'static str>) {
+        let mut ranked: Vec<(MatchRank, String, WorkspaceCandidate)> = search
+            .candidates
+            .into_iter()
+            .filter_map(|(file, candidate)| {
+                Some((rank(&candidate.name, self.pattern)?, file, candidate))
+            })
+            .filter(|(_, _, candidate)| self.may_be_kind(candidate.kind))
+            .collect();
+        ranked.sort_by(|left, right| {
+            let key = |(rank, file, candidate): &(MatchRank, String, WorkspaceCandidate)| {
+                let start = candidate.range.map(|range| range.start);
+                (*rank, file.clone(), start, candidate.name.clone())
+            };
+            key(left).cmp(&key(right))
+        });
+        ranked.dedup_by(|(_, file, candidate), (_, kept_file, kept)| {
+            file == kept_file && candidate.name == kept.name && candidate.range == kept.range
+        });
+
+        let mut items = Vec::new();
+        let mut reasons = Vec::new();
+        let mut files = BTreeSet::new();
+        let mut unknown_kinds = false;
+        for (rank, file, candidate) in &ranked {
+            if items.len() == self.limit {
+                reasons.push("limit");
+                break;
+            }
+            let source = if files.contains(file) || files.len() < MAX_FILES {
+                files.insert(file);
+                self.source(session, file)
+            } else {
+                None
+            };
+            let symbol = source.as_deref().and_then(|source| {
+                let symbol = refined(source, candidate, search.encoding)?;
+                Some((source, symbol))
+            });
+            let kind = symbol.map_or(candidate.kind, |(_, symbol)| symbol.kind);
+            if self.kind.is_some_and(|wanted| wanted != kind) {
+                unknown_kinds |= symbol.is_none();
+                continue;
+            }
+            items.push(match symbol {
+                Some((source, symbol)) => found_item(session.workspace(), source, symbol, *rank),
+                None => candidate_item(file, candidate, *rank),
+            });
+        }
+        if unknown_kinds {
+            reasons.push("file_limit");
+        }
+        (items, reasons)
+    }
+
+    /// A file that cannot be read costs its candidates their detail, not the whole answer.
+    fn source(&self, session: &mut Session, file: &str) -> Option<std::rc::Rc<SourceFile>> {
+        match session.file(file) {
+            Ok(source) => Some(source),
+            Err(failure) => {
+                let message = format!("{file}: {}", failure.message);
+                session.warn("file_not_read", message);
+                None
+            }
+        }
+    }
+
+    /// Servers call a method a function in one answer and a method in the other, so these are told apart only later.
+    fn may_be_kind(&self, kind: SymbolKind) -> bool {
+        let callable = |kind| {
+            matches!(
+                kind,
+                SymbolKind::Function | SymbolKind::Method | SymbolKind::Constructor
+            )
+        };
+        self.kind
+            .is_none_or(|wanted| wanted == kind || (callable(wanted) && callable(kind)))
+    }
+
+    /// Adds the file's symbols that match the pattern and the kind.
+    fn collect(&self, workspace: &str, source: &SourceFile, found: &mut Vec<(Place, Value)>) {
+        for symbol in &source.symbols {
+            if self.kind.is_some_and(|kind| kind != symbol.kind) {
+                continue;
+            }
+            if let Some(rank) = self.symbol_rank(symbol) {
+                let place = (rank, source.file.clone(), symbol.range.start);
+                found.push((place, found_item(workspace, source, symbol, rank)));
+            }
+        }
+    }
+
+    /// Only the last segment of a path may match in part.
+    fn symbol_rank(&self, symbol: &Symbol) -> Option<MatchRank> {
+        let Some((ancestors, name)) = self.pattern.rsplit_once('/') else {
+            return rank(symbol.name(), self.pattern);
+        };
+        let rank = rank(symbol.name(), name)?;
+        let selector = Selector::parse(&format!("{ancestors}/{}", symbol.name())).ok()?;
+        selector.matches(symbol).then_some(rank)
+    }
+
+    fn sorted(&self, mut found: Vec<(Place, Value)>) -> Vec<Value> {
+        found.sort_by(|(left, _), (right, _)| left.cmp(right));
+        found
+            .into_iter()
+            .take(self.limit)
+            .map(|(_, item)| item)
+            .collect()
+    }
+
+    fn items(&self, found: Vec<(Place, Value)>, meta: &mut Meta) -> Value {
+        if found.len() > self.limit {
+            meta.truncate("limit");
+        }
+        json!({"items": self.sorted(found)})
+    }
+}
+
+/// The definition whose name stands exactly where the server put the candidate.
+fn refined<'a>(
+    source: &'a SourceFile,
+    candidate: &WorkspaceCandidate,
+    encoding: PositionEncoding,
+) -> Option<&'a Symbol> {
+    let place = source.snapshot.byte_range(candidate.range?, encoding)?;
+    let mut matches = source
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.selection == place);
+    let (first, second) = (matches.next(), matches.next());
+    first.filter(|_| second.is_none())
+}
+
+fn found_item(workspace: &str, source: &SourceFile, symbol: &Symbol, rank: MatchRank) -> Value {
+    let mut item = symbol_item(source, symbol);
+    item["file"] = json!(source.file);
+    item["match"] = json!(rank);
+    item["precision"] = json!(symbol.precision);
+    let locator = SourceLocator::new(workspace, &source.file, symbol, &source.snapshot);
+    if let Some(locator) = locator {
+        item["locator"] = json!(locator);
+    }
+    item
+}
+
+fn candidate_item(file: &str, candidate: &WorkspaceCandidate, rank: MatchRank) -> Value {
+    let path = match &candidate.container {
+        Some(container) => format!("{container}/{}", candidate.name),
+        None => candidate.name.clone(),
+    };
+    let mut item = json!({
+        "path": path,
+        "kind": candidate.kind,
+        "file": file,
+        "match": rank,
+        "precision": Precision::LocationOnly,
+    });
+    if let Some(range) = candidate.range {
+        item["startLine"] = json!(u64::from(range.start.line) + 1);
+    }
+    item
+}
+
+/// `{path, kind, startLine, endLine?}`: a symbol known only by its location has no known end.
+fn symbol_item(source: &SourceFile, symbol: &Symbol) -> Value {
+    let mut item = json!({"path": symbol.qualified(), "kind": symbol.kind});
+    if let Some((first, last)) = source.snapshot.display_lines(&symbol.range) {
+        item["startLine"] = json!(first);
+        if symbol.precision == Precision::Definition {
+            item["endLine"] = json!(last);
+        }
+    }
+    item
+}
+
+fn outline(
+    session: &mut Session,
+    file: &str,
+    depth: Option<u16>,
+) -> Result<(Value, Meta), Failure> {
+    let file = session.argument(file)?;
+    let source = session.file(&file)?;
+    let mut symbols: Vec<&Symbol> = source
+        .symbols
+        .iter()
+        .filter(|symbol| depth.is_none_or(|depth| symbol.depth() < usize::from(depth)))
+        .collect();
+    // Servers do not promise source order. The sort is stable, so a parent stays before a child of the same range.
+    symbols.sort_by_key(|symbol| (symbol.range.start, std::cmp::Reverse(symbol.range.end)));
+    let item = |symbol: &Symbol| {
+        let mut item = symbol_item(&source, symbol);
+        item["depth"] = json!(symbol.depth() + 1);
+        if let Some(detail) = &symbol.detail {
+            item["detail"] = json!(detail);
+        }
+        item
+    };
+    let items: Vec<Value> = symbols.into_iter().map(item).collect();
+    let result = json!({"file": source.file, "items": items});
+    Ok((result, session.meta(Completeness::Complete)))
+}
+
+fn read(
+    session: &mut Session,
+    symbol: Option<&str>,
+    file: Option<&str>,
+    kind: Option<SymbolKind>,
+    locator: Option<&SourceLocator>,
+) -> Result<(Value, Meta), Failure> {
+    let target = match locator {
+        Some(locator) => resolve_locator(session, locator)?,
+        None => resolve_target(session, symbol.unwrap_or_default(), file, kind)?,
+    };
+    let (source, symbol) = (&target.file, &target.symbol);
+    let definition = target
+        .locator
+        .as_ref()
+        .and_then(|locator| Some((locator, source.snapshot.slice(&symbol.range)?)));
+    let Some((locator, text)) = definition else {
+        let message = format!(
+            "the language server gives only the location of {}, not where its definition ends",
+            symbol.qualified()
+        );
+        return Err(Failure::new(
+            "definition_range_unknown",
+            Exit::Unavailable,
+            message,
+        ));
+    };
+    let mut result = symbol_item(source, symbol);
+    result["file"] = json!(source.file);
+    result["precision"] = json!(symbol.precision);
+    result["locator"] = json!(locator);
+    result["source"] = json!(text);
+    Ok((result, session.meta(Completeness::Complete)))
+}

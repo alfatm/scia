@@ -1,0 +1,571 @@
+//! The one answer of a command: its JSON envelope, its compact form, and the output budget.
+
+use std::fmt::Write;
+
+use clap::ValueEnum;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// The largest `data` of a backend failure that is passed on: some of them carry the server's whole answer.
+const MAX_BACKEND_DATA: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Format {
+    Json,
+    Compact,
+}
+
+impl Format {
+    pub fn default_bytes(self) -> usize {
+        match self {
+            Self::Json => 1024 * 1024,
+            Self::Compact => 16 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Success {
+    pub command: &'static str,
+    pub workspace: Option<String>,
+    pub result: Value,
+    pub meta: Meta,
+}
+
+#[derive(Debug, Clone)]
+pub struct Meta {
+    pub server: Option<String>,
+    pub completeness: Completeness,
+    /// Why something was left out.
+    pub truncated: Option<String>,
+    pub warnings: Vec<Warning>,
+}
+
+impl Meta {
+    /// Several reasons are joined with a comma.
+    pub fn truncate(&mut self, reason: &str) {
+        self.completeness = Completeness::Partial;
+        self.truncated = Some(match self.truncated.take() {
+            Some(earlier) => format!("{earlier},{reason}"),
+            None => reason.to_owned(),
+        });
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Completeness {
+    Complete,
+    Partial,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Warning {
+    pub code: &'static str,
+    pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Failure {
+    pub code: &'static str,
+    pub exit: Exit,
+    pub message: String,
+    /// `never`, `safe` or `after_change`.
+    pub retry: &'static str,
+    pub data: Value,
+    /// `{category, code, stage, delivery, retry, message, data}` as the backend gave them.
+    pub backend: Option<Value>,
+}
+
+impl Failure {
+    /// Not worth a retry, and without data.
+    pub fn new(code: &'static str, exit: Exit, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            exit,
+            message: message.into(),
+            retry: "never",
+            data: Value::Null,
+            backend: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    Input = 2,
+    Resolution = 3,
+    Unavailable = 4,
+    Conflict = 5,
+    Recovery = 6,
+    Internal = 8,
+}
+
+impl From<lspctl::Failure> for Failure {
+    fn from(failure: lspctl::Failure) -> Self {
+        let (code, exit) = classify(&failure.category, &failure.code);
+        let retry = match failure.retry.as_str() {
+            "safe" => "safe",
+            "after_change" => "after_change",
+            _ => "never",
+        };
+        let size = failure.data.to_string().len();
+        let data = if size > MAX_BACKEND_DATA {
+            json!({"omittedBytes": size})
+        } else {
+            failure.data
+        };
+        Self {
+            code,
+            exit,
+            retry,
+            data: Value::Null,
+            backend: Some(json!({
+                "category": failure.category,
+                "code": failure.code,
+                "stage": failure.stage,
+                "delivery": failure.delivery,
+                "retry": failure.retry,
+                "message": failure.message,
+                "data": data,
+            })),
+            message: failure.message,
+        }
+    }
+}
+
+fn classify(category: &str, code: &str) -> (&'static str, Exit) {
+    match (category, code) {
+        ("input", _) => ("invalid_input", Exit::Input),
+        (_, "capability_unavailable") => ("unsupported", Exit::Unavailable),
+        (_, "request_timeout" | "queue_deadline_exceeded") => ("timeout", Exit::Unavailable),
+        ("unavailable", _) | (_, "server_start_failed" | "initialization_failed") => {
+            ("backend_unavailable", Exit::Unavailable)
+        }
+        (
+            _,
+            "project_trust_required"
+            | "project_trust_changed"
+            | "project_trust_denied"
+            | "trust_digest_mismatch",
+        ) => ("trust_required", Exit::Conflict),
+        (
+            _,
+            "document_changed_while_reading" | "document_changed_during_query" | "content_modified",
+        ) => ("source_changed", Exit::Conflict),
+        ("blocked", _) => ("backend_blocked", Exit::Conflict),
+        ("mutation", _) => ("mutation_refused", Exit::Conflict),
+        ("recovery", _) => ("recovery_required", Exit::Recovery),
+        _ => ("backend_error", Exit::Internal),
+    }
+}
+
+/// What the process prints and exits with.
+#[derive(Debug)]
+pub struct Report {
+    pub text: String,
+    pub exit: u8,
+    pub on_stderr: bool,
+}
+
+impl Report {
+    pub fn success(success: Success, format: Format, max_bytes: usize) -> Self {
+        let command = success.command;
+        let workspace = success.workspace.clone();
+        match fit(success, format, max_bytes) {
+            Ok(text) => Self {
+                text,
+                exit: 0,
+                on_stderr: false,
+            },
+            Err(failure) => Self::failure(
+                Some(command),
+                workspace.as_deref(),
+                &failure,
+                format,
+                max_bytes,
+            ),
+        }
+    }
+
+    /// Of a failure only the list of candidates can grow, so only that is cut.
+    pub fn failure(
+        command: Option<&str>,
+        workspace: Option<&str>,
+        failure: &Failure,
+        format: Format,
+        max_bytes: usize,
+    ) -> Self {
+        let render = |failure: &Failure| match format {
+            Format::Json => failure_json(command, workspace, failure),
+            Format::Compact => failure_compact(failure),
+        };
+        let mut text = render(failure);
+        let candidates = failure.data["candidates"].as_array();
+        if let Some(candidates) = candidates.filter(|_| text.len() > max_bytes) {
+            let mut cut = failure.clone();
+            cut.data["candidatesTruncated"] = json!(true);
+            let mut with = |count: usize| {
+                cut.data["candidates"] = json!(candidates[..count]);
+                render(&cut)
+            };
+            let count = largest(candidates.len(), |count| with(count).len() <= max_bytes);
+            text = with(count);
+        }
+        Self {
+            text,
+            exit: failure.exit as u8,
+            on_stderr: false,
+        }
+    }
+}
+
+fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String, Failure> {
+    let render = |success: &Success| match format {
+        Format::Json => success_json(success),
+        Format::Compact => success_compact(success),
+    };
+    let whole = render(&success);
+    if whole.len() <= max_bytes {
+        return Ok(whole);
+    }
+    success.meta.truncate("max_output_bytes");
+    let kept = if let Some(Value::Array(items)) = success.result.get("items").cloned() {
+        shrink(items.len(), max_bytes, |count| {
+            success.result["items"] = json!(items[..count]);
+            render(&success)
+        })
+    } else if let Some(Value::String(source)) = success.result.get("source").cloned() {
+        success.result["sourceTruncated"] = json!(true);
+        let ends: Vec<usize> = source
+            .match_indices('\n')
+            .map(|(at, _)| at + 1)
+            .filter(|end| *end < source.len())
+            .collect();
+        shrink(ends.len(), max_bytes, |count| {
+            success.result["source"] = json!(source[..ends[count - 1]]);
+            render(&success)
+        })
+    } else {
+        None
+    };
+    kept.ok_or_else(|| {
+        Failure::new(
+            "output_too_large",
+            Exit::Input,
+            format!("the answer does not fit {max_bytes} bytes; raise --max-output-bytes"),
+        )
+    })
+}
+
+/// The text with the most entries that fits, and at least one.
+fn shrink(
+    entries: usize,
+    max_bytes: usize,
+    mut render: impl FnMut(usize) -> String,
+) -> Option<String> {
+    let count = largest(entries, |count| {
+        count == 0 || render(count).len() <= max_bytes
+    });
+    (count > 0).then(|| render(count))
+}
+
+/// The largest count up to `entries` that fits, or 0. A binary search: one more entry never makes the text shorter.
+fn largest(entries: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
+    let (mut low, mut high) = (0, entries);
+    while low < high {
+        let middle = low + (high - low).div_ceil(2);
+        let fitting = fits(middle);
+        if fitting {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    low
+}
+
+fn success_json(success: &Success) -> String {
+    let meta = &success.meta;
+    let mut envelope = json!({
+        "schemaVersion": SCHEMA_VERSION,
+        "ok": true,
+        "command": success.command,
+        "workspace": success.workspace,
+        "result": success.result,
+        "meta": {
+            "server": meta.server,
+            "completeness": meta.completeness,
+            "truncated": meta.truncated.is_some(),
+            "warnings": meta.warnings,
+        },
+    });
+    if let Some(reason) = &meta.truncated {
+        envelope["meta"]["truncationReason"] = json!(reason);
+    }
+    format!("{envelope}\n")
+}
+
+fn failure_json(command: Option<&str>, workspace: Option<&str>, failure: &Failure) -> String {
+    let mut envelope = json!({
+        "schemaVersion": SCHEMA_VERSION,
+        "ok": false,
+        "command": command,
+        "error": {"code": failure.code, "message": failure.message, "retry": failure.retry},
+    });
+    if let Some(workspace) = workspace {
+        envelope["workspace"] = json!(workspace);
+    }
+    if !failure.data.is_null() {
+        envelope["error"]["data"] = failure.data.clone();
+    }
+    if let Some(backend) = &failure.backend {
+        envelope["error"]["backend"] = backend.clone();
+    }
+    format!("{envelope}\n")
+}
+
+fn success_compact(success: &Success) -> String {
+    let result = &success.result;
+    let mut text = String::new();
+    if let Some(items) = result["items"].as_array() {
+        for item in items {
+            line(&mut text, &symbol_line(item, &result["file"]));
+        }
+    } else if let Some(source) = result["source"].as_str() {
+        line(&mut text, &symbol_line(result, &Value::Null));
+        text.push_str(source);
+        if !source.ends_with('\n') {
+            text.push('\n');
+        }
+    } else {
+        fields(&mut text, "", result);
+    }
+    for warning in &success.meta.warnings {
+        let warning = format!("! warning {}: {}", warning.code, warning.message);
+        line(&mut text, &warning);
+    }
+    if success.meta.completeness == Completeness::Partial {
+        line(&mut text, "! partial");
+    }
+    if let Some(reason) = &success.meta.truncated {
+        line(&mut text, &format!("! truncated: {reason}"));
+    }
+    text
+}
+
+fn failure_compact(failure: &Failure) -> String {
+    let mut text = String::new();
+    let head = format!("error {}: {}", failure.code, failure.message);
+    line(&mut text, &head);
+    for candidate in failure.data["candidates"].as_array().into_iter().flatten() {
+        line(&mut text, &symbol_line(candidate, &Value::Null));
+    }
+    if failure.data["candidatesTruncated"] == true {
+        line(&mut text, "! truncated: candidates");
+    }
+    text
+}
+
+/// One line per scalar, named by its path.
+fn fields(text: &mut String, prefix: &str, value: &Value) {
+    match value {
+        Value::Object(object) => {
+            for (name, value) in object {
+                let dot = if prefix.is_empty() { "" } else { "." };
+                fields(text, &format!("{prefix}{dot}{name}"), value);
+            }
+        }
+        Value::String(value) => line(text, &format!("{prefix}  {value}")),
+        _ => line(text, &format!("{prefix}  {value}")),
+    }
+}
+
+/// `file` is for the items of an answer about one file, which do not repeat it.
+fn symbol_line(item: &Value, file: &Value) -> String {
+    let field = |name: &str| item[name].as_str().unwrap_or_default();
+    let file = item["file"].as_str().or(file.as_str()).unwrap_or_default();
+    let mut text = format!("{}  {}  {file}", field("path"), field("kind"));
+    let ends = [(':', &item["startLine"]), ('-', &item["endLine"])];
+    for (separator, number) in ends {
+        if let Some(number) = number.as_u64() {
+            // Writing to a String cannot fail.
+            let _ = write!(text, "{separator}{number}");
+        }
+    }
+    text
+}
+
+/// A symbol's name may hold line ends (a Rust `where` clause), and one item stays one line.
+fn line(text: &mut String, content: &str) {
+    let mut lines = content.lines().map(str::trim_end);
+    text.push_str(lines.next().unwrap_or_default());
+    for more in lines {
+        text.push(' ');
+        text.push_str(more.trim_start());
+    }
+    text.push('\n');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn success(result: Value) -> Success {
+        Success {
+            command: "find",
+            workspace: Some("/w".to_owned()),
+            result,
+            meta: Meta {
+                server: None,
+                completeness: Completeness::Complete,
+                truncated: None,
+                warnings: vec![],
+            },
+        }
+    }
+
+    fn items(count: usize) -> Value {
+        let item = |line: usize| json!({"path": format!("f{line}"), "kind": "function", "file": "a.rs", "startLine": line, "endLine": line});
+        json!({"items": (1..=count).map(item).collect::<Vec<_>>()})
+    }
+
+    #[test]
+    fn backend_failures_keep_their_class() {
+        let table = [
+            ("input", "invalid_arguments", "invalid_input", 2),
+            ("blocked", "capability_unavailable", "unsupported", 4),
+            ("unavailable", "owner_unavailable", "backend_unavailable", 4),
+            ("unavailable", "queue_deadline_exceeded", "timeout", 4),
+            ("query", "request_timeout", "timeout", 4),
+            ("query", "server_start_failed", "backend_unavailable", 4),
+            ("query", "initialization_failed", "backend_unavailable", 4),
+            ("blocked", "project_trust_required", "trust_required", 5),
+            ("blocked", "server_selection_failed", "backend_blocked", 5),
+            (
+                "query",
+                "document_changed_while_reading",
+                "source_changed",
+                5,
+            ),
+            (
+                "query",
+                "document_changed_during_query",
+                "source_changed",
+                5,
+            ),
+            ("query", "content_modified", "source_changed", 5),
+            ("mutation", "preview_stale", "mutation_refused", 5),
+            ("recovery", "recovery_conflict", "recovery_required", 6),
+            ("query", "server_error", "backend_error", 8),
+            ("query", "server_exited", "backend_error", 8),
+            ("internal", "internal_error", "backend_error", 8),
+        ];
+        for (category, backend_code, code, exit) in table {
+            let failure = Failure::from(lspctl::Failure {
+                exit_code: 1,
+                category: category.to_owned(),
+                code: backend_code.to_owned(),
+                message: "m".to_owned(),
+                stage: "s".to_owned(),
+                delivery: "uncertain".to_owned(),
+                retry: "unsafe".to_owned(),
+                data: json!({"big": "x".repeat(MAX_BACKEND_DATA)}),
+                server_error: None,
+                partial_result: None,
+            });
+            assert_eq!((failure.code, failure.exit as u8), (code, exit));
+            assert_eq!(failure.retry, "never");
+            let backend = failure.backend.unwrap();
+            assert_eq!(backend["code"], backend_code);
+            assert_eq!(backend["retry"], "unsafe");
+            assert!(backend["data"]["omittedBytes"].is_u64());
+        }
+    }
+
+    #[test]
+    fn a_list_is_cut_to_the_most_entries_that_fit() {
+        let full = success_json(&success(items(100)));
+        let whole = Report::success(success(items(100)), Format::Json, full.len());
+        assert_eq!(whole.text, full);
+
+        let max = full.len() - 1;
+        let cut = Report::success(success(items(100)), Format::Json, max);
+        assert!(cut.text.len() <= max);
+        let envelope: Value = serde_json::from_str(&cut.text).unwrap();
+        let kept = envelope["result"]["items"].as_array().unwrap().len();
+        assert_eq!(envelope["meta"]["truncated"], true);
+        assert_eq!(envelope["meta"]["truncationReason"], "max_output_bytes");
+        assert_eq!(envelope["meta"]["completeness"], "partial");
+
+        let mut one_more = success(items(100));
+        one_more.result["items"] = json!(one_more.result["items"].as_array().unwrap()[..=kept]);
+        one_more.meta.truncate("max_output_bytes");
+        assert!(success_json(&one_more).len() > max);
+    }
+
+    #[test]
+    fn a_source_is_cut_at_a_line_end() {
+        let source = "\"строка\"\r\n".repeat(100);
+        for format in [Format::Json, Format::Compact] {
+            let cut = Report::success(success(json!({"source": source})), format, 1024);
+            assert!(cut.text.len() <= 1024 && cut.exit == 0);
+        }
+        let cut = Report::success(success(json!({"source": source})), Format::Json, 1024);
+        let envelope: Value = serde_json::from_str(&cut.text).unwrap();
+        let kept = envelope["result"]["source"].as_str().unwrap();
+        assert!(!kept.is_empty() && source.starts_with(kept) && kept.ends_with("\r\n"));
+        assert_eq!(envelope["result"]["sourceTruncated"], true);
+    }
+
+    #[test]
+    fn what_cannot_be_cut_is_refused() {
+        for result in [
+            json!({"source": "x".repeat(2000)}),
+            json!({"items": [{"path": "x".repeat(2000)}]}),
+            json!({"other": "x".repeat(2000)}),
+        ] {
+            let refused = Report::success(success(result), Format::Json, 1024);
+            assert_eq!(refused.exit, Exit::Input as u8);
+            let envelope: Value = serde_json::from_str(&refused.text).unwrap();
+            assert_eq!(envelope["error"]["code"], "output_too_large");
+        }
+    }
+
+    #[test]
+    fn the_candidates_of_a_failure_are_cut_too() {
+        let mut failure = Failure::new("ambiguous_symbol", Exit::Resolution, "m");
+        failure.data = json!({"candidates": items(100)["items"], "candidatesTruncated": false});
+        for format in [Format::Json, Format::Compact] {
+            let report = Report::failure(Some("read"), None, &failure, format, 1024);
+            assert!(report.text.len() <= 1024 && report.text.len() > 900);
+        }
+        let report = Report::failure(Some("read"), None, &failure, Format::Json, 1024);
+        let envelope: Value = serde_json::from_str(&report.text).unwrap();
+        assert_eq!(envelope["error"]["data"]["candidatesTruncated"], true);
+    }
+
+    #[test]
+    fn compact_is_one_line_per_item_and_marks_what_is_missing() {
+        let mut success = success(json!({"items": [
+            {"path": "impl<T> Run for Foo<T>\nwhere\n    T: Copy/run", "kind": "method", "file": "a.rs", "startLine": 4, "endLine": 7},
+            {"path": "g", "kind": "function", "file": "b.rs", "startLine": 2},
+        ]}));
+        success.meta.warnings.push(Warning {
+            code: "server_indexing",
+            message: "m".to_owned(),
+        });
+        success.meta.truncate("limit");
+        assert_eq!(
+            success_compact(&success),
+            "impl<T> Run for Foo<T> where T: Copy/run  method  a.rs:4-7\n\
+             g  function  b.rs:2\n\
+             ! warning server_indexing: m\n\
+             ! partial\n\
+             ! truncated: limit\n"
+        );
+    }
+}

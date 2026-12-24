@@ -5,6 +5,13 @@
 //! line- and grep-level access.
 
 #![forbid(unsafe_code)]
+// A failure is built at most once per command, on its way out.
+#![allow(clippy::result_large_err)]
 
+pub mod backend;
+pub mod cli;
+pub mod commands;
+pub mod output;
+pub mod resolve;
 pub mod symbols;
 pub mod text;

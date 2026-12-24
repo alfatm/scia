@@ -1,0 +1,244 @@
+//! From a selector or a locator to the one symbol a command is about.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::rc::Rc;
+
+use serde_json::{Value, json};
+
+use crate::backend::{Session, SourceFile, encoding, malformed};
+use crate::output::{Exit, Failure};
+use crate::symbols::{
+    Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
+    from_workspace_symbols, resolve,
+};
+use crate::text::PositionEncoding;
+
+/// How many files one command asks the server about when it searches the workspace.
+pub const MAX_FILES: usize = 20;
+const MAX_CANDIDATES: usize = 20;
+
+/// The backend's own largest page.
+const SEARCH_LIMIT: usize = 1000;
+/// rust-analyzer stops here and does not say so.
+const RUST_ANALYZER_LIMIT: usize = 128;
+
+/// The one symbol a command is about. Every command resolves exactly once.
+pub struct Target {
+    pub file: Rc<SourceFile>,
+    pub symbol: Symbol,
+    pub locator: Option<SourceLocator>,
+}
+
+/// A `workspace/symbol` answer: hints where to look.
+pub struct Search {
+    /// With the workspace-relative file of each.
+    pub candidates: Vec<(String, WorkspaceCandidate)>,
+    /// How many lie outside the workspace.
+    pub external: usize,
+    /// The server or the backend held something back.
+    pub cut: bool,
+    pub indexed: bool,
+    pub encoding: PositionEncoding,
+}
+
+pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Failure> {
+    let rust_analyzer = session.server_is_rust_analyzer()?;
+    // rust-analyzer drops every `#`, so a raw identifier is asked for without its prefix. The `#` at the end makes it
+    // return functions even when a type matches.
+    let query = if rust_analyzer {
+        format!("{}#", bare(name))
+    } else {
+        name.to_owned()
+    };
+    let answer = session.query(|backend| backend.workspace_symbols(&query, SEARCH_LIMIT))?;
+    let found = from_workspace_symbols(&answer.result.result).map_err(|error| malformed(&error))?;
+    let cut = answer.result.page.is_some_and(|page| !page.complete)
+        || (rust_analyzer && found.len() >= RUST_ANALYZER_LIMIT);
+    let total = found.len();
+    let mut files: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut candidates = Vec::new();
+    for candidate in found {
+        let file = files
+            .entry(candidate.uri.clone())
+            .or_insert_with(|| inside(session, &candidate.uri));
+        if let Some(file) = file {
+            candidates.push((file.clone(), candidate));
+        }
+    }
+    Ok(Search {
+        external: total - candidates.len(),
+        candidates,
+        cut,
+        indexed: answer.indexed,
+        encoding: encoding(&answer.result.evidence),
+    })
+}
+
+/// The file a candidate names, unless it is outside the workspace, through a symlink included. One that cannot be opened
+/// keeps its name, and fails when it is read.
+fn inside(session: &Session, uri: &str) -> Option<String> {
+    let file = session.file_of_uri(uri)?;
+    let canonical = session.relative(&Path::new(session.workspace()).join(&file));
+    match canonical {
+        Ok(file) => Some(file),
+        Err(failure) if failure.code == "outside_workspace" => None,
+        Err(_) => Some(file),
+    }
+}
+
+fn bare(name: &str) -> &str {
+    name.strip_prefix("r#").unwrap_or(name)
+}
+
+pub fn parse_selector(text: &str) -> Result<Selector, Failure> {
+    Selector::parse(text).map_err(|_| {
+        let message = format!("{text:?} is not a symbol: use name, Type/method or /name");
+        Failure::new("invalid_selector", Exit::Input, message)
+    })
+}
+
+pub fn still_indexing() -> Failure {
+    Failure {
+        retry: "safe",
+        ..Failure::new(
+            "server_indexing",
+            Exit::Unavailable,
+            "the language server is still indexing and has not found the symbol yet; retry, or raise --timeout",
+        )
+    }
+}
+
+pub fn resolve_target(
+    session: &mut Session,
+    selector: &str,
+    file: Option<&str>,
+    kind: Option<SymbolKind>,
+) -> Result<Target, Failure> {
+    let parsed = parse_selector(selector)?;
+    let mut names = BTreeSet::new();
+    let mut incomplete = false;
+    let mut indexed = true;
+    if let Some(file) = file {
+        names.insert(session.argument(file)?);
+    } else {
+        let search = search_workspace(session, parsed.name())?;
+        names.extend(
+            search
+                .candidates
+                .into_iter()
+                .filter(|(_, candidate)| bare(&candidate.name) == bare(parsed.name()))
+                .map(|(file, _)| file),
+        );
+        incomplete = search.cut || names.len() > MAX_FILES;
+        indexed = search.indexed;
+    }
+    let mut matches = Vec::new();
+    for name in names.iter().take(MAX_FILES) {
+        let file = session.file(name)?;
+        match resolve(&file.symbols, &parsed, kind) {
+            Resolution::None => {}
+            Resolution::One(symbol) => matches.push((Rc::clone(&file), symbol.clone())),
+            Resolution::Ambiguous(symbols) => matches.extend(
+                symbols
+                    .into_iter()
+                    .map(|symbol| (Rc::clone(&file), symbol.clone())),
+            ),
+        }
+    }
+    match matches.len() {
+        0 if !indexed => Err(still_indexing()),
+        0 => Err(not_found(selector, file.is_some(), incomplete)),
+        1 if !incomplete => {
+            let (file, symbol) = matches.remove(0);
+            Ok(target(session, file, symbol))
+        }
+        _ => Err(ambiguous(selector, &matches, incomplete)),
+    }
+}
+
+/// Resolves only what the locator was made for: this workspace, these bytes, this range.
+pub fn resolve_locator(session: &mut Session, locator: &SourceLocator) -> Result<Target, Failure> {
+    if locator.workspace != session.workspace() {
+        let message = format!(
+            "the locator is for the workspace {}, not {}",
+            locator.workspace,
+            session.workspace()
+        );
+        return Err(Failure::new("workspace_mismatch", Exit::Conflict, message));
+    }
+    let file = session.file(&locator.file)?;
+    let symbol = locator
+        .verify(&file.symbols, &file.snapshot)
+        .map_err(|mismatch| Failure {
+            retry: "after_change",
+            data: json!({"mismatch": format!("{mismatch:?}")}),
+            ..Failure::new(
+                "stale_locator",
+                Exit::Conflict,
+                format!(
+                    "{} no longer holds what the locator names; find the symbol again",
+                    locator.file
+                ),
+            )
+        })?
+        .clone();
+    Ok(target(session, file, symbol))
+}
+
+fn target(session: &Session, file: Rc<SourceFile>, symbol: Symbol) -> Target {
+    let locator = SourceLocator::new(session.workspace(), &file.file, &symbol, &file.snapshot);
+    Target {
+        file,
+        symbol,
+        locator,
+    }
+}
+
+fn not_found(selector: &str, in_file: bool, incomplete: bool) -> Failure {
+    let mut failure = Failure::new(
+        "symbol_not_found",
+        Exit::Resolution,
+        format!("no symbol matches {selector:?}"),
+    );
+    if incomplete {
+        failure
+            .message
+            .push_str(" in what the server returned, which was cut; narrow it with --file FILE");
+        failure.data = json!({"reason": "incomplete_search"});
+    } else if !in_file {
+        failure.message.push_str(
+            " in the workspace index, which may leave out impl blocks and local symbols; name their file with --file FILE",
+        );
+    }
+    failure
+}
+
+fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], incomplete: bool) -> Failure {
+    let candidate = |(file, symbol): &(Rc<SourceFile>, Symbol)| -> Value {
+        let lines = file.snapshot.display_lines(&symbol.range);
+        json!({
+            "path": symbol.qualified(),
+            "kind": symbol.kind,
+            "file": file.file,
+            "startLine": lines.map(|(first, _)| first),
+        })
+    };
+    let candidates: Vec<Value> = matches.iter().take(MAX_CANDIDATES).map(candidate).collect();
+    let mut data = json!({
+        "candidates": candidates,
+        "candidatesTruncated": matches.len() > MAX_CANDIDATES,
+    });
+    let mut message = format!("{selector:?} matches {} symbols", matches.len());
+    if incomplete {
+        data["reason"] = json!("incomplete_search");
+        message.push_str(" in a search that was cut, so there may be more");
+    }
+    message.push_str(
+        "; narrow it with --file FILE, Type/method, the full `impl …/method`, or /name for the top level",
+    );
+    Failure {
+        data,
+        ..Failure::new("ambiguous_symbol", Exit::Resolution, message)
+    }
+}
