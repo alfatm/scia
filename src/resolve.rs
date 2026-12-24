@@ -77,7 +77,7 @@ pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Fai
 
 /// The file a candidate names, unless it is outside the workspace, through a symlink included. One that cannot be opened
 /// keeps its name, and fails when it is read.
-fn inside(session: &Session, uri: &str) -> Option<String> {
+pub fn inside(session: &Session, uri: &str) -> Option<String> {
     let file = session.file_of_uri(uri)?;
     let canonical = session.relative(&Path::new(session.workspace()).join(&file));
     match canonical {
@@ -193,6 +193,15 @@ fn target(session: &Session, file: Rc<SourceFile>, symbol: Symbol) -> Target {
         symbol,
         locator,
     }
+}
+
+/// The refusal of a symbol that is known by its location only.
+pub fn range_unknown(symbol: &Symbol) -> Failure {
+    let message = format!(
+        "the language server gives only the location of {}, not where its definition ends",
+        symbol.qualified()
+    );
+    Failure::new("definition_range_unknown", Exit::Unavailable, message)
 }
 
 fn not_found(selector: &str, in_file: bool, incomplete: bool) -> Failure {

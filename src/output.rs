@@ -1,5 +1,6 @@
 //! The one answer of a command: its JSON envelope, its compact form, and the output budget.
 
+use std::borrow::Cow;
 use std::fmt::Write;
 
 use clap::ValueEnum;
@@ -64,7 +65,7 @@ pub enum Completeness {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Warning {
-    pub code: &'static str,
+    pub code: Cow<'static, str>,
     pub message: String,
 }
 
@@ -112,12 +113,6 @@ impl From<lspctl::Failure> for Failure {
             "after_change" => "after_change",
             _ => "never",
         };
-        let size = failure.data.to_string().len();
-        let data = if size > MAX_BACKEND_DATA {
-            json!({"omittedBytes": size})
-        } else {
-            failure.data
-        };
         Self {
             code,
             exit,
@@ -130,11 +125,43 @@ impl From<lspctl::Failure> for Failure {
                 "delivery": failure.delivery,
                 "retry": failure.retry,
                 "message": failure.message,
-                "data": data,
+                "data": bounded(failure.data),
             })),
             message: failure.message,
         }
     }
+}
+
+/// Drops what only repeats the request or the record, then the ends of the lists, then everything.
+fn bounded(mut data: Value) -> Value {
+    let size = data.to_string().len();
+    if size <= MAX_BACKEND_DATA {
+        return data;
+    }
+    let echoes = [
+        "proposal",
+        "preconditions",
+        "manifest",
+        "intended",
+        "observed",
+    ];
+    if let Some(data) = data.as_object_mut() {
+        data.retain(|name, _| !echoes.contains(&name.as_str()));
+    }
+    for entries in [usize::MAX, 20, 5, 1] {
+        for (_, field) in data.as_object_mut().into_iter().flatten() {
+            if let Value::Array(list) = field {
+                list.truncate(entries);
+            }
+        }
+        if data.is_object() {
+            data["omittedBytes"] = json!(size.saturating_sub(data.to_string().len()));
+        }
+        if data.to_string().len() <= MAX_BACKEND_DATA {
+            return data;
+        }
+    }
+    json!({"omittedBytes": size})
 }
 
 fn classify(category: &str, code: &str) -> (&'static str, Exit) {
@@ -240,17 +267,34 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
         })
     } else if let Some(Value::String(source)) = success.result.get("source").cloned() {
         success.result["sourceTruncated"] = json!(true);
-        let ends: Vec<usize> = source
-            .match_indices('\n')
-            .map(|(at, _)| at + 1)
-            .filter(|end| *end < source.len())
-            .collect();
+        let ends = line_ends(&source);
         shrink(ends.len(), max_bytes, |count| {
             success.result["source"] = json!(source[..ends[count - 1]]);
             render(&success)
         })
+    } else if let Some(Value::String(diff)) = success.result.get("diff").cloned() {
+        // The envelope of `preview show` is a little longer than that of the command that made the preview.
+        let enough = success_json(&success).len() + 1024;
+        let id = success.result["previewId"].as_str().unwrap_or_default();
+        let message = format!(
+            "the diff is cut; see all of it with `scia preview show {id} --max-output-bytes {enough}`"
+        );
+        success.meta.warnings.push(Warning {
+            code: "diff_truncated".into(),
+            message,
+        });
+        success.result["diffTruncated"] = json!(true);
+        let ends = [vec![0], line_ends(&diff)].concat();
+        let kept = shrink(ends.len(), max_bytes, |count| {
+            success.result["diff"] = json!(diff[..ends[count - 1]]);
+            render(&success)
+        });
+        kept.or_else(|| {
+            success.result["diff"] = json!("");
+            shrink_files(&mut success, max_bytes, render)
+        })
     } else {
-        None
+        shrink_files(&mut success, max_bytes, render)
     };
     kept.ok_or_else(|| {
         Failure::new(
@@ -259,6 +303,31 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
             format!("the answer does not fit {max_bytes} bytes; raise --max-output-bytes"),
         )
     })
+}
+
+/// Without its files the answer is given even over the limit: it names a preview, or a write that has happened, and a
+/// refusal would hide that.
+fn shrink_files(
+    success: &mut Success,
+    max_bytes: usize,
+    render: impl Fn(&Success) -> String,
+) -> Option<String> {
+    let files = success.result.get("files")?.as_array()?.clone();
+    success.result["filesTruncated"] = json!(true);
+    let mut with = |count: usize| {
+        success.result["files"] = json!(files[..count]);
+        render(success)
+    };
+    let count = largest(files.len(), |count| with(count).len() <= max_bytes);
+    Some(with(count))
+}
+
+/// Where each line but the last ends.
+fn line_ends(text: &str) -> Vec<usize> {
+    text.match_indices('\n')
+        .map(|(at, _)| at + 1)
+        .filter(|end| *end < text.len())
+        .collect()
 }
 
 /// The text with the most entries that fits, and at least one.
@@ -341,6 +410,18 @@ fn success_compact(success: &Success) -> String {
         if !source.ends_with('\n') {
             text.push('\n');
         }
+    } else if let Some(files) = result["files"].as_array() {
+        let mut rest = result.clone();
+        if let Some(rest) = rest.as_object_mut() {
+            rest.retain(|name, _| name != "files" && name != "diff");
+        }
+        fields(&mut text, "", &rest);
+        for file in files {
+            let detail = file.get("edits").or(file.get("digest"));
+            let name = file["file"].as_str().unwrap_or_default();
+            fields(&mut text, name, detail.unwrap_or(&Value::Null));
+        }
+        text.push_str(result["diff"].as_str().unwrap_or_default());
     } else {
         fields(&mut text, "", result);
     }
@@ -536,6 +617,65 @@ mod tests {
     }
 
     #[test]
+    fn a_diff_is_cut_at_a_line_end_and_says_how_to_see_all_of_it() {
+        let diff = "+ строка\n".repeat(200);
+        let files = json!([{"file": "a.rs", "edits": 1}]);
+        let preview = json!({"previewId": "prv_1", "files": files, "diff": diff});
+        let cut = Report::success(success(preview.clone()), Format::Json, 1024);
+        assert!(cut.text.len() <= 1024 && cut.exit == 0);
+        let envelope: Value = serde_json::from_str(&cut.text).unwrap();
+        let kept = envelope["result"]["diff"].as_str().unwrap();
+        assert!(!kept.is_empty() && diff.starts_with(kept) && kept.ends_with('\n'));
+        assert_eq!(envelope["result"]["diffTruncated"], true);
+        assert_eq!(envelope["result"]["files"], files);
+        let warning = &envelope["meta"]["warnings"][0];
+        assert_eq!(warning["code"], "diff_truncated");
+        let message = warning["message"].as_str().unwrap();
+        let (_, command) = message
+            .split_once("scia preview show prv_1 --max-output-bytes ")
+            .unwrap();
+        let enough = command.trim_end_matches('`').parse().unwrap();
+        let whole = Report::success(success(preview), Format::Json, enough);
+        assert!(!whole.text.contains("diffTruncated"));
+    }
+
+    /// A refusal here would hide that the files have been written, or lose the id of a preview.
+    #[test]
+    fn an_answer_with_files_is_never_refused_for_its_size() {
+        let file = json!({"file": "x".repeat(100), "edits": 1});
+        for id in ["prv_1".to_owned(), "x".repeat(2000)] {
+            let result = json!({"receiptId": id, "files": vec![file.clone(); 100]});
+            for with_diff in [false, true] {
+                let mut result = result.clone();
+                if with_diff {
+                    result["diff"] = json!("x".repeat(2000));
+                }
+                let report = Report::success(success(result), Format::Json, 1024);
+                assert_eq!(report.exit, 0);
+                let envelope: Value = serde_json::from_str(&report.text).unwrap();
+                assert_eq!(envelope["result"]["receiptId"], id);
+                assert_eq!(envelope["result"]["filesTruncated"], true);
+                assert_eq!(envelope["meta"]["truncated"], true);
+                assert!(report.text.len() <= 1024 || id.len() == 2000);
+            }
+        }
+    }
+
+    #[test]
+    fn a_large_backend_failure_keeps_the_start_of_its_lists() {
+        let data = json!({
+            "proposal": "x".repeat(MAX_BACKEND_DATA),
+            "unexpected": vec!["/w/a.rs"; 1000],
+        });
+        let kept = bounded(data);
+        assert!(kept["proposal"].is_null());
+        assert_eq!(kept["unexpected"], json!(vec!["/w/a.rs"; 20]));
+        assert!(kept["omittedBytes"].is_u64());
+        assert!(kept.to_string().len() <= MAX_BACKEND_DATA);
+        assert_eq!(bounded(json!({"proposal": 1})), json!({"proposal": 1}));
+    }
+
+    #[test]
     fn the_candidates_of_a_failure_are_cut_too() {
         let mut failure = Failure::new("ambiguous_symbol", Exit::Resolution, "m");
         failure.data = json!({"candidates": items(100)["items"], "candidatesTruncated": false});
@@ -549,13 +689,26 @@ mod tests {
     }
 
     #[test]
+    fn a_compact_preview_ends_with_its_exact_diff() {
+        let preview = json!({
+            "previewId": "prv_1",
+            "files": [{"file": "a.rs", "edits": 2}],
+            "diff": "@@\n-  a \n+\tb\n",
+        });
+        assert_eq!(
+            success_compact(&success(preview)),
+            "previewId  prv_1\na.rs  2\n@@\n-  a \n+\tb\n"
+        );
+    }
+
+    #[test]
     fn compact_is_one_line_per_item_and_marks_what_is_missing() {
         let mut success = success(json!({"items": [
             {"path": "impl<T> Run for Foo<T>\nwhere\n    T: Copy/run", "kind": "method", "file": "a.rs", "startLine": 4, "endLine": 7},
             {"path": "g", "kind": "function", "file": "b.rs", "startLine": 2},
         ]}));
         success.meta.warnings.push(Warning {
-            code: "server_indexing",
+            code: "server_indexing".into(),
             message: "m".to_owned(),
         });
         success.meta.truncate("limit");

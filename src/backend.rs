@@ -109,7 +109,10 @@ impl Session {
     /// A warning with the same code is replaced.
     pub fn warn(&mut self, code: &'static str, message: String) {
         self.warnings.retain(|warning| warning.code != code);
-        self.warnings.push(Warning { code, message });
+        self.warnings.push(Warning {
+            code: code.into(),
+            message,
+        });
     }
 
     /// The workspace-relative path of a FILE or DIR argument.
@@ -191,10 +194,7 @@ impl Session {
         let snapshot = match read {
             Ok(snapshot) if snapshot.digest() == document.digest => snapshot,
             Ok(_) | Err(SnapshotError::Read(_)) => return Ok(None),
-            Err(error) => {
-                let message = format!("{file}: {error}");
-                return Err(Failure::new("unsupported_file", Exit::Unavailable, message));
-            }
+            Err(error) => return Err(unsupported_file(file, &error)),
         };
         let uri = document.uri.clone();
         let encoding = encoding(&evidence);
@@ -238,6 +238,22 @@ impl Session {
             result,
             indexed: true,
         })
+    }
+
+    /// One call that makes a preview, writes, or reads the backend's records. It is never repeated: `call` can run only
+    /// once, and `query`, which asks again, takes no answer but a `QueryResult`.
+    pub fn once<T>(
+        &self,
+        call: impl FnOnce(&lspctl::Backend) -> Result<T, lspctl::Failure>,
+    ) -> Result<T, lspctl::Failure> {
+        call(&self.backend)
+    }
+
+    /// The digest of a file's bytes as they are now. `file` is relative to the workspace.
+    pub fn digest(&self, file: &str) -> Result<String, Failure> {
+        Snapshot::read(&self.root.join(file), MAX_FILE_BYTES)
+            .map(|snapshot| snapshot.digest().to_owned())
+            .map_err(|error| unsupported_file(file, &error))
     }
 
     /// Returns once two polls in a row show the generation idle, since a server pauses between the stages of its
@@ -330,6 +346,11 @@ fn is_transient(answer: &Result<QueryResult, lspctl::Failure>, tries: usize) -> 
             "owner_unavailable" => tries < MAX_RECONNECTS,
             _ => false,
         })
+}
+
+fn unsupported_file(file: &str, error: &SnapshotError) -> Failure {
+    let message = format!("{file}: {error}");
+    Failure::new("unsupported_file", Exit::Unavailable, message)
 }
 
 pub fn encoding(evidence: &Evidence) -> PositionEncoding {

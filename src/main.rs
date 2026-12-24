@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use scia::cli::{self, Cli, Parsed};
 use scia::commands;
+use scia::edit;
 use scia::output::{Exit, Failure, Format, Report};
 use serde_json::json;
 
@@ -26,7 +27,7 @@ fn main() -> ExitCode {
         return backend(&arguments);
     }
     match cli::parse(&arguments) {
-        Parsed::Run(cli) => finish(&watched(cli)),
+        Parsed::Run(cli) => finish(&watched(*cli)),
         Parsed::Exit(report) => finish(&report),
     }
 }
@@ -60,7 +61,7 @@ fn backend(arguments: &[OsString]) -> ExitCode {
 /// Runs the command on its own thread, because the backend's read from a hung Owner has no time limit.
 fn watched(cli: Cli) -> Report {
     let options = cli.options.clone();
-    let command = cli.command.name();
+    let command = cli.command.clone();
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         // The receiver is gone only after the watchdog has already answered.
@@ -85,9 +86,9 @@ fn watched(cli: Cli) -> Report {
         ),
     };
     Report::failure(
-        Some(command),
+        Some(command.name()),
         None,
-        &failure,
+        &edit::interrupted(&command, failure),
         options.format,
         options.max_bytes(),
     )

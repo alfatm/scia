@@ -89,8 +89,107 @@ pub enum Command {
         #[arg(long, value_name = "JSON", value_parser = parse_locator, conflicts_with_all = ["symbol", "file", "kind"])]
         locator: Option<SourceLocator>,
     },
+    /// Preview the replacement of one whole definition; `scia apply` then writes it
+    Replace(EditArgs),
+    /// Preview new text before or after one definition, on lines of its own
+    ///
+    /// No blank line is added around the text: put the ones you want into it.
+    Insert {
+        #[command(flatten)]
+        place: PlaceArgs,
+        #[command(flatten)]
+        edit: EditArgs,
+    },
+    /// Preview the rename of one symbol in every file that uses it; `scia apply` then writes it
+    Rename {
+        /// The symbol and its new name; with --locator only the new name
+        #[arg(required = true, num_args = 1..=2, value_names = ["SYMBOL", "NEW_NAME"])]
+        names: Vec<String>,
+        #[arg(long)]
+        file: Option<String>,
+        /// function, method, struct, …
+        #[arg(long, value_parser = parse_kind)]
+        kind: Option<SymbolKind>,
+        /// A locator from an earlier answer, instead of SYMBOL
+        #[arg(long, value_name = "JSON", value_parser = parse_locator, conflicts_with_all = ["file", "kind"])]
+        locator: Option<SourceLocator>,
+    },
+    /// Show or discard a preview
+    Preview {
+        #[command(subcommand)]
+        command: PreviewCommand,
+    },
+    /// Write exactly what a preview shows; a second apply of the same ID writes nothing
+    Apply { id: String },
+    /// Show what an apply did
+    Receipt {
+        #[command(subcommand)]
+        command: ReceiptCommand,
+    },
+    /// Show applies that were interrupted
+    Recovery {
+        #[command(subcommand)]
+        command: RecoveryCommand,
+    },
     /// Show the versions of scia and its backend
     Version,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct EditArgs {
+    /// name, Type/method, or /name for the top level of a file
+    pub symbol: Option<String>,
+    #[arg(long)]
+    pub file: Option<String>,
+    /// The locator that `scia read` gave; the edit is refused when the file has changed since
+    #[arg(long, value_name = "JSON", value_parser = parse_locator, conflicts_with = "expected_digest")]
+    pub locator: Option<SourceLocator>,
+    /// Digest of the file as you read it, instead of a locator; needs SYMBOL and --file
+    #[arg(long, value_name = "SHA256", value_parser = parse_digest, requires_all = ["symbol", "file"])]
+    pub expected_digest: Option<String>,
+    #[command(flatten)]
+    pub text: TextArgs,
+}
+
+#[derive(Debug, Clone, Args)]
+#[group(required = true, multiple = false)]
+pub struct TextArgs {
+    /// Read the new text from standard input
+    #[arg(long)]
+    pub stdin: bool,
+    /// Read the new text from a file
+    #[arg(long, value_name = "PATH")]
+    pub from_file: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Args)]
+#[group(required = true, multiple = false)]
+pub struct PlaceArgs {
+    /// Before the first line of the definition, its attributes and doc comments included
+    #[arg(long)]
+    pub before: bool,
+    /// After the last line of the definition
+    #[arg(long)]
+    pub after: bool,
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum PreviewCommand {
+    /// Show the diff of a preview, and why it can no longer be applied
+    Show { id: String },
+    /// Delete a preview; no source file changes
+    Discard { id: String },
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum ReceiptCommand {
+    /// ID is the one of the preview or of the receipt
+    Show { id: String },
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum RecoveryCommand {
+    Status,
 }
 
 impl Command {
@@ -99,20 +198,32 @@ impl Command {
             Self::Find { .. } => "find",
             Self::Outline { .. } => "outline",
             Self::Read { .. } => "read",
+            Self::Replace(_) => "replace",
+            Self::Insert { .. } => "insert",
+            Self::Rename { .. } => "rename",
+            Self::Preview {
+                command: PreviewCommand::Show { .. },
+            } => "preview show",
+            Self::Preview {
+                command: PreviewCommand::Discard { .. },
+            } => "preview discard",
+            Self::Apply { .. } => "apply",
+            Self::Receipt { .. } => "receipt show",
+            Self::Recovery { .. } => "recovery status",
             Self::Version => "version",
         }
     }
 }
 
 pub enum Parsed {
-    Run(Cli),
+    Run(Box<Cli>),
     /// Help, or the command line was refused.
     Exit(Report),
 }
 
 pub fn parse(arguments: &[OsString]) -> Parsed {
     let error = match Cli::try_parse_from(arguments) {
-        Ok(cli) => return Parsed::Run(cli),
+        Ok(cli) => return Parsed::Run(Box::new(cli)),
         Err(error) => error,
     };
     let text = error.render().to_string();
@@ -189,6 +300,17 @@ fn parse_kind(text: &str) -> Result<SymbolKind, String> {
 
 fn parse_locator(text: &str) -> Result<SourceLocator, String> {
     serde_json::from_str(text).map_err(|error| error.to_string())
+}
+
+fn parse_digest(text: &str) -> Result<String, String> {
+    let digits = text.strip_prefix("sha256:").unwrap_or_default();
+    let valid = digits.len() == 64
+        && digits
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    valid
+        .then(|| text.to_owned())
+        .ok_or_else(|| "use sha256: and 64 lowercase hex digits, as in a locator".to_owned())
 }
 
 #[cfg(test)]
@@ -275,5 +397,75 @@ mod tests {
         }
         assert_eq!(refusal(&["scia", "read"]).exit, 2);
         assert_eq!(refusal(&["scia", "read", "--locator", "{}"]).exit, 2);
+    }
+
+    #[test]
+    fn an_edit_takes_one_text_one_place_and_one_proof() {
+        let locator =
+            r#"{"workspace":"/w","file":"a.rs","startByte":0,"endByte":1,"digest":"sha256:0"}"#;
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let runs = |words: &[&str]| matches!(parsed(words), Parsed::Run(_));
+        let by_digest = ["--expected-digest", digest.as_str()];
+        assert!(runs(&["scia", "replace", "--locator", locator, "--stdin"]));
+        assert!(runs(
+            &[
+                &["scia", "replace", "f", "--file", "a.rs", "--stdin"][..],
+                &by_digest
+            ]
+            .concat()
+        ));
+        assert!(runs(&[
+            "scia",
+            "insert",
+            "f",
+            "--after",
+            "--from-file",
+            "x",
+            "--locator",
+            locator
+        ]));
+        for words in [
+            &["replace", "--locator", locator][..],
+            &[
+                "replace",
+                "--locator",
+                locator,
+                "--stdin",
+                "--from-file",
+                "x",
+            ],
+            &["replace", "f", "--stdin", by_digest[0], by_digest[1]],
+            &[
+                "replace",
+                "--file",
+                "a.rs",
+                "--stdin",
+                by_digest[0],
+                by_digest[1],
+            ],
+            &[
+                "replace",
+                "f",
+                "--file",
+                "a.rs",
+                "--stdin",
+                by_digest[0],
+                "sha256:0",
+            ],
+            &["insert", "--locator", locator, "--stdin"],
+            &[
+                "insert",
+                "--locator",
+                locator,
+                "--stdin",
+                "--before",
+                "--after",
+            ],
+            &["rename"],
+            &["rename", "a", "b", "c"],
+            &["rename", "b", "--locator", locator, "--file", "a.rs"],
+        ] {
+            assert_eq!(refusal(&[&["scia"], words].concat()).exit, 2, "{words:?}");
+        }
     }
 }

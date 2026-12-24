@@ -6,10 +6,11 @@ use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile};
 use crate::cli::{Cli, Command};
-use crate::output::{Completeness, Exit, Failure, Meta, Report, SCHEMA_VERSION, Success};
+use crate::edit;
+use crate::output::{Completeness, Failure, Meta, Report, SCHEMA_VERSION, Success};
 use crate::resolve::{
-    MAX_FILES, Search, parse_selector, resolve_locator, resolve_target, search_workspace,
-    still_indexing,
+    MAX_FILES, Search, parse_selector, range_unknown, resolve_locator, resolve_target,
+    search_workspace, still_indexing,
 };
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
@@ -84,6 +85,13 @@ fn answer(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fai
             *kind,
             locator.as_ref(),
         ),
+        Command::Replace(_)
+        | Command::Insert { .. }
+        | Command::Rename { .. }
+        | Command::Preview { .. }
+        | Command::Apply { .. }
+        | Command::Receipt { .. }
+        | Command::Recovery { .. } => edit::run(session, command),
     }
 }
 
@@ -409,15 +417,7 @@ fn read(
         .as_ref()
         .and_then(|locator| Some((locator, source.snapshot.slice(&symbol.range)?)));
     let Some((locator, text)) = definition else {
-        let message = format!(
-            "the language server gives only the location of {}, not where its definition ends",
-            symbol.qualified()
-        );
-        return Err(Failure::new(
-            "definition_range_unknown",
-            Exit::Unavailable,
-            message,
-        ));
+        return Err(range_unknown(symbol));
     };
     let mut result = symbol_item(source, symbol);
     result["file"] = json!(source.file);
