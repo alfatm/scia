@@ -60,6 +60,12 @@ indentation when it is the one already there; nothing else is reindented, and no
 `apply_outcome_unknown` (exit code 6) means that the files may have been written: run `receipt show`, then
 `recovery status`, and do not apply again.
 
+## Setup
+
+`scia doctor` tells whether scia can work here, with the next step for each problem, and starts nothing.
+`scia doctor --start` starts the language server, waits for its index, and lists the commands it supports. Neither trusts
+a project's own configuration: that takes a `scia backend trust …` of yours.
+
 The language server is configured as for lspctl, in `~/.config/lspctl/config.toml`; no `lspctl` binary is needed:
 
 ```toml
@@ -70,6 +76,20 @@ routes = [{ server = "rust", language_id = "rust", extensions = [".rs"] }]
 [servers.rust]
 executable = "/path/that/rustup-which-rust-analyzer/prints"
 ```
+
+The skill teaches a coding agent when to use scia, and how:
+
+| Command | Where the files go |
+|---|---|
+| `scia skill install --target claude` | `.claude/skills/scia` in the project |
+| `scia skill install --target claude --user` | `~/.claude/skills/scia`, or below `CLAUDE_CONFIG_DIR` |
+| `scia skill install --target opencode` | `.opencode/skills/scia` in the project |
+| `scia skill install --target opencode --user` | `~/.config/opencode/skills/scia`, or below `XDG_CONFIG_HOME` |
+
+A later install updates the files, but keeps one you have changed and says so (`skill_modified`); `--force` overwrites it.
+
+`scia schema` lists the commands, the exit codes and the envelope of every answer; `scia schema COMMAND` gives the
+arguments of one command and the JSON Schema of its result.
 
 `scia backend session list` and `scia backend session stop --workspace .` manage the background server. What scia
 expects from lspctl is in [docs/backend-contract.md](docs/backend-contract.md).

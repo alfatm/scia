@@ -12,6 +12,8 @@ Pinned revision: `c00dd74f5e39ecadd448f1d1c328c44e9c328cf8` (lspctl 0.1.5, as a 
 | Owner | one background process per workspace, server and environment; started by the first command, reused by later ones, stopped when idle |
 | Environment | the whole child environment is part of the Owner's identity (without `PWD`, `OLDPWD`, `SHLVL`, `_` and prompts): another variable means another Owner and another index |
 | Trust and configuration | both are lspctl's, in lspctl's places; scia has none of its own |
+| `setup` | judges a server as a query would, and starts none. A refusal for missing trust carries the words of the command that settles it in `requiredCommand` |
+| `sessions`, `recovery_status` | start no Owner, but make lspctl's empty state directories; so `scia doctor` does too |
 | Progress | `Evidence.progress` is the work running when the answer arrived, not when it was asked for; `capabilities` and `published-diagnostics` leave it empty whatever the server does |
 | Refresh | a question about a position, `workspace/symbol` and diagnostics first show the server every open file as it is on disk; what could not be read is in `refresh_failures` |
 | Evidence | the digest names the bytes the server was shown; scia compares it with the bytes it read itself |
@@ -39,6 +41,7 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 | a definition's range starts at its attributes and comments, a comment at the end of the line before included | replaces exactly what `read` shows; `insert --before` such a definition is `shared_line` |
 | the references of a trait's method include its implementations and callers; those of an implementation leave out the callers through the trait | a rename from the implementation is refused with `unexpected_target`, and the message names the trait's method |
 | `rustup`'s proxy does not work as the configured executable, because the backend follows its symlink to `rustup` | configure the path that `rustup which rust-analyzer` prints |
+| the shims of `mise` are symlinks to `mise`, with the same effect | `doctor` reports both as `executable_is_proxy` |
 | `workspace/diagnostic` is not supported | `diagnostics --all` is `capability_unavailable` |
 | its diagnostics are its own checks, not those of `cargo check` | warns `native_diagnostics_only` |
 
@@ -55,6 +58,11 @@ An answer may point into a file the backend never opened. Scia reads that file a
 to compare with, so an edit in between is noticed only when the range no longer exists. Of an opened file every change
 is noticed, and marked `stale`.
 
+## An Owner of another build
+
+`sessions()` lists it like any other, without its build; only a query is refused with `owner_build_incompatible`. A query
+could also start an Owner, so `scia doctor` finds this problem with `--start` only.
+
 ## Decisions
 
 | Decision | Reason |
@@ -67,4 +75,5 @@ is noticed, and marked `stale`.
 | An answer that names a preview or a receipt is never refused for its size | the refusal would hide a write that has happened |
 | `rename` asks for the references first, then `prepareRename` | only the former waits for the index, without which the server refuses every rename |
 | clap without default features | no colours and no suggestions: the reader is a program. `std` and `derive` build the parser, `help` and `usage` the help text, `error-context` names the argument that is wrong |
+| `assets/schema.json` is written by hand | the answers are built as JSON, so a derived schema would need types that exist for nothing else. The tests check every answer they get against it |
 | `scia backend` passes on five command groups only | the rest would go around scia's checks |
