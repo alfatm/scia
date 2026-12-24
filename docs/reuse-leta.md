@@ -6,13 +6,12 @@ only with copies of its code, so scia owes none and ships none.
 ## What this rests on
 
 The list of algorithms, L01 to L11, is that of the [audit](scia-audit-leta.md), made on Leta 0.13.0, commit
-`28d236635ccc1e8a5e3b62d7840f99e8288879c2`. Here scia's source was compared with what the audit says of each one.
+`28d236635ccc1e8a5e3b62d7840f99e8288879c2`.
 
-It was **not** compared with Leta's own source: the audit names no copy on the build machine. That no code was copied
-therefore rests on three things: scia's types and results differ from what the audit describes, as the tables say; none
-of the Leta functions it names is in scia; and neither the source nor the history mentions a copy. A comparison of the
-two texts is still to be made by someone with Leta 0.13.0 at hand. If it finds copied code, the notice goes to
-`third_party/leta-LICENSE` and into the release archive.
+On 2026-12-24 scia's source and tests were compared with all Rust files of that commit: every run of three lines that
+the two have in common, spacing aside. What they share is the list of symbol kinds, which both take from the LSP
+specification in its order, and set phrases of Rust (the head of a test module, the three pipes of a child process).
+Code that is copied later puts Leta's notice into `third_party/leta-LICENSE` and into the release archive.
 
 ## In the MVP
 

@@ -101,11 +101,11 @@ $ cargo fetch --locked       # the only step that needs the network
 $ scripts/release.sh dist    # writes to dist/ and publishes nothing
 ```
 
-The script needs Linux with GNU tar, git and `jq`. The same checkout gives the same archive.
+The script needs Linux with GNU tar, git and `jq`. The same checkout and toolchain give the same archive.
 
 | File | What it holds |
 |---|---|
-| `scia-<version>-<host triple>.tar.gz` | `scia`, this README, both licences, and `THIRD-PARTY-NOTICES`: the licences of every crate in the binary |
+| `scia-<version>-<host triple>.tar.gz` | `scia`, this README, both licences, `THIRD-PARTY-NOTICES`: the licences of every crate in the binary, and `RUST-LIBRARY-NOTICES.html`: those of the Rust standard library |
 | `SHA256SUMS` | the checksum of the archive; check it with `sha256sum --check SHA256SUMS` |
 
 It fails when a crate comes with a licence that is not on its list, or without the text of its licence.

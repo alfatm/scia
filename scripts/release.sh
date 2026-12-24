@@ -114,10 +114,18 @@ name=scia-$version-$host
 mkdir "$work/$name"
 notices "$work/crates.tsv" >"$work/$name/THIRD-PARTY-NOTICES"
 
-cargo build --release --locked --offline --message-format json-render-diagnostics >"$work/build.json"
+# Neither the builder's directories nor flags from their own cargo configuration get into the binary.
+remap="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"$'\x1f'"--remap-path-prefix=$PWD=/scia"
+remap+=$'\x1f'"--remap-path-prefix=$(rustc --print sysroot)=/rust"
+CARGO_ENCODED_RUSTFLAGS=$remap cargo build --release --locked --offline --message-format json-render-diagnostics >"$work/build.json"
 binary=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "scia") | .executable // empty' \
     "$work/build.json")
 [[ -x $binary ]] || fail "cargo built no scia binary"
+
+# The standard library is linked in too, and cargo metadata does not know it.
+std_notice=$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html
+[[ -s $std_notice ]] || fail "the toolchain has no $std_notice"
+install -m 644 "$std_notice" "$work/$name/RUST-LIBRARY-NOTICES.html"
 
 install -m 755 "$binary" "$work/$name/scia"
 install -m 644 README.md LICENSE-MIT LICENSE-APACHE "$work/$name/"
