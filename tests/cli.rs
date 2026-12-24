@@ -74,12 +74,19 @@ impl Fixture {
     }
 
     fn start() -> Self {
+        Self::start_with(|_| ())
+    }
+
+    /// Its own workspace and Owner, for a test that edits files or counts calls. `prepare` gets the workspace before
+    /// the server does.
+    fn start_with(prepare: impl Fn(&Path)) -> Self {
         let mut fixture = Self {
             directory: tempfile::tempdir().unwrap(),
             first: Value::Null,
         };
         let workspace = fixture.workspace();
         copy(&source(), &workspace);
+        prepare(&workspace);
         std::fs::write(workspace.join("edited.rs"), "fn before() {}\n").unwrap();
         std::fs::write(fixture.path("outside.rs"), "fn outside() {}\n").unwrap();
         #[cfg(unix)]
@@ -509,4 +516,325 @@ fn version_needs_no_workspace_and_backend_takes_only_its_groups() {
     fixture
         .scia(&["backend", "apply"])
         .refused(2, "invalid_arguments");
+}
+
+/// `file:line:column` of each item.
+fn spots(items: &Value) -> Vec<String> {
+    let spot = |item: &Value| {
+        let file = item["file"].as_str().unwrap();
+        format!("{file}:{}:{}", item["line"], item["column"])
+    };
+    items.as_array().unwrap().iter().map(spot).collect()
+}
+
+/// One-based line and character column of the only `needle`, with the column of `name` in it.
+fn position(text: &str, needle: &str, name: &str) -> String {
+    let mut lines = text
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains(needle));
+    let (line, content) = lines.next().unwrap();
+    assert!(lines.next().is_none(), "{needle} is not unique");
+    let at = content.find(needle).unwrap() + needle.find(name).unwrap();
+    format!("{}:{}", line + 1, content[..at].chars().count() + 1)
+}
+
+fn uses_of_create() -> [String; 3] {
+    let tests = fixture_text("tests/service.rs");
+    [
+        format!(
+            "src/api.rs:{}",
+            position(&fixture_text("src/api.rs"), "service.create(", "create")
+        ),
+        format!(
+            "tests/service.rs:{}",
+            position(&tests, "users.create(\"Анна\")", "create")
+        ),
+        format!(
+            "tests/service.rs:{}",
+            position(&tests, "users.create(\"Eve\")", "create")
+        ),
+    ]
+}
+
+#[test]
+fn refs_give_the_exact_places_of_one_symbol_only() {
+    let fixture = Fixture::shared();
+    let answer = fixture.scia(&["refs", "UserService/create"]).ok();
+    let result = &answer["result"];
+    assert_eq!(spots(&result["items"]), uses_of_create());
+    // The emoji before the call is one column, not two or four.
+    assert_eq!(uses_of_create()[2], "tests/service.rs:22:42");
+    assert_eq!(result["total"], 3);
+    assert_eq!(result["items"][2]["endLine"], 22);
+    assert_eq!(result["items"][2]["endColumn"], 48);
+    assert_eq!(answer["meta"]["completeness"], "unknown");
+
+    let declared = fixture
+        .scia(&["refs", "UserService/create", "--include-declaration"])
+        .ok();
+    assert_eq!(
+        spots(&declared["result"]["items"])[1],
+        "src/service.rs:8:12"
+    );
+    assert_eq!(declared["result"]["total"], 4);
+}
+
+#[test]
+fn refs_can_name_the_symbol_and_the_line_of_each_use() {
+    let fixture = Fixture::shared();
+    let all = [
+        "refs",
+        "UserService/create",
+        "--group-by",
+        "symbol",
+        "--include-source",
+    ];
+    let answer = fixture.scia(&all).ok();
+    let items = answer["result"]["items"].as_array().unwrap();
+    let symbols: Vec<_> = items.iter().map(|item| &item["symbol"]).collect();
+    assert_eq!(
+        symbols,
+        [
+            "register",
+            "users_are_numbered",
+            "a_call_may_follow_an_emoji"
+        ]
+    );
+    assert_eq!(items[0]["text"], "service.create(name)");
+    assert!(items[0].get("textTruncated").is_none());
+
+    let cut = fixture
+        .scia(&["refs", "UserService/create", "--limit", "1"])
+        .ok();
+    assert_eq!(spots(&cut["result"]["items"]), uses_of_create()[..1]);
+    assert_eq!(cut["result"]["total"], 3);
+    assert_eq!(cut["meta"]["truncated"], true);
+    assert_eq!(cut["meta"]["truncationReason"], "limit");
+}
+
+#[test]
+fn grouping_stops_at_twenty_files_and_says_so() {
+    let fixture = Fixture::start_with(|workspace| {
+        for number in 0..21 {
+            let text = "#[test]\nfn uses() {\n    rust_service::service::UserService::default().create(\"x\");\n}\n";
+            std::fs::write(workspace.join(format!("tests/many_{number:02}.rs")), text).unwrap();
+        }
+    });
+    let answer = fixture
+        .scia(&["refs", "UserService/create", "--group-by", "symbol"])
+        .ok();
+    let items = answer["result"]["items"].as_array().unwrap();
+    // The files are `src/api.rs`, 21 of these, and `tests/service.rs` with two uses.
+    assert_eq!(items.len(), 24);
+    let named = items
+        .iter()
+        .take_while(|item| item["symbol"].is_string())
+        .count();
+    assert_eq!(named, 20);
+    assert!(items[20..].iter().all(|item| item.get("symbol").is_none()));
+    assert_eq!(answer["meta"]["completeness"], "partial");
+    assert_eq!(answer["meta"]["warnings"][0]["code"], "grouping_limited");
+}
+
+#[test]
+fn refs_after_an_edit_on_disk_have_the_new_positions() {
+    let fixture = Fixture::start();
+    let refs = || {
+        let answer = fixture
+            .scia(&["refs", "UserService/create", "--group-by", "symbol"])
+            .ok();
+        spots(&answer["result"]["items"])
+    };
+    assert_eq!(refs(), uses_of_create());
+
+    let api = fixture.workspace().join("src/api.rs");
+    let text = std::fs::read_to_string(&api).unwrap();
+    let text = format!(
+        "// 🚀\n{}",
+        text.replace("    service.create", "  service.create")
+    );
+    std::fs::write(&api, text).unwrap();
+    assert_eq!(refs()[0], "src/api.rs:5:11");
+}
+
+#[test]
+fn a_position_names_the_occurrence_that_stands_there() {
+    let fixture = Fixture::shared();
+    let at = position(&fixture_text("src/api.rs"), "service.create(", "create");
+    let target = ["--file", "src/api.rs", "--position", &at];
+    let refs = fixture.scia(&[&["refs"][..], &target].concat()).ok();
+    assert_eq!(spots(&refs["result"]["items"]), uses_of_create());
+    let definition = fixture.scia(&[&["definition"][..], &target].concat()).ok();
+    let item = &definition["result"]["items"][0];
+    assert_eq!(item["path"], "impl UserService/create");
+    assert_eq!((&item["line"], &item["column"]), (&json!(8), &json!(12)));
+    fixture
+        .scia(&["hover", "--file", "src/api.rs", "--position", "4:99"])
+        .refused(2, "invalid_position");
+}
+
+#[test]
+fn navigation_goes_between_a_trait_and_its_implementations() {
+    let fixture = Fixture::shared();
+    let paths = |arguments: &[&str]| -> Vec<Value> {
+        let answer = fixture.scia(arguments).ok();
+        let items = answer["result"]["items"].as_array().unwrap();
+        items.iter().map(|item| item["path"].clone()).collect()
+    };
+    assert_eq!(
+        paths(&["implementations", "Repository/load"]),
+        [
+            "impl Repository for UserService/load",
+            "impl Repository for OrderService/load"
+        ]
+    );
+    let own = "impl Repository for UserService/load";
+    let file = ["--file", "src/service.rs"];
+    assert_eq!(
+        paths(&[&["declaration", own][..], &file].concat()),
+        ["Repository/load"]
+    );
+    assert_eq!(paths(&[&["definition", own][..], &file].concat()), [own]);
+    let api = fixture_text("src/api.rs");
+    let variable = position(&api, "service.create(", "service");
+    assert_eq!(
+        paths(&[
+            "type-definition",
+            "--file",
+            "src/api.rs",
+            "--position",
+            &variable
+        ]),
+        ["UserService"]
+    );
+}
+
+#[test]
+fn a_definition_outside_the_workspace_is_named_and_not_opened() {
+    let fixture = Fixture::shared();
+    let text = fixture_text("src/service.rs");
+    let at = position(&text, "-> Option<String>;", "Option");
+    let answer = fixture
+        .scia(&["definition", "--file", "src/service.rs", "--position", &at])
+        .ok();
+    let item = &answer["result"]["items"][0];
+    let file = item["file"].as_str().unwrap();
+    assert!(
+        file.starts_with('/') && file.ends_with("option.rs"),
+        "{file}"
+    );
+    assert_eq!(item["external"], true);
+    assert!(item["line"].is_u64());
+    for field in ["column", "endLine", "path"] {
+        assert!(item.get(field).is_none(), "{item}");
+    }
+}
+
+#[test]
+fn hover_gives_the_signature() {
+    let fixture = Fixture::shared();
+    let answer = fixture.scia(&["hover", "UserService/create"]).ok();
+    let result = &answer["result"];
+    assert_eq!(result["path"], "impl UserService/create");
+    assert_eq!(result["markup"], "markdown");
+    let text = result["text"].as_str().unwrap();
+    assert!(text.contains("pub fn create(&mut self, name: &str) -> String"));
+}
+
+#[test]
+fn diagnostics_follow_the_file_on_disk() {
+    let fixture = Fixture::start();
+    let file = fixture.workspace().join("src/service.rs");
+    let healthy = std::fs::read_to_string(&file).unwrap();
+    let broken = healthy.replace("    42\n", "    \"🦀\"\n");
+    assert_ne!(healthy, broken);
+    let diagnostics = |target: &[&str]| {
+        let all = [&["diagnostics"], target].concat();
+        let answer = fixture.scia(&all).ok();
+        let result = &answer["result"];
+        assert_eq!(result["freshness"], "fresh", "{answer}");
+        assert_eq!(result["source"], "pull-document");
+        assert_eq!(
+            answer["meta"]["warnings"][0]["code"],
+            "native_diagnostics_only"
+        );
+        result["items"].as_array().unwrap().clone()
+    };
+    assert_eq!(diagnostics(&["--file", "src/service.rs"]), [Value::Null; 0]);
+
+    std::fs::write(&file, &broken).unwrap();
+    let found = diagnostics(&["--file", "src/service.rs"]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let at = position(&broken, "    \"🦀\"", "\"");
+    assert_eq!(spots(&json!(found)), [format!("src/service.rs:{at}")]);
+    assert_eq!(found[0]["severity"], "error");
+    assert_eq!(found[0]["code"], "E0308");
+    assert!(found[0]["message"].as_str().unwrap().contains("u32"));
+    assert_eq!(diagnostics(&["never_called"]), found);
+    assert_eq!(diagnostics(&["labelled"]), [Value::Null; 0]);
+
+    std::fs::write(&file, &healthy).unwrap();
+    assert_eq!(diagnostics(&["--file", "src/service.rs"]), [Value::Null; 0]);
+}
+
+#[test]
+fn workspace_diagnostics_are_refused_and_not_empty() {
+    let fixture = Fixture::shared();
+    let error = fixture
+        .scia(&["diagnostics", "--all"])
+        .refused(4, "capability_unavailable");
+    assert_eq!(error["backend"]["code"], "capability_unavailable");
+    fixture
+        .scia(&["diagnostics"])
+        .refused(2, "invalid_arguments");
+}
+
+#[test]
+fn inspect_answers_everything_with_one_resolution() {
+    let fixture = Fixture::start();
+    let parts = [
+        "inspect",
+        "UserService/create",
+        "--source",
+        "--refs",
+        "20",
+        "--diagnostics",
+        "--timings",
+    ];
+    let in_file = [&parts[..], &["--file", "src/service.rs"]].concat();
+    // One file, the references, the diagnostics, and the capabilities.
+    let answer = fixture.scia(&in_file).ok();
+    let calls = |answer: &Value| answer["meta"]["timings"]["backendCalls"].as_u64().unwrap();
+    assert!(calls(&answer) <= 4, "{answer}");
+    let result = &answer["result"];
+    assert_eq!(result["target"]["path"], "impl UserService/create");
+    assert_eq!(result["target"]["locator"]["file"], "src/service.rs");
+    for part in ["source", "refs", "diagnostics"] {
+        assert_eq!(result[part]["status"], "ok", "{answer}");
+    }
+    assert_eq!(spots(&result["refs"]["items"]), uses_of_create());
+    assert_eq!(result["diagnostics"]["freshness"], "fresh");
+    let read = fixture.scia(&["read", "UserService/create"]).ok();
+    assert_eq!(result["source"]["source"], read["result"]["source"]);
+
+    // Also the workspace symbols, and whether the server was idle before that first question.
+    let searched = fixture.scia(&parts).ok();
+    assert!(calls(&searched) <= 6, "{searched}");
+    assert_eq!(&searched["result"], result);
+
+    let bare = fixture.scia(&["inspect", "UserService/create"]).ok();
+    let fields: Vec<_> = bare["result"].as_object().unwrap().keys().collect();
+    assert_eq!(fields, ["target"]);
+    assert!(bare["meta"].get("timings").is_none());
+
+    for arguments in [&in_file[..], &parts] {
+        let small = [arguments, &["--max-output-bytes", "1024"]].concat();
+        let ran = fixture.scia(&small);
+        assert!(ran.stdout().len() <= 1024);
+        let cut = ran.ok();
+        assert_eq!(cut["meta"]["truncated"], true);
+        assert_eq!(cut["result"]["refs"]["status"], "partial");
+        assert_eq!(cut["result"]["refs"]["reason"], "output_budget");
+    }
 }

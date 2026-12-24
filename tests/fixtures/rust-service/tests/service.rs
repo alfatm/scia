@@ -15,3 +15,10 @@ fn orders_are_numbered() {
     assert_eq!(orders.create(), 1);
     assert_eq!(find(&orders, 2), "none");
 }
+
+#[test]
+fn a_call_may_follow_an_emoji() {
+    let mut users = UserService::default();
+    let (_rocket, first) = ("🚀 я", users.create("Eve"));
+    assert!(first.ends_with("Eve #1"));
+}
