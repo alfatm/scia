@@ -13,7 +13,7 @@ categories = ["development-tools"]
 [dependencies]
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 hex = "0.4"
-lspctl = { git = "https://github.com/alfatm/lspctl", rev = "b50230ab2a28c0790eff29c7aee87317d97ef341" }
+lspctl = { git = "https://github.com/alfatm/lspctl", rev = "7c37a97b0554188d6380dba15d1aafef0f3de88c" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
