@@ -73,7 +73,10 @@ fn backend(arguments: &[OsString]) -> ExitCode {
     if rolls_back && exit == ExitCode::from(BACKEND_RECOVERY) {
         // The backend has written its answer itself, and it does not tell the way out of `recovery_failed`.
         let advice = edit::recovery_advice("TRANSACTION_ID", "DIGEST");
-        eprintln!("scia: run `scia recovery status` for the values. {advice}");
+        let _ = writeln!(
+            std::io::stderr(),
+            "scia: run `scia recovery status` for the values. {advice}"
+        );
     }
     exit
 }
