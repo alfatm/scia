@@ -94,6 +94,25 @@ arguments of one command and the JSON Schema of its result.
 `scia backend session list` and `scia backend session stop --workspace .` manage the background server. What scia
 expects from lspctl is in [docs/backend-contract.md](docs/backend-contract.md).
 
+## Build and package
+
+```console
+$ cargo fetch --locked       # the only step that needs the network
+$ scripts/release.sh dist    # writes to dist/ and publishes nothing
+```
+
+The script needs Linux with GNU tar, git and `jq`. The same checkout gives the same archive.
+
+| File | What it holds |
+|---|---|
+| `scia-<version>-<host triple>.tar.gz` | `scia`, this README, both licences, and `THIRD-PARTY-NOTICES`: the licences of every crate in the binary |
+| `SHA256SUMS` | the checksum of the archive; check it with `sha256sum --check SHA256SUMS` |
+
+It fails when a crate comes with a licence that is not on its list, or without the text of its licence.
+
+`scia` is one file and downloads nothing. The language server is installed apart (`rustup component add rust-analyzer`);
+once it and the dependencies of your project are on the machine, scia works offline.
+
 ## License
 
 Licensed under either of
