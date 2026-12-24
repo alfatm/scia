@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile, encoding, malformed};
 use crate::cli::SymbolArgs;
+use crate::doctor::quoted;
 use crate::output::{Exit, Failure};
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
@@ -237,6 +238,15 @@ fn not_found(selector: &str, in_file: bool, incomplete: bool) -> Failure {
     failure
 }
 
+/// The file of two matches that no file, type or `/name` tells apart, such as one function for each of two `cfg`s.
+fn twins(matches: &[(Rc<SourceFile>, Symbol)]) -> Option<&str> {
+    let mut seen = BTreeSet::new();
+    matches
+        .iter()
+        .find(|(file, symbol)| !seen.insert((&file.file, &symbol.path)))
+        .map(|(file, _)| file.file.as_str())
+}
+
 fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], incomplete: bool) -> Failure {
     let candidate = |(file, symbol): &(Rc<SourceFile>, Symbol)| -> Value {
         let lines = file.snapshot.display_lines(&symbol.range);
@@ -260,6 +270,13 @@ fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], incomplete: b
     message.push_str(
         "; narrow it with --file FILE, Type/method, the full `impl …/method`, or /name for the top level",
     );
+    if let Some(file) = twins(matches) {
+        message.push_str(&format!(
+            "; some in {file} have the same path, and only --locator tells them apart: pass the locator that `scia find {} --file {}` gives for the one you mean",
+            quoted(selector),
+            quoted(file)
+        ));
+    }
     Failure {
         data,
         ..Failure::new("ambiguous_symbol", Exit::Resolution, message)

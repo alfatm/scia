@@ -347,7 +347,7 @@ fn trust_command(words: &Value) -> Option<String> {
 }
 
 /// One word for a POSIX shell.
-fn quoted(word: &str) -> String {
+pub fn quoted(word: &str) -> String {
     let plain =
         |character: char| character.is_ascii_alphanumeric() || "_-./:=@%+,".contains(character);
     if !word.is_empty() && word.chars().all(plain) {

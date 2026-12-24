@@ -318,6 +318,13 @@ fn rename_scope(name: &str) -> Warning {
 }
 
 fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Value, Failure> {
+    if target.symbol.is_impl_block() {
+        let message = format!(
+            "{} is an impl block and has no name of its own: name the type instead",
+            target.symbol.qualified()
+        );
+        return Err(Failure::new("rename_refused", Exit::Conflict, message));
+    }
     let source = &target.file;
     let place = source
         .snapshot
@@ -796,9 +803,18 @@ fn advised(failure: lspctl::Failure) -> Failure {
     failure
 }
 
+/// Whether the edit holds operations on whole files.
+fn has_unsupported(data: &Value) -> bool {
+    let unsupported = data["unsupported"].as_array();
+    unsupported.is_some_and(|operations| !operations.is_empty())
+}
+
 fn advice(failure: &lspctl::Failure) -> Option<String> {
     let named = |name: &str| failure.data[name].as_str();
     let advice = match failure.code.as_str() {
+        "unexpected_target" if has_unsupported(&failure.data) => {
+            "Nothing was written. The server wants to rename, create or delete a file with it, and renaming a file or module is not supported: use ordinary edits."
+        }
         "unexpected_target" => {
             "Nothing was written. Files under `changed` were edited meanwhile: run the command again. Files under `unexpected` were not among the references: when this is an implementation, rename the method where its trait or interface declares it; else use `scia replace`."
         }

@@ -38,7 +38,8 @@ implementation.
 
 - `incomplete_references`: the server does not know all uses yet. Retry, or raise `--timeout`.
 - `external_references`: the symbol is also used or declared outside the workspace.
-- `rename_refused`: the server says why, for example that the new name is not valid.
+- `rename_refused`: the message says why, for example that the new name is not valid, or that an impl block has no name.
+- Renaming a file or module is not supported.
 
 ## Look, then apply
 

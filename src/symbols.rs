@@ -120,6 +120,11 @@ impl Symbol {
         self.path.len().saturating_sub(1)
     }
 
+    /// A Rust impl block, which bears the names of others.
+    pub fn is_impl_block(&self) -> bool {
+        impl_header(self.name()).is_some()
+    }
+
     /// The path joined with `/`.
     pub fn qualified(&self) -> String {
         self.path.join("/")
@@ -440,14 +445,7 @@ impl Selector {
 /// The implementing type's own name in a Rust impl block's name, `Foo` in `impl<T> fmt::Display for a::Foo<T>`. `None`
 /// when the name is no impl block, or its target is no plain path (`&T`, `[T]`, `(A, B)`, `dyn X`).
 fn impl_target(name: &str) -> Option<&str> {
-    let block = name
-        .strip_prefix("unsafe ")
-        .unwrap_or(name)
-        .strip_prefix("impl")?;
-    if !block.starts_with([' ', '<']) {
-        return None;
-    }
-    let block = block.trim_start();
+    let block = impl_header(name)?.trim_start();
     let header = if block.starts_with('<') {
         after_generics(block)?
     } else {
@@ -469,6 +467,13 @@ fn impl_target(name: &str) -> Option<&str> {
         return None;
     }
     path.rsplit("::").next()
+}
+
+/// What follows `impl` in the name of a Rust impl block; `None` for any other name.
+fn impl_header(name: &str) -> Option<&str> {
+    let block = name.strip_prefix("unsafe ").unwrap_or(name);
+    let header = block.strip_prefix("impl")?;
+    header.starts_with([' ', '<']).then_some(header)
 }
 
 fn is_identifier(text: &str) -> bool {
@@ -957,6 +962,18 @@ mod tests {
         ];
         for (name, target) in table {
             assert_eq!(impl_target(name), target, "{name}");
+        }
+        // Also one whose type has no plain name.
+        for (name, block) in [
+            ("impl Foo", true),
+            ("impl<T> Foo<T>", true),
+            ("unsafe impl Send for Foo", true),
+            ("impl Run for [T]", true),
+            ("impl", false),
+            ("implement", false),
+            ("Foo", false),
+        ] {
+            assert_eq!(symbol(&["m", name], 0).is_impl_block(), block, "{name}");
         }
         let reference = [symbol(&["impl Run for &Foo", "run"], 10)];
         assert_eq!(starts(&reference, "Foo/run", None), NOTHING);

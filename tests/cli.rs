@@ -517,6 +517,43 @@ fn an_ambiguous_name_is_refused_with_its_candidates() {
 }
 
 #[test]
+fn two_definitions_that_only_a_locator_tells_apart_can_both_be_named() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let twins = "#[cfg(unix)]\npub fn twin() {}\n#[cfg(not(unix))]\npub fn twin() {}\n";
+        std::fs::write(workspace.join("src/crlf.rs"), twins).unwrap();
+    });
+    let error = fixture
+        .scia(&["read", "/twin"])
+        .refused(3, "ambiguous_symbol");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("--locator"), "{message}");
+    let command = message
+        .split('`')
+        .find(|part| part.starts_with("scia find"));
+    let words = command.unwrap().split(' ').skip(1);
+    let words: Vec<&str> = words.map(|word| word.trim_matches('\'')).collect();
+    let found = fixture.scia(&words).ok()["result"].take();
+    let sources: Vec<Value> = found["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|twin| {
+            let locator = twin["locator"].to_string();
+            fixture.scia(&["read", "--locator", &locator]).ok()["result"]["source"].take()
+        })
+        .collect();
+    let expected =
+        ["#[cfg(unix)]", "#[cfg(not(unix))]"].map(|cfg| format!("{cfg}\npub fn twin() {{}}"));
+    assert_eq!(sources, expected);
+
+    let error = fixture
+        .scia(&["read", "create"])
+        .refused(3, "ambiguous_symbol");
+    let message = error["message"].as_str().unwrap();
+    assert!(!message.contains("--locator"), "{message}");
+}
+
+#[test]
 fn a_type_name_reads_the_struct_alone() {
     let fixture = Fixture::shared();
     let result = fixture.scia(&["read", "UserService"]).ok()["result"].take();
@@ -1364,6 +1401,21 @@ fn a_rename_that_cannot_be_trusted_is_refused() {
         .rename(&["UserService/create", "1x"])
         .refused(5, "rename_refused");
     assert!(error["message"].as_str().unwrap().contains("1x"));
+
+    let implementation = ["impl UserService", "Users", "--file", SERVICE];
+    let error = fixture.rename(&implementation).refused(5, "rename_refused");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("name the type instead"), "{message}");
+
+    // The server renames the file along with the module.
+    let module = ["crlf", "windows", "--file", "src/lib.rs"];
+    let error = fixture.rename(&module).refused(5, "mutation_refused");
+    assert_eq!(error["backend"]["code"], "unexpected_target");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("renaming a file or module is not supported"),
+        "{message}"
+    );
 
     // The server does not list the callers of the trait's method as references of its implementation.
     let load = [
