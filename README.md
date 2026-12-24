@@ -54,7 +54,7 @@ $ scia apply prv_…
 | `apply ID` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing |
 | `receipt show ID`, `recovery status` | tell what an apply did, and which one was interrupted |
 
-The new text keeps the line ends of the file. Its own line end at the end is dropped, and so is the first line's
+The new text gets the line ends of the file. A BOM and its own line end at the end are dropped, and so is the first line's
 indentation when it is the one already there; nothing else is reindented, and no blank line is added.
 
 `apply_outcome_unknown` (exit code 6) means that the files may have been written: run `receipt show`, then

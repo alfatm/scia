@@ -1122,6 +1122,16 @@ fn edits_keep_every_other_byte() {
         &digest,
     ];
     let by_digest = [&["replace"], &digest[..]].concat();
+    // Other code stands before it on its line, and nothing encloses it.
+    let insert = [&["insert", "--before"], &digest[..]].concat();
+    let error = fixture
+        .edit(&insert, "fn new() {}")
+        .refused(5, "shared_line");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.ends_with("use an ordinary edit instead"),
+        "{message}"
+    );
     fixture.apply(&fixture.edit(&by_digest, "fn after() {}").ok());
     let edited = "const A: &str = \"я🦀\"; fn after() {}\nfn last() {}";
     assert_eq!(fixture.text("edited.rs"), edited);
@@ -1161,6 +1171,9 @@ fn insertions_stand_on_lines_of_their_own() {
             "    more: u32",
         )
         .refused(5, "shared_line");
+    fixture
+        .edit(&["insert", "--after", "--locator", &locator], " \n")
+        .refused(2, "invalid_input");
     assert_eq!(fixture.digests(), digests);
     assert_eq!(fixture.previews().len(), 0);
 }

@@ -14,11 +14,12 @@ scia insert --before --locator "$LOCATOR" --from-file more.rs
 ```
 
 - `replace` replaces exactly what `read` shows, its doc comments and attributes included. Give the whole definition.
-  Empty text is refused: delete code with an ordinary edit.
-- The line ends of the file are kept, and one line end at the end of your text is dropped. The indentation of the first
-  line may be there or not. Indent the other lines yourself.
+  Delete code with an ordinary edit: `replace` and `insert` both refuse empty text.
+- Your text gets the line ends of the file, and one line end at its end is dropped, as is a BOM. The indentation
+  of the first line may be there or not. Indent the other lines yourself.
 - `insert` adds no blank line: begin the text with one for `--after`, end it with one for `--before`.
-- `shared_line`: other code, such as a comma, stands on the same line. Replace the enclosing definition instead.
+- `shared_line`: other code, such as a comma, stands on the same line. Replace the enclosing definition instead,
+  or use an ordinary edit when there is none.
 - `definition_range_unknown`: the server gives only the place of the name. Use an ordinary edit.
 - Instead of a locator, SYMBOL with `--file` and `--expected-digest` works too, with the digest of the file you read.
 
