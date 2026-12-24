@@ -1688,7 +1688,8 @@ fn an_apply_killed_while_it_wrote_can_be_settled_as_it_advises() {
         .unwrap()
         .map(|user| user.unwrap().path())
         .find(|user| std::fs::read_to_string(user).unwrap().contains("renamed"));
-    std::fs::write(user.unwrap(), "// mine\n").unwrap();
+    let user = user.unwrap();
+    std::fs::write(&user, "// mine\n").unwrap();
 
     let locator = fixture.locator("before", "edited.rs");
     let replace = ["replace", "--locator", &locator];
@@ -1715,20 +1716,27 @@ fn an_apply_killed_while_it_wrote_can_be_settled_as_it_advises() {
         assert!(text.contains("the user decides"), "{text}");
     }
 
-    let settle = |action| {
+    let settle = |action, digest| {
         let words = ["backend", "recovery", action, transaction];
         let ran = fixture.scia(&[&words[..], &["--manifest-digest", digest]].concat());
         let answer: Value = serde_json::from_str(ran.stdout()).unwrap();
         (answer, String::from_utf8(ran.output.stderr).unwrap())
     };
-    let (refused, advice) = settle("rollback");
+    let (refused, advice) = settle("rollback", digest);
     assert_eq!(refused["error"]["code"], "recovery_failed", "{refused}");
     assert_eq!(advice.lines().count(), 1);
     assert!(
         advice.contains("scia backend recovery accept-current"),
         "{advice}"
     );
-    let (accepted, advice) = settle("accept-current");
+    std::fs::write(&user, "// repaired\n").unwrap();
+    let (refused, _) = settle("accept-current", digest);
+    assert_eq!(refused["error"]["code"], "recovery_conflict", "{refused}");
+    let status = fixture.scia(&["recovery", "status"]).ok()["result"].take();
+    let digest = status["transactions"][0]["manifestDigest"]
+        .as_str()
+        .unwrap();
+    let (accepted, advice) = settle("accept-current", digest);
     assert_eq!((&accepted["ok"], advice.as_str()), (&json!(true), ""));
 
     let status = fixture.scia(&["recovery", "status"]).ok();

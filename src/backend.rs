@@ -18,9 +18,6 @@ use crate::text::{PositionEncoding, Snapshot, SnapshotError};
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const POLL: Duration = Duration::from_millis(50);
 
-/// How often a refused connection is tried again. The Owner drops one when too many clients connect at the same moment.
-const MAX_RECONNECTS: usize = 20;
-
 /// Kept back from the time limit when waiting for the index, for the answer itself.
 const RESERVE: Duration = Duration::from_secs(1);
 
@@ -444,9 +441,7 @@ impl Session {
     ) -> Result<QueryResult, Failure> {
         self.timings.backend_calls += 1;
         let mut answer = call(&self.backend);
-        let mut tries = 0;
-        while is_transient(&answer, tries) && Instant::now() + POLL < self.deadline {
-            tries += 1;
+        while is_transient(&answer) && Instant::now() + POLL < self.deadline {
             std::thread::sleep(POLL);
             self.timings.backend_calls += 1;
             answer = call(&self.backend);
@@ -518,16 +513,13 @@ fn source_changed(message: String) -> Failure {
     }
 }
 
-fn is_transient(answer: &Result<QueryResult, lspctl::Failure>, tries: usize) -> bool {
-    answer
-        .as_ref()
-        .is_err_and(|failure| match failure.code.as_str() {
-            "content_modified"
-            | "document_changed_during_query"
-            | "document_changed_while_reading" => true,
-            "owner_unavailable" => tries < MAX_RECONNECTS,
-            _ => false,
-        })
+fn is_transient(answer: &Result<QueryResult, lspctl::Failure>) -> bool {
+    answer.as_ref().is_err_and(|failure| {
+        matches!(
+            failure.code.as_str(),
+            "content_modified" | "document_changed_during_query" | "document_changed_while_reading"
+        )
+    })
 }
 
 fn unsupported_file(file: &str, error: &SnapshotError) -> Failure {

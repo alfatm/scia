@@ -692,11 +692,11 @@ fn recovery_next(transactions: &[Value]) -> String {
 
 const UNREADABLE_RECORD: &str = "The file that `scia recovery status` names under `record` should tell of an interrupted apply, but cannot be read. No apply and no recovery command works while it is there. Show this to the user: the user decides whether to move that file away, after a look at what the apply left behind.";
 
-/// The way out after an apply that was interrupted. The order matters: the backend takes neither command once a file is
-/// no longer as `recovery status` has recorded it.
+/// The way out after an apply that was interrupted. The backend takes either command only while the files are as the
+/// last `recovery status` has recorded them.
 pub fn recovery_advice(transaction: &str, digest: &str) -> String {
     format!(
-        "Show this to the user: the user decides. Change none of the files before it is settled, or both commands are refused. `scia backend recovery rollback {transaction} --manifest-digest {digest}` puts the old text back. When it is refused with `recovery_failed`, as after a kill in the middle of a file, `scia backend recovery accept-current {transaction} --manifest-digest {digest}` leaves the files as they are and lets applies work again; only then put the files that `scia recovery status` lists right by hand, for example from git. It also deletes `.lspctl-{transaction}` in the workspace, which holds their old text: copy that first when git does not have it."
+        "Show this to the user: the user decides. `scia backend recovery rollback {transaction} --manifest-digest {digest}` puts the old text back. When it is refused with `recovery_failed`, as after a kill in the middle of a file, `scia backend recovery accept-current {transaction} --manifest-digest {digest}` leaves the files as they are and lets applies work again; put the files that `scia recovery status` lists right by hand, for example from git. It also deletes `.lspctl-{transaction}` in the workspace, which holds their old text: copy that first when git does not have it. After every change to these files run `scia recovery status` again, because the digest changes with them."
     )
 }
 

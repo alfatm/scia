@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `c00dd74f5e39ecadd448f1d1c328c44e9c328cf8` (lspctl 0.1.5, as a library).
+Pinned revision: `fa2ed6c279cfad6d3c4d55e559402340c6def6ef` (lspctl 0.1.5, as a library).
 
 ## Relied on, not checked
 
@@ -21,10 +21,10 @@ Pinned revision: `c00dd74f5e39ecadd448f1d1c328c44e9c328cf8` (lspctl 0.1.5, as a 
 | Previews | `preview_edit` and `rename` refuse an edit of any file that is not expected in exactly the given state, and leave no preview behind |
 | `apply` | writes only the recorded plan, on the recorded bytes, while the Owner that computed it is alive; a repeated one returns the first receipt with the outcome `already_applied` |
 | `delivery` of a failed `apply` | `not_sent` and `not_applicable` mean that nothing was written; anything else is `apply_outcome_unknown`. The exception: `state_unavailable`, `state_capacity_exceeded` and `stored_state_version_unsupported` say `not_applicable` also when the backend's records fail after the write, so they count as unknown too |
-| `deadline` | bounds only the wait before dispatch, and an `apply` up to its first write; a hung Owner is caught by scia's own watchdog, two seconds after `--timeout` |
+| `deadline` | bounds only the wait before dispatch, and an `apply` up to its first write; an Owner that is silent for 10 seconds ends a call by itself, and scia's own watchdog ends every command but `apply` two seconds after `--timeout` |
 | An `apply` that was killed | the backend's journal knows it: `recovery status` lists it, and every later apply in the workspace is refused until it is settled. One that was killed before its journal was written leaves only a preview that stays reserved (`application_busy`), and no file changed |
 | `recovery rollback` | restores the old text only when every write is proven. After a kill in the middle of one file it is refused with `recovery_failed` |
-| `recovery accept-current` | the way out then. It takes the files only exactly as `recovery status` has recorded them, so repairing them comes after it: a repair before it is `recovery_conflict` for ever. It deletes `.lspctl-TRANSACTION_ID` with the old text |
+| `recovery accept-current` | the way out then. Like the rollback it takes the files only as the last `recovery status` has recorded them; after a change to them (`recovery_conflict`) a new status gives a new digest. It deletes `.lspctl-TRANSACTION_ID` with the old text |
 
 ## Measured
 
@@ -39,7 +39,6 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 | while indexing it answers `[]` with success | waits until the server is idle before the question and at the answer; else `partial` and `server_indexing` |
 | progress tokens `rust-analyzer/flycheck/…` are `cargo check` | does not wait for them |
 | requests fail with `content_modified`, `document_changed_during_query` or `document_changed_while_reading` while files change | asks again until the time limit |
-| the Owner drops connections when several clients arrive at once (`owner_unavailable`) | connects again, up to 20 times |
 | while it loads the workspace, also when it loads it again after an edit, it finds no symbols in any file | asks again until there are symbols or the server is idle; else `server_indexing` |
 | the references of a trait's method include its implementations and callers; those of an implementation leave out the callers through the trait | a rename from an implementation is refused with `unexpected_target` when a caller's file is not among its references, and the message names the trait's method; otherwise it renames the trait's method everywhere |
 | it answers the rename of an impl block with that of its type, and the rename of a module with that of its file too | refuses both: `rename_refused` names the type, `unexpected_target` says that renaming a file or module is not supported |
