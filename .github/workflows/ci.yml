@@ -38,3 +38,17 @@ jobs:
         run: cargo test --locked
       - name: Release build
         run: cargo build --release --locked
+      - name: Package, and run the packaged binary alone
+        shell: bash
+        run: |
+          release=$RUNNER_TEMP/release
+          scripts/release.sh "$release"
+          mkdir "$release/home" "$release/empty"
+          cd "$release"
+          sha256sum --check SHA256SUMS
+          tar --extract --gzip --strip-components 1 --file scia-*.tar.gz
+          cd empty
+          alone=(env -i "HOME=$release/home" PATH=/usr/bin:/bin)
+          if "${alone[@]}" sh -c 'command -v lspctl'; then exit 1; fi
+          "${alone[@]}" "$release/scia" version | jq --exit-status .ok
+          "${alone[@]}" "$release/scia" schema | jq --exit-status .ok
