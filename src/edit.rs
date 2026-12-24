@@ -684,10 +684,19 @@ fn recovery_next(transactions: &[Value]) -> String {
     }
     let first = transactions.first().unwrap_or(&Value::Null);
     let value = |name: &str, unknown| first[name].as_str().unwrap_or(unknown).to_owned();
-    recovery_advice(
-        &value("transactionId", "TRANSACTION_ID"),
-        &value("manifestDigest", "DIGEST"),
-    )
+    let transaction = value("transactionId", "TRANSACTION_ID");
+    let digest = value("manifestDigest", "DIGEST");
+    match first["filesystemState"].as_str() {
+        // The backend refuses a rollback then.
+        Some("changed") => format!(
+            "The apply has written every file and was interrupted while it cleaned up: nothing needs repair. `scia backend recovery accept-current {transaction} --manifest-digest {digest}` lets applies work again."
+        ),
+        Some("in_transition") => format!(
+            "An apply may still be running: wait for it, then run `scia recovery status` again. If this stays, it was interrupted. {}",
+            recovery_advice(&transaction, &digest)
+        ),
+        _ => recovery_advice(&transaction, &digest),
+    }
 }
 
 const UNREADABLE_RECORD: &str = "The file that `scia recovery status` names under `record` should tell of an interrupted apply, but cannot be read. No apply and no recovery command works while it is there. Show this to the user: the user decides whether to move that file away, after a look at what the apply left behind.";
@@ -782,7 +791,7 @@ fn unknown_outcome(id: &str, reason: &str, backend: Option<Value>) -> Failure {
 
 fn what_happened(id: &str) -> String {
     format!(
-        "run `scia receipt show {id}`, then `scia recovery status`; if neither shows the apply, nothing was written: make a new preview"
+        "run `scia receipt show {id}`, then `scia recovery status`; if neither shows the apply, nothing was written, unless a recovery was settled since: check `git diff`, then make a new preview"
     )
 }
 
@@ -813,7 +822,7 @@ fn advice(failure: &lspctl::Failure) -> Option<String> {
     let named = |name: &str| failure.data[name].as_str();
     let advice = match failure.code.as_str() {
         "unexpected_target" if has_unsupported(&failure.data) => {
-            "Nothing was written. The server wants to rename, create or delete a file with it, and renaming a file or module is not supported: use ordinary edits."
+            "Nothing was written. The server wants to rename, create or delete a file with it, and renaming a file, or a module that has its own file, is not supported: use ordinary edits."
         }
         "unexpected_target" => {
             "Nothing was written. Files under `changed` were edited meanwhile: run the command again. Files under `unexpected` were not among the references: when this is an implementation, rename the method where its trait or interface declares it; else use `scia replace`."
@@ -855,8 +864,9 @@ fn advice(failure: &lspctl::Failure) -> Option<String> {
                 what_happened(id)
             ));
         }
-        "application_cancelled" | "workspace_lock_timeout" => {
-            "Nothing was written; the same preview can be applied again."
+        "application_cancelled" => "Nothing was written; the same preview can be applied again.",
+        "workspace_lock_timeout" => {
+            "This call wrote nothing, but another apply is running in the workspace: when it has ended, run `scia preview show` with this ID to see whether it can still be applied."
         }
         "rolled_back" => "Every file is as it was before: make a new preview.",
         "recovery_required" => {
@@ -1060,5 +1070,25 @@ mod tests {
             command: PreviewCommand::Show { id },
         };
         assert_eq!(interrupted(&show, timeout()).code, "timeout");
+    }
+
+    #[test]
+    fn the_next_step_fits_how_far_the_interrupted_apply_came() {
+        let next = |state: &str| {
+            let transaction = json!({
+                "kind": "valid",
+                "transactionId": "txn_1",
+                "manifestDigest": "sha256:1",
+                "filesystemState": state,
+            });
+            recovery_next(&[transaction])
+        };
+        let partial = next("partial");
+        assert_eq!(partial, recovery_advice("txn_1", "sha256:1"));
+        assert!(next("in_transition").starts_with("An apply may still be running"));
+        assert!(next("in_transition").ends_with(&partial));
+        let changed = next("changed");
+        assert!(changed.contains("accept-current txn_1 --manifest-digest sha256:1"));
+        assert!(!changed.contains("rollback"));
     }
 }

@@ -39,7 +39,7 @@ implementation.
 - `incomplete_references`: the server does not know all uses yet. Retry, or raise `--timeout`.
 - `external_references`: the symbol is also used or declared outside the workspace.
 - `rename_refused`: the message says why, for example that the new name is not valid, or that an impl block has no name.
-- Renaming a file or module is not supported.
+- Renaming a file, or a module that has its own file, is not supported.
 
 ## Look, then apply
 
@@ -73,10 +73,14 @@ The same holds when stdout could not be written (exit code 8): the line on stder
 names the ID to ask for.
 
 A receipt with the outcome `applied` means it is done. When there is no receipt and `required` is `false`, nothing was
-written: make a new preview. The old one may stay reserved for ever (`application_busy`).
+written, unless the user has settled a recovery since: check `git diff`, then make a new preview. The old one may stay
+reserved for ever (`application_busy`).
 
 When `recovery status` says `required: true`, an apply was interrupted, and every later one here is refused
-(`recovery_required`). Stop and show the user the answer with its `next`; they decide. In this order:
+(`recovery_required`). Stop and show the user the answer with its `next`; they decide.
+
+With `filesystemState` `changed` everything is written and `accept-current` is all it takes; with `in_transition` the
+apply may still be running, so ask again first. Else:
 
 1. `scia backend recovery rollback TRANSACTION_ID --manifest-digest DIGEST` puts the old text back.
 2. Only when that is refused with `recovery_failed`, as after a kill in the middle of a file: copy
