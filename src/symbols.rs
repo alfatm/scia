@@ -263,15 +263,20 @@ fn own_start(text: &str, start: usize, name: usize) -> usize {
     }
 }
 
-/// Whether the text is one comment and nothing else, and no documentation.
+/// Whether the text is comments and nothing else, and no documentation. To Rust `////`, `/***` and `/**/` are none.
 fn is_plain_comment(text: &str) -> bool {
-    if text.starts_with("//") {
-        return !text.starts_with("///") && !text.starts_with("//!");
+    let starts = |mark| text.starts_with(mark);
+    if starts("//") {
+        return starts("////") || !(starts("///") || starts("//!"));
     }
-    let documents = text.starts_with("/**") || text.starts_with("/*!");
+    let documents = starts("/*!") || starts("/**") && !starts("/***") && !starts("/**/");
     let block = text.strip_prefix("/*").filter(|_| !documents);
-    let inner = block.and_then(|block| block.strip_suffix("*/"));
-    inner.is_some_and(|inner| !inner.contains("*/") && !inner.contains("/*"))
+    block
+        .and_then(|block| block.split_once("*/"))
+        .is_some_and(|(inner, rest)| {
+            let rest = rest.trim_start();
+            !inner.contains("/*") && (rest.is_empty() || is_plain_comment(rest))
+        })
 }
 
 /// A candidate from `workspace/symbol`: a hint where to look, never a checked definition.
@@ -723,6 +728,14 @@ mod tests {
                 "so does the documentation",
             ),
             ("{ [// m\n    ^b: u32", "after an opening brace"),
+            ("a, [/* m */ /* n */ // o\n^b: u32", "several comments"),
+            ("a, [//// m\n^b: u32", "four slashes document nothing"),
+            ("a, [/*** m ***/\n^b: u32", "nor do three stars"),
+            ("a, [/**/\n^b: u32", "nor does an empty block"),
+            (
+                "a, [/* m */ /// doc\nb: u32",
+                "documentation after a comment",
+            ),
             ("[// own\nb: u32", "nothing stands before it"),
             ("    [// own\n    b: u32", "only the indentation does"),
             ("\u{feff}[// own\nb: u32", "only the BOM does"),

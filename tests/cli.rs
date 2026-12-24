@@ -1413,7 +1413,7 @@ fn a_rename_that_cannot_be_trusted_is_refused() {
     assert_eq!(error["backend"]["code"], "unexpected_target");
     let message = error["message"].as_str().unwrap();
     assert!(
-        message.contains("renaming a file or module is not supported"),
+        message.contains("a module that has its own file, is not supported"),
         "{message}"
     );
 
@@ -1561,9 +1561,29 @@ fn users_with(fixture: &Fixture, text: &str) -> usize {
         .count()
 }
 
+/// scia does not connect again by itself: that nobody is turned away is the backend's promise.
+#[test]
+fn clients_that_start_together_share_one_owner() {
+    let fixture = Fixture::cold();
+    let workspace = fixture.workspace();
+    let clients: Vec<_> = (0..8)
+        .map(|_| {
+            let mut scia = fixture.command(&workspace, &["find", "UserService"]);
+            scia.spawn().unwrap()
+        })
+        .collect();
+    for client in clients {
+        let output = client.wait_with_output().unwrap();
+        let passed_on = false;
+        let answer = Ran { output, passed_on }.ok();
+        assert_ne!(answer["result"]["symbols"], json!([]), "{answer}");
+    }
+    assert_eq!(fixture.generations().len(), 1);
+}
+
 #[test]
 fn an_apply_writes_every_file_however_short_the_time_limit() {
-    let fixture = Fixture::cold_with(|workspace| widely_used(workspace, 60));
+    let fixture = Fixture::cold_with(|workspace| widely_used(workspace, 110));
     let preview = fixture.rename(&["widely_used", "renamed"]).ok();
     let started = Instant::now();
     let applied = fixture
@@ -1572,7 +1592,7 @@ fn an_apply_writes_every_file_however_short_the_time_limit() {
     // Else the limit and its two seconds of grace were never in the way, and this proves nothing: use more files.
     assert!(started.elapsed() > Duration::from_millis(2500));
     assert_eq!(applied["result"]["outcome"], "applied");
-    assert_eq!(users_with(&fixture, "super::renamed()"), 60);
+    assert_eq!(users_with(&fixture, "super::renamed()"), 110);
     assert!(fixture.text("src/many.rs").contains("fn renamed()"));
 }
 
@@ -1658,10 +1678,7 @@ fn an_apply_killed_before_it_wrote_needs_only_a_new_preview() {
     assert_eq!(error["retry"], "after_change");
     let message = error["message"].as_str().unwrap();
     assert!(message.contains(&format!("scia receipt show {}", id(&preview))));
-    assert!(
-        message.ends_with("nothing was written: make a new preview"),
-        "{message}"
-    );
+    assert!(message.ends_with("then make a new preview"), "{message}");
     fixture
         .scia(&["receipt", "show", id(&preview)])
         .refused(5, "backend_blocked");

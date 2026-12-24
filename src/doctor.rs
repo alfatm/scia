@@ -119,7 +119,7 @@ pub fn examine(
     if recovery_required {
         problems.push(Problem::new(
             "recovery_required",
-            "an apply was interrupted, and its files may be half written",
+            "an apply is running, or was interrupted and may have left files half written",
             format!("scia recovery status --workspace {}", quoted(&root_text)),
         ));
     }

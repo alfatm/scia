@@ -38,10 +38,11 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 | it stops at 128 items and does not say so | 128 or more is a cut answer; a single hit in it is `ambiguous_symbol`, reason `incomplete_search` |
 | while indexing it answers `[]` with success | waits until the server is idle before the question and at the answer; else `partial` and `server_indexing` |
 | progress tokens `rust-analyzer/flycheck/…` are `cargo check` | does not wait for them |
+| a definition's range starts at the comments of the code before it on the same line (`a: u32, // metres`) | leaves out those that end that line; a comment that ends on the definition's own line counts as its own |
 | requests fail with `content_modified`, `document_changed_during_query` or `document_changed_while_reading` while files change | asks again until the time limit |
 | while it loads the workspace, also when it loads it again after an edit, it finds no symbols in any file | asks again until there are symbols or the server is idle; else `server_indexing` |
 | the references of a trait's method include its implementations and callers; those of an implementation leave out the callers through the trait | a rename from an implementation is refused with `unexpected_target` when a caller's file is not among its references, and the message names the trait's method; otherwise it renames the trait's method everywhere |
-| it answers the rename of an impl block with that of its type, and the rename of a module with that of its file too | refuses both: `rename_refused` names the type, `unexpected_target` says that renaming a file or module is not supported |
+| it answers the rename of an impl block with that of its type, and the rename of a module with that of its file too | refuses both: `rename_refused` names the type, `unexpected_target` says that renaming a file, or a module that has its own file, is not supported |
 | `rustup`'s proxy does not work as the configured executable, because the backend follows its symlink to `rustup` | configure the path that `rustup which rust-analyzer` prints |
 | the shims of `mise` are symlinks to `mise`, with the same effect | `doctor` reports both as `executable_is_proxy` |
 | `workspace/diagnostic` is not supported | `diagnostics --all` is `capability_unavailable` |

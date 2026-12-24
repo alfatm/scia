@@ -446,7 +446,13 @@ impl Session {
             self.timings.backend_calls += 1;
             answer = call(&self.backend);
         }
-        let answer = answer?;
+        let answer = answer.map_err(|failure| {
+            let lost = failure.code == "transport_failed";
+            let failure = Failure::from(failure);
+            // The backend cannot know that the lost request only read.
+            let retry = if lost { "safe" } else { failure.retry };
+            Failure { retry, ..failure }
+        })?;
         self.server = Some(answer.evidence.server.clone());
         Ok(answer)
     }
