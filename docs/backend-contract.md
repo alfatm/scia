@@ -39,7 +39,6 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 | requests fail with `content_modified`, `document_changed_during_query` or `document_changed_while_reading` while files change | asks again until the time limit |
 | the Owner drops connections when several clients arrive at once (`owner_unavailable`) | connects again, up to 20 times |
 | while it loads the workspace, also when it loads it again after an edit, it finds no symbols in any file | asks again until there are symbols or the server is idle; else `server_indexing` |
-| a definition's range starts at its attributes and comments, a comment at the end of the line before included | replaces exactly what `read` shows; `insert --before` such a definition is `shared_line` |
 | the references of a trait's method include its implementations and callers; those of an implementation leave out the callers through the trait | a rename from the implementation is refused with `unexpected_target`, and the message names the trait's method |
 | `rustup`'s proxy does not work as the configured executable, because the backend follows its symlink to `rustup` | configure the path that `rustup which rust-analyzer` prints |
 | the shims of `mise` are symlinks to `mise`, with the same effect | `doctor` reports both as `executable_is_proxy` |

@@ -1166,6 +1166,61 @@ fn insertions_stand_on_lines_of_their_own() {
 }
 
 #[test]
+fn the_comment_of_the_line_before_is_no_part_of_a_definition() {
+    let fixture = Fixture::cold();
+    let old = "pub struct Size {\n    pub a: u32, // metres\n    pub b: u32,\n}\n\nfn one() {} // first\nfn two() {}\n";
+    fixture.write("edited.rs", old);
+    let read = fixture.scia(&["read", "Size/b", "--file", "edited.rs"]);
+    let read = read.ok()["result"].take();
+    assert_eq!(
+        (&read["source"], &read["startLine"]),
+        (&json!("pub b: u32"), &json!(3))
+    );
+    let outline = fixture.scia(&["outline", "edited.rs"]).ok();
+    let lines = outline["result"]["items"].as_array().unwrap().iter();
+    let lines: Vec<_> = lines.map(|item| item["startLine"].clone()).collect();
+    assert_eq!(lines, [1, 2, 3, 6, 7]);
+
+    let mut text = old.to_owned();
+    for (symbol, command, new, before, after) in [
+        (
+            "Size/b",
+            &["replace"][..],
+            "pub c: u64",
+            "pub b: u32",
+            "pub c: u64",
+        ),
+        (
+            "Size/c",
+            &["insert", "--before"],
+            "/// Doc.\npub b: u8,",
+            "    pub c: u64",
+            "    /// Doc.\npub b: u8,\n    pub c: u64",
+        ),
+        (
+            "two",
+            &["replace"],
+            "fn three() {}",
+            "fn two() {}",
+            "fn three() {}",
+        ),
+        (
+            "three",
+            &["insert", "--before"],
+            "fn two() {}\n",
+            "fn three() {}",
+            "fn two() {}\nfn three() {}",
+        ),
+    ] {
+        let locator = fixture.locator(symbol, "edited.rs");
+        let edit = [command, &["--locator", &locator]].concat();
+        fixture.apply(&fixture.edit(&edit, new).ok());
+        text = text.replace(before, after);
+        assert_eq!(fixture.text("edited.rs"), text, "{command:?} {symbol}");
+    }
+}
+
+#[test]
 fn an_edit_of_a_text_that_was_not_read_is_refused() {
     let fixture = Fixture::cold();
     let locator = fixture.locator("UserService/create", SERVICE);
