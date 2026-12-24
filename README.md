@@ -58,7 +58,8 @@ The new text keeps the line ends of the file. Its own line end at the end is dro
 indentation when it is the one already there; nothing else is reindented, and no blank line is added.
 
 `apply_outcome_unknown` (exit code 6) means that the files may have been written: run `receipt show`, then
-`recovery status`, and do not apply again.
+`recovery status`, and do not apply again. An interrupted apply blocks every later one in the workspace; `next` in the
+answer of `recovery status` gives the commands that settle it.
 
 ## Setup
 

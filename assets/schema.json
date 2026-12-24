@@ -598,6 +598,10 @@
             "required": ["kind"],
             "additionalProperties": false
           }
+        },
+        "next": {
+          "type": "string",
+          "description": "when `required`: the commands that settle it, in their order. The user decides; no file may change before"
         }
       },
       "required": ["required", "transactions"],

@@ -120,10 +120,7 @@ pub fn examine(
         problems.push(Problem::new(
             "recovery_required",
             "an apply was interrupted, and its files may be half written",
-            format!(
-                "scia backend recovery status --workspace {}",
-                quoted(&root_text)
-            ),
+            format!("scia recovery status --workspace {}", quoted(&root_text)),
         ));
     }
 

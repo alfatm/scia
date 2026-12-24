@@ -22,7 +22,9 @@ Pinned revision: `c00dd74f5e39ecadd448f1d1c328c44e9c328cf8` (lspctl 0.1.5, as a 
 | `apply` | writes only the recorded plan, on the recorded bytes, while the Owner that computed it is alive; a repeated one returns the first receipt with the outcome `already_applied` |
 | `delivery` of a failed `apply` | `not_sent` and `not_applicable` mean that nothing was written; anything else is `apply_outcome_unknown`. The exception: `state_unavailable`, `state_capacity_exceeded` and `stored_state_version_unsupported` say `not_applicable` also when the backend's records fail after the write, so they count as unknown too |
 | `deadline` | bounds only the wait before dispatch, and an `apply` up to its first write; a hung Owner is caught by scia's own watchdog, two seconds after `--timeout` |
-| An `apply` that was killed | the backend's journal knows it: `recovery status` lists it, and every later apply in the workspace is refused until it is settled |
+| An `apply` that was killed | the backend's journal knows it: `recovery status` lists it, and every later apply in the workspace is refused until it is settled. One that was killed before its journal was written leaves only a preview that stays reserved (`application_busy`), and no file changed |
+| `recovery rollback` | restores the old text only when every write is proven. After a kill in the middle of one file it is refused with `recovery_failed` |
+| `recovery accept-current` | the way out then. It takes the files only exactly as `recovery status` has recorded them, so repairing them comes after it: a repair before it is `recovery_conflict` for ever. It deletes `.lspctl-TRANSACTION_ID` with the old text |
 
 ## Measured
 

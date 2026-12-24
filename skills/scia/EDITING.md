@@ -67,8 +67,19 @@ scia receipt show prv_0123456789abcdef0123456789abcdef
 scia recovery status
 ```
 
-A receipt with the outcome `applied` means it is done. When `recovery status` says `required: true`, stop and show it
-to the user.
+A receipt with the outcome `applied` means it is done. When there is no receipt and `required` is `false`, nothing was
+written: make a new preview. The old one may stay reserved for ever (`application_busy`).
+
+When `recovery status` says `required: true`, an apply was interrupted, and every later one here is refused
+(`recovery_required`). Stop, change no file, and show the user the answer with its `next`; they decide. In this order:
+
+1. `scia backend recovery rollback TRANSACTION_ID --manifest-digest DIGEST` puts the old text back.
+2. Only when that is refused with `recovery_failed`, as after a kill in the middle of a file: copy
+   `.lspctl-TRANSACTION_ID` in the workspace if git does not have the old text, then
+   `scia backend recovery accept-current` with the same arguments. It leaves the files as they are, deletes that
+   directory and lets applies work again.
+3. After `accept-current`, put the files that `recovery status` listed right by hand, for example from git. Before it,
+   any change to them makes both commands fail for good.
 
 ## Afterwards
 

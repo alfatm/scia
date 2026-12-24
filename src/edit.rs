@@ -652,10 +652,35 @@ fn recovery(session: &Session, status: &Value) -> Result<Value, Failure> {
         }
         transactions.push(shown);
     }
-    Ok(json!({
-        "required": required.ok_or_else(|| malformed_answer("required"))?,
-        "transactions": transactions,
-    }))
+    let required = required.ok_or_else(|| malformed_answer("required"))?;
+    let mut answer = json!({"required": required, "transactions": transactions});
+    if required {
+        answer["next"] = json!(recovery_next(&transactions));
+    }
+    Ok(answer)
+}
+
+fn recovery_next(transactions: &[Value]) -> String {
+    // Both commands are refused while there is a single record that cannot be read.
+    if transactions.iter().any(|shown| shown["kind"] != "valid") {
+        return UNREADABLE_RECORD.to_owned();
+    }
+    let first = transactions.first().unwrap_or(&Value::Null);
+    let value = |name: &str, unknown| first[name].as_str().unwrap_or(unknown).to_owned();
+    recovery_advice(
+        &value("transactionId", "TRANSACTION_ID"),
+        &value("manifestDigest", "DIGEST"),
+    )
+}
+
+const UNREADABLE_RECORD: &str = "The file that `scia recovery status` names under `record` should tell of an interrupted apply, but cannot be read. No apply and no recovery command works while it is there. Show this to the user: the user decides whether to move that file away, after a look at what the apply left behind.";
+
+/// The way out after an apply that was interrupted. The order matters: the backend takes neither command once a file is
+/// no longer as `recovery status` has recorded it.
+pub fn recovery_advice(transaction: &str, digest: &str) -> String {
+    format!(
+        "Show this to the user: the user decides. Change none of the files before it is settled, or both commands are refused. `scia backend recovery rollback {transaction} --manifest-digest {digest}` puts the old text back. When it is refused with `recovery_failed`, as after a kill in the middle of a file, `scia backend recovery accept-current {transaction} --manifest-digest {digest}` leaves the files as they are and lets applies work again; only then put the files that `scia recovery status` lists right by hand, for example from git. It also deletes `.lspctl-{transaction}` in the workspace, which holds their old text: copy that first when git does not have it."
+    )
 }
 
 /// `{file, digest?}` of each entry; a file that is not there has no digest.
@@ -739,7 +764,9 @@ fn unknown_outcome(id: &str, reason: &str, backend: Option<Value>) -> Failure {
 }
 
 fn what_happened(id: &str) -> String {
-    format!("run `scia receipt show {id}`, then `scia recovery status`")
+    format!(
+        "run `scia receipt show {id}`, then `scia recovery status`; if neither shows the apply, nothing was written: make a new preview"
+    )
 }
 
 /// The failure in scia's terms, with what to do next.
@@ -751,6 +778,10 @@ fn advised(failure: lspctl::Failure) -> Failure {
     }
     if failure.code == "source_changed" {
         failure.retry = "safe";
+    }
+    if backend_code(&failure) == Some("application_busy") {
+        // The backend calls it safe, but a preview stays reserved for ever when its apply was killed.
+        failure.retry = "after_change";
     }
     failure
 }
@@ -792,15 +823,23 @@ fn advice(failure: &lspctl::Failure) -> Option<String> {
             });
         }
         "application_busy" => {
-            "Another apply of this preview is running or was interrupted: run `scia receipt show` with this ID, then `scia recovery status`."
+            let id = named("previewId").unwrap_or("ID");
+            return Some(format!(
+                "Another apply of this preview is running or was interrupted: {}",
+                what_happened(id)
+            ));
         }
         "application_cancelled" | "workspace_lock_timeout" => {
             "Nothing was written; the same preview can be applied again."
         }
         "rolled_back" => "Every file is as it was before: make a new preview.",
-        "recovery_required" | "recovery_evidence_invalid" => {
-            "Run `scia recovery status`, then `scia backend recovery rollback TRANSACTION_ID --manifest-digest DIGEST` with the values it shows."
+        "recovery_required" => {
+            return Some(format!(
+                "Run `scia recovery status` for the values. {}",
+                recovery_advice("TRANSACTION_ID", "DIGEST")
+            ));
         }
+        "recovery_evidence_invalid" => UNREADABLE_RECORD,
         "document_changed_during_query" | "document_changed_while_reading" | "content_modified" => {
             "Nothing was written; run the command again."
         }

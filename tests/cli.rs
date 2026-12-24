@@ -1511,6 +1511,130 @@ fn an_apply_writes_every_file_however_short_the_time_limit() {
     assert!(fixture.text("src/many.rs").contains("fn renamed()"));
 }
 
+/// Starts the apply, and kills it as soon as `reached` holds.
+fn kill_apply(fixture: &Fixture, preview: &Value, reached: impl Fn() -> bool) {
+    let mut apply = fixture.command(&fixture.workspace(), &["apply", id(preview)]);
+    let mut apply = apply.spawn().unwrap();
+    while !reached() {
+        assert!(apply.try_wait().unwrap().is_none(), "the apply has ended");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    apply.kill().unwrap();
+    let ended = apply.wait().unwrap();
+    assert_eq!(
+        ended.code(),
+        None,
+        "the apply has ended before it was killed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_apply_killed_before_it_wrote_needs_only_a_new_preview() {
+    let fixture = Fixture::cold();
+    let digests = fixture.digests();
+    let locator = fixture.locator("UserService/create", SERVICE);
+    let replace = ["replace", "--locator", &locator];
+    let preview = fixture.edit(&replace, NEW_CREATE).ok();
+    // The backend reads the journals after it has reserved the preview, and waits at this one.
+    let journals = fixture.path("state/lspctl/mutation-v1/transactions");
+    let journal = journals.join(format!("txn_{}.json", "0".repeat(32)));
+    pipe(&journal);
+    let record = fixture.previews().remove(0);
+    let reserved = || std::fs::read_to_string(&record).unwrap();
+    kill_apply(&fixture, &preview, || {
+        reserved().contains("\"reserved\":true")
+    });
+    std::fs::remove_file(&journal).unwrap();
+
+    let error = fixture.scia(&["apply", id(&preview)]);
+    let error = error.refused(5, "mutation_refused");
+    assert_eq!(error["backend"]["code"], "application_busy");
+    assert_eq!(error["retry"], "after_change");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains(&format!("scia receipt show {}", id(&preview))));
+    assert!(
+        message.ends_with("nothing was written: make a new preview"),
+        "{message}"
+    );
+    fixture
+        .scia(&["receipt", "show", id(&preview)])
+        .refused(5, "backend_blocked");
+    let recovery = fixture.scia(&["recovery", "status"]).ok();
+    assert_eq!(
+        recovery["result"],
+        json!({"required": false, "transactions": []})
+    );
+    assert_eq!(fixture.digests(), digests);
+    fixture.apply(&fixture.edit(&replace, NEW_CREATE).ok());
+}
+
+#[test]
+fn an_apply_killed_while_it_wrote_can_be_settled_as_it_advises() {
+    let fixture = Fixture::cold_with(|workspace| widely_used(workspace, 60));
+    let preview = fixture.rename(&["widely_used", "renamed"]).ok();
+    kill_apply(&fixture, &preview, || users_with(&fixture, "renamed") >= 3);
+    let written = users_with(&fixture, "renamed");
+    assert!(written < 60);
+    // The backend takes a file back only when it is the one it wrote. After a kill in the middle of one it does not
+    // know; an edit makes that certain.
+    let many = fixture.workspace().join("src/many");
+    let user = std::fs::read_dir(&many)
+        .unwrap()
+        .map(|user| user.unwrap().path())
+        .find(|user| std::fs::read_to_string(user).unwrap().contains("renamed"));
+    std::fs::write(user.unwrap(), "// mine\n").unwrap();
+
+    let locator = fixture.locator("before", "edited.rs");
+    let replace = ["replace", "--locator", &locator];
+    let later = fixture.edit(&replace, "fn after() {}").ok();
+    let error = fixture.scia(&["apply", id(&later)]);
+    let error = error.refused(6, "recovery_required");
+    let status = fixture.scia(&["recovery", "status"]).ok()["result"].take();
+    assert_eq!(status["required"], true);
+    let transaction = status["transactions"][0]["transactionId"].as_str().unwrap();
+    let digest = status["transactions"][0]["manifestDigest"]
+        .as_str()
+        .unwrap();
+    for (text, transaction, digest) in [
+        (&error["message"], "TRANSACTION_ID", "DIGEST"),
+        (&status["next"], transaction, digest),
+    ] {
+        let text = text.as_str().unwrap();
+        for action in ["rollback", "accept-current"] {
+            let command = format!(
+                "`scia backend recovery {action} {transaction} --manifest-digest {digest}`"
+            );
+            assert!(text.contains(&command), "{text}");
+        }
+        assert!(text.contains("the user decides"), "{text}");
+    }
+
+    let settle = |action| {
+        let words = ["backend", "recovery", action, transaction];
+        let ran = fixture.scia(&[&words[..], &["--manifest-digest", digest]].concat());
+        let answer: Value = serde_json::from_str(ran.stdout()).unwrap();
+        (answer, String::from_utf8(ran.output.stderr).unwrap())
+    };
+    let (refused, advice) = settle("rollback");
+    assert_eq!(refused["error"]["code"], "recovery_failed", "{refused}");
+    assert_eq!(advice.lines().count(), 1);
+    assert!(
+        advice.contains("scia backend recovery accept-current"),
+        "{advice}"
+    );
+    let (accepted, advice) = settle("accept-current");
+    assert_eq!((&accepted["ok"], advice.as_str()), (&json!(true), ""));
+
+    let status = fixture.scia(&["recovery", "status"]).ok();
+    assert_eq!(
+        status["result"],
+        json!({"required": false, "transactions": []})
+    );
+    let again = fixture.edit(&replace, "fn after() {}").ok();
+    fixture.apply(&again);
+}
+
 /// The backend waits without a limit for a record that is a pipe, as it would for a disk that does not answer.
 #[cfg(unix)]
 #[test]
@@ -1765,6 +1889,13 @@ fn a_pending_recovery_is_not_ready() {
         (&json!(false), &json!(true))
     );
     assert_eq!(problems(&doctor), ["recovery_required"]);
+    // The backend refuses both recovery commands while the record is there, so naming them would lead nowhere.
+    let status = fixture.scia(&["recovery", "status"]).ok()["result"].take();
+    let next = status["next"].as_str().unwrap();
+    assert!(
+        next.contains("`record`") && !next.contains("rollback"),
+        "{next}"
+    );
 }
 
 #[test]

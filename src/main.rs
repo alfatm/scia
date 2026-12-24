@@ -14,6 +14,9 @@ use serde_json::json;
 
 const BACKEND_GROUPS: [&str; 5] = ["session", "trust", "capabilities", "recovery", "state"];
 
+/// The backend's own exit code when a recovery is pending or was refused.
+const BACKEND_RECOVERY: u8 = 7;
+
 /// What the command itself gets to report its own timeout before the watchdog does it.
 const GRACE: Duration = Duration::from_secs(2);
 
@@ -51,11 +54,18 @@ fn backend(arguments: &[OsString]) -> ExitCode {
             usize::MAX,
         ));
     }
-    lspctl::run_cli(
+    let exit = lspctl::run_cli(
         std::iter::once(OsString::from("lspctl"))
             .chain(rest.iter().cloned())
             .collect(),
-    )
+    );
+    let rolls_back = rest.iter().take(2).eq(["recovery", "rollback"]);
+    if rolls_back && exit == ExitCode::from(BACKEND_RECOVERY) {
+        // The backend has written its answer itself, and it does not tell the way out of `recovery_failed`.
+        let advice = edit::recovery_advice("TRANSACTION_ID", "DIGEST");
+        eprintln!("scia: run `scia recovery status` for the values. {advice}");
+    }
+    exit
 }
 
 /// Runs the command on its own thread, because the backend's read from a hung Owner has no time limit.
