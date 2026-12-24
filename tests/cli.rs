@@ -500,10 +500,9 @@ fn version_needs_no_workspace_and_backend_takes_only_its_groups() {
     let outside = fixture.path("state");
     let version = fixture.scia_in(&outside, &["version"]).ok();
     assert_eq!(version["result"]["scia"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(
-        version["result"]["backend"]["commit"],
-        "f7843c8d1161fad72733a459ae3324da4604325f"
-    );
+    let commit = version["result"]["backend"]["commit"].as_str().unwrap();
+    assert_eq!(commit.len(), 40);
+    assert!(include_str!("../Cargo.toml").contains(&format!("rev = \"{commit}\"")));
     fixture
         .scia_in(&outside, &["find", "create"])
         .refused(2, "workspace_not_found");
