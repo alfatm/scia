@@ -1,0 +1,960 @@
+//! Changes to source files. scia writes none itself: the backend makes a guarded preview, and applies exactly that one.
+//!
+//! Every doubt is a refusal, and no call that may have made a preview or written is repeated.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::ops::Range;
+use std::path::Path;
+
+use lspctl::{Evidence, ExpectedTarget, SourcePosition};
+use serde_json::{Value, json};
+
+use crate::backend::{Answer, Session, SourceFile, encoding};
+use crate::cli::{Command, EditArgs, PreviewCommand, ReceiptCommand, TextArgs};
+use crate::output::{Completeness, Exit, Failure, Meta, Warning};
+use crate::resolve::{
+    Target, inside, parse_selector, range_unknown, resolve_locator, resolve_target,
+};
+use crate::symbols::{Precision, SourceLocator, SymbolKind};
+use crate::text::{LspRange, Position, Snapshot, SnapshotError};
+
+const MAX_TEXT_BYTES: u64 = 1024 * 1024;
+
+/// The backend's own largest page.
+const MAX_REFERENCES: usize = 1000;
+
+/// `command` is one of those that change files or show such changes.
+pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Failure> {
+    let mut warnings = Vec::new();
+    let result = match command {
+        Command::Replace(edit) => range(session, edit, Place::Instead)?,
+        Command::Insert { side, edit } if side.before => range(session, edit, Place::Before)?,
+        Command::Insert { edit, .. } => range(session, edit, Place::After)?,
+        Command::Rename {
+            names,
+            file,
+            kind,
+            locator,
+        } => {
+            let target = rename_target(session, names, file.as_deref(), *kind, locator.as_ref())?;
+            rename(session, &target, names.last().map_or("", String::as_str))?
+        }
+        Command::Preview {
+            command: PreviewCommand::Show { id },
+        } => {
+            let preview = session.once(|backend| backend.preview_show(id));
+            show(session, &preview.map_err(advised)?)?
+        }
+        Command::Preview {
+            command: PreviewCommand::Discard { id },
+        } => {
+            let discarded = session.once(|backend| backend.preview_discard(id));
+            json!({
+                "previewId": text(&discarded.map_err(advised)?, "previewId")?,
+                "discarded": true,
+            })
+        }
+        Command::Apply { id } => {
+            let answer = session.once(|backend| backend.apply(id));
+            let answer = answer.map_err(|failure| apply_failure(id, failure))?;
+            warnings = backend_warnings(&answer);
+            applied(session, &answer["result"]).map_err(|failure| Failure {
+                message: format!(
+                    "{}; the files may have been written: {}",
+                    failure.message,
+                    what_happened(id)
+                ),
+                ..failure
+            })?
+        }
+        Command::Receipt {
+            command: ReceiptCommand::Show { id },
+        } => {
+            let receipt = session.once(|backend| backend.receipt_show(id));
+            receipt_answer(session, &receipt.map_err(advised)?)?
+        }
+        Command::Recovery { .. } => {
+            let status = session.once(lspctl::Backend::recovery_status);
+            recovery(session, &status.map_err(advised)?)?
+        }
+        _ => {
+            let message = format!("{} is no edit", command.name());
+            return Err(Failure::new("internal_error", Exit::Internal, message));
+        }
+    };
+    let mut meta = session.meta(Completeness::Complete);
+    meta.warnings.extend(warnings);
+    Ok((result, meta))
+}
+
+/// What the watchdog reports for a command that gave no answer: of an apply nobody knows whether it has written.
+pub fn interrupted(command: &Command, failure: Failure) -> Failure {
+    match command {
+        Command::Apply { id } => Failure {
+            data: failure.data,
+            ..unknown_outcome(id, &failure.message, None)
+        },
+        _ => failure,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Instead,
+    Before,
+    After,
+}
+
+fn range(session: &mut Session, edit: &EditArgs, place: Place) -> Result<Value, Failure> {
+    if edit.locator.is_none() && edit.expected_digest.is_none() {
+        let message = "run `scia read SYMBOL` first, and pass the locator it gives with --locator";
+        return Err(Failure::new("invalid_arguments", Exit::Input, message));
+    }
+    let input = input(&edit.text)?;
+    let target = edit_target(session, edit)?;
+    let (file, symbol) = (&target.file, &target.symbol);
+    if symbol.precision != Precision::Definition {
+        return Err(range_unknown(symbol));
+    }
+    let (range, new_text) = change(file.snapshot.text(), &symbol.range, &input, place)?;
+    let edit = range_edit(file, range, new_text);
+    let expected = [ExpectedTarget {
+        path: file.file.clone().into(),
+        digest: file.snapshot.digest().to_owned(),
+    }];
+    let preview = session.once(|backend| backend.preview_edit(&edit, &file.evidence, &expected));
+    created(session, preview.map_err(advised)?.as_ref())
+}
+
+/// The new text as UTF-8, at most `MAX_TEXT_BYTES`.
+fn input(from: &TextArgs) -> Result<String, Failure> {
+    let refused = |message: String| Failure::new("invalid_input", Exit::Input, message);
+    if let Some(path) = &from.from_file {
+        return Snapshot::read(path, MAX_TEXT_BYTES)
+            .map(|snapshot| snapshot.text().to_owned())
+            .map_err(|error| refused(format!("{}: {error}", path.display())));
+    }
+    let mut bytes = Vec::new();
+    let read = std::io::stdin()
+        .take(MAX_TEXT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| refused(format!("standard input: {}", SnapshotError::Read(error))))?;
+    if read as u64 > MAX_TEXT_BYTES {
+        let message = format!("standard input is larger than {MAX_TEXT_BYTES} bytes");
+        return Err(refused(message));
+    }
+    String::from_utf8(bytes).map_err(|_| refused("standard input is not valid UTF-8".to_owned()))
+}
+
+/// The definition the caller has read, in a file that still has the bytes the caller has read.
+fn edit_target(session: &mut Session, edit: &EditArgs) -> Result<Target, Failure> {
+    let Some(locator) = &edit.locator else {
+        let file = edit.file.as_deref().unwrap_or_default();
+        let path = session.argument(file)?;
+        let source = session.file(&path)?;
+        if edit.expected_digest.as_deref() != Some(source.snapshot.digest()) {
+            return Err(Failure {
+                retry: "after_change",
+                data: json!({"actualDigest": source.snapshot.digest()}),
+                ..Failure::new(
+                    "source_changed",
+                    Exit::Conflict,
+                    format!("{path} is not the text you read; run `scia read` again"),
+                )
+            });
+        }
+        let symbol = edit.symbol.as_deref().unwrap_or_default();
+        return resolve_target(session, symbol, Some(file), None);
+    };
+    let selector = edit.symbol.as_deref().map(parse_selector).transpose()?;
+    let file = edit
+        .file
+        .as_deref()
+        .map(|file| session.argument(file))
+        .transpose()?;
+    let target = resolve_locator(session, locator)?;
+    let same_symbol = selector.is_none_or(|selector| selector.matches(&target.symbol));
+    let same_file = file.is_none_or(|file| file == target.file.file);
+    if !(same_symbol && same_file) {
+        let message = format!(
+            "the locator names {} in {}, not the symbol you gave",
+            target.symbol.qualified(),
+            target.file.file
+        );
+        return Err(Failure::new("locator_mismatch", Exit::Conflict, message));
+    }
+    Ok(target)
+}
+
+/// The bytes to replace, and what to put there. `definition` starts after the indentation of its first line.
+fn change(
+    source: &str,
+    definition: &Range<usize>,
+    input: &str,
+    place: Place,
+) -> Result<(Range<usize>, String), Failure> {
+    let before = source[..definition.start]
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default();
+    let before = before.strip_prefix('\u{feff}').unwrap_or(before);
+    let after = source[definition.end..]
+        .split('\n')
+        .next()
+        .unwrap_or_default();
+    let line_end = line_end(source, definition.start);
+    let text = with_line_ends(input, line_end);
+    if place == Place::Instead && text.trim().is_empty() {
+        let message = "the new text is empty, and deleting a definition is not supported";
+        return Err(Failure::new("invalid_input", Exit::Input, message));
+    }
+    // Only an indentation may be dropped, never the text of other code on that line.
+    let indented = before.trim().is_empty();
+    let unindented = if indented {
+        text.strip_prefix(before).unwrap_or(&text)
+    } else {
+        &text
+    };
+    match place {
+        Place::Instead => Ok((definition.clone(), unindented.to_owned())),
+        Place::Before if !indented => Err(shared_line("before", before)),
+        Place::Before => {
+            let at = definition.start;
+            Ok((at..at, format!("{unindented}{line_end}{before}")))
+        }
+        Place::After if !after.trim().is_empty() => Err(shared_line("after", after)),
+        Place::After => {
+            let at = definition.end;
+            Ok((at..at, format!("{line_end}{text}")))
+        }
+    }
+}
+
+fn shared_line(side: &str, code: &str) -> Failure {
+    let shown: String = code.trim().chars().take(40).collect();
+    let message = format!(
+        "`{shown}` stands {side} the definition on the same line, and an insertion there would break it; replace the enclosing definition instead"
+    );
+    Failure::new("shared_line", Exit::Conflict, message)
+}
+
+/// The end of the line `at` lies on; when that is the last line, the end of the file's first.
+fn line_end(source: &str, at: usize) -> &'static str {
+    let own = source[at..].find('\n').map(|found| at + found);
+    let end = own.or_else(|| source.find('\n'));
+    if end.is_some_and(|end| source[..end].ends_with('\r')) {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// Without one line end at its end, because the range of a definition has none.
+fn with_line_ends(input: &str, line_end: &str) -> String {
+    let text = input
+        .strip_suffix("\r\n")
+        .or_else(|| input.strip_suffix('\n'))
+        .unwrap_or(input);
+    if line_end == "\r\n" {
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        text.to_owned()
+    }
+}
+
+fn range_edit(file: &SourceFile, range: Range<usize>, new_text: String) -> Value {
+    // A place that does not exist becomes null, which the backend refuses.
+    let position =
+        |byte| -> Option<Position> { file.snapshot.position(byte, encoding(&file.evidence)) };
+    json!({"documentChanges": [{
+        "textDocument": {"uri": file.uri, "version": null},
+        "edits": [{
+            "range": {"start": position(range.start), "end": position(range.end)},
+            "newText": new_text,
+        }],
+    }]})
+}
+
+fn rename_target(
+    session: &mut Session,
+    names: &[String],
+    file: Option<&str>,
+    kind: Option<SymbolKind>,
+    locator: Option<&SourceLocator>,
+) -> Result<Target, Failure> {
+    match (locator, names) {
+        (Some(locator), [_]) => resolve_locator(session, locator),
+        (None, [symbol, _]) => resolve_target(session, symbol, file, kind),
+        _ => {
+            let message = "use rename SYMBOL NEW_NAME, or rename --locator JSON NEW_NAME";
+            Err(Failure::new("invalid_arguments", Exit::Input, message))
+        }
+    }
+}
+
+fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Value, Failure> {
+    let source = &target.file;
+    let place = source
+        .snapshot
+        .scalar_position(target.symbol.selection.start);
+    let (line, column) = place.ok_or_else(|| range_unknown(&target.symbol))?;
+    let at = SourcePosition { line, column };
+    let file = Path::new(&source.file);
+
+    // First, because it waits for the index: before that the server knows nothing to rename.
+    let references = session.query(|backend| backend.references(file, at, true, MAX_REFERENCES))?;
+    complete(&references)?;
+    let paged = references.result.page.is_some();
+    if !paged {
+        return Err(incomplete(
+            "the backend does not say whether the list is whole",
+        ));
+    }
+    prepare(session, target, at)?;
+    let implementations = session.query(|backend| backend.implementation(file, at));
+    let implementations = supported(implementations)?;
+    if let Some(implementations) = &implementations {
+        complete(implementations)?;
+    }
+
+    let mut files = BTreeSet::from([source.file.clone()]);
+    let answers = [Some(&references), implementations.as_ref()];
+    for answer in answers.into_iter().flatten() {
+        for uri in location_uris(&answer.result.result)? {
+            let file = inside(session, uri).ok_or_else(|| external(uri))?;
+            files.insert(file);
+        }
+    }
+    let mut digests = BTreeMap::new();
+    for file in files {
+        let digest = if file == source.file {
+            source.snapshot.digest().to_owned()
+        } else {
+            session.digest(&file)?
+        };
+        digests.insert(file, digest);
+    }
+    for answer in answers.into_iter().flatten() {
+        require_shown(session, &answer.result.evidence, &digests)?;
+    }
+    let expected: Vec<ExpectedTarget> = digests
+        .into_iter()
+        .map(|(file, digest)| ExpectedTarget {
+            path: file.into(),
+            digest,
+        })
+        .collect();
+
+    let preview = session.once(|backend| backend.rename(file, at, new_name, &expected));
+    let preview = preview.map_err(|failure| {
+        if failure.code == "server_error" {
+            rename_refused(advised(failure))
+        } else {
+            advised(failure)
+        }
+    })?;
+    created(session, preview.as_ref())
+}
+
+/// Asks the server whether the symbol can be renamed, when it can say so.
+fn prepare(session: &mut Session, target: &Target, at: SourcePosition) -> Result<(), Failure> {
+    let (source, symbol) = (&target.file, &target.symbol);
+    let file = Path::new(&source.file);
+    let answer = session.query(|backend| backend.prepare_rename(file, at));
+    let answer = supported(answer).map_err(|failure| {
+        if backend_code(&failure) == Some("server_error") {
+            rename_refused(failure)
+        } else {
+            failure
+        }
+    })?;
+    let Some(answer) = answer else {
+        // Nothing would then prove that a location is that of the name.
+        return if symbol.precision == Precision::Definition {
+            Ok(())
+        } else {
+            Err(range_unknown(symbol))
+        };
+    };
+    complete(&answer)?;
+    let refused = |message: String| Failure::new("rename_refused", Exit::Conflict, message);
+    // The backend gives the server's one answer, or its null, as a list.
+    let [result] = answer
+        .result
+        .result
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+    else {
+        let message = format!("the server does not rename {}", symbol.qualified());
+        return Err(refused(message));
+    };
+    let named = if result["defaultBehavior"] == true {
+        source.snapshot.slice(&symbol.selection) == Some(symbol.name())
+    } else {
+        let range = result.get("range").unwrap_or(result);
+        let range: Option<LspRange> = serde_json::from_value(range.clone()).ok();
+        let encoding = encoding(&answer.result.evidence);
+        range.and_then(|range| source.snapshot.byte_range(range, encoding))
+            == Some(symbol.selection.clone())
+    };
+    if !named {
+        let message = format!(
+            "the server would rename another place than the name of {}",
+            symbol.qualified()
+        );
+        return Err(refused(message));
+    }
+    Ok(())
+}
+
+fn rename_refused(failure: Failure) -> Failure {
+    Failure {
+        code: "rename_refused",
+        exit: Exit::Conflict,
+        message: format!("the server refuses the rename: {}", failure.message),
+        ..failure
+    }
+}
+
+/// `None` when the server does not have the request.
+fn supported(answer: Result<Answer, Failure>) -> Result<Option<Answer>, Failure> {
+    match answer {
+        Err(failure) if backend_code(&failure) == Some("capability_unavailable") => Ok(None),
+        answer => answer.map(Some),
+    }
+}
+
+fn backend_code(failure: &Failure) -> Option<&str> {
+    failure.backend.as_ref()?["code"].as_str()
+}
+
+/// Refuses an answer that may lack a place the rename would have to change.
+fn complete(answer: &Answer) -> Result<(), Failure> {
+    let result = &answer.result;
+    if !answer.indexed {
+        return Err(Failure {
+            retry: "safe",
+            ..incomplete(
+                "the language server is still indexing; retry, or raise --timeout; when it never ends, restart it with `scia backend session stop --workspace PATH`",
+            )
+        });
+    }
+    if result.page.is_some_and(|page| !page.complete) {
+        return Err(incomplete(&format!(
+            "there are more than {MAX_REFERENCES} references"
+        )));
+    }
+    if !result.evidence.refresh_failures.is_empty() {
+        let mut failure = incomplete("the server could not read some open files again");
+        failure.data = json!({"files": result.evidence.refresh_failures.len()});
+        return Err(failure);
+    }
+    Ok(())
+}
+
+fn incomplete(reason: &str) -> Failure {
+    let message = format!("the files to change are not all known: {reason}");
+    Failure::new("incomplete_references", Exit::Unavailable, message)
+}
+
+fn external(uri: &str) -> Failure {
+    let message = "the symbol is also used or declared outside the workspace";
+    Failure {
+        data: json!({"uri": uri}),
+        ..Failure::new("external_references", Exit::Conflict, message)
+    }
+}
+
+/// Refuses when the server answered from other bytes than those that were read.
+fn require_shown(
+    session: &Session,
+    evidence: &Evidence,
+    digests: &BTreeMap<String, String>,
+) -> Result<(), Failure> {
+    for document in &evidence.documents {
+        let file = inside(session, &document.uri);
+        let Some((file, digest)) = file.and_then(|file| digests.get_key_value(&file)) else {
+            continue;
+        };
+        if *digest != document.digest {
+            return Err(Failure {
+                retry: "safe",
+                ..Failure::new(
+                    "source_changed",
+                    Exit::Conflict,
+                    format!("{file} changed while the rename was prepared; run it again"),
+                )
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The files of a `Location[]` or `LocationLink[]`.
+fn location_uris<'a>(result: &'a Value) -> Result<Vec<&'a str>, Failure> {
+    let malformed = || {
+        let message = "the language server gave a location without a file";
+        Failure::new("malformed_server_result", Exit::Internal, message)
+    };
+    let locations = result.as_array().ok_or_else(malformed)?;
+    let uri = |location: &'a Value| location["uri"].as_str().or(location["targetUri"].as_str());
+    locations
+        .iter()
+        .map(|location| uri(location).ok_or_else(malformed))
+        .collect()
+}
+
+/// The answer of a command that asked for a new preview; `None` when the edit changes nothing.
+fn created(session: &Session, preview: Option<&Value>) -> Result<Value, Failure> {
+    let Some(preview) = preview else {
+        return Ok(json!({"unchanged": true}));
+    };
+    let stale = preview["staleReasons"].as_array();
+    if stale.is_some_and(|reasons| !reasons.is_empty()) {
+        return Err(Failure {
+            retry: "safe",
+            ..Failure::new(
+                "source_changed",
+                Exit::Conflict,
+                "a file changed while the preview was made; run the command again",
+            )
+        });
+    }
+    preview_answer(session, preview)
+}
+
+fn show(session: &Session, preview: &Value) -> Result<Value, Failure> {
+    let reasons = list(preview, "staleReasons")?;
+    let reason = |reason: &Value| {
+        let mut shown = json!({"code": reason["code"], "message": reason["message"]});
+        if let Some(path) = reason["path"].as_str() {
+            shown["file"] = json!(relative(session, path));
+        }
+        shown
+    };
+    let stale: Vec<Value> = reasons.iter().map(reason).collect();
+    // The backend gives no diff against a file that is no longer the one it was made for.
+    let mut answer = if stale.is_empty() {
+        preview_answer(session, preview)?
+    } else {
+        preview_head(session, preview)?
+    };
+    answer["stale"] = json!(stale);
+    Ok(answer)
+}
+
+fn preview_answer(session: &Session, preview: &Value) -> Result<Value, Failure> {
+    let mut answer = preview_head(session, preview)?;
+    let mut diff = text(preview, "diff")?.to_owned();
+    for operation in list(&preview["plan"], "operations")? {
+        if let Some(path) = operation["path"].as_str() {
+            let name = relative(session, path);
+            // Both lines and the hunk after them, so that no line of the source itself is taken for a header.
+            diff = diff.replacen(
+                &format!("--- {path}\n+++ {path}\n@@ "),
+                &format!("--- {name}\n+++ {name}\n@@ "),
+                1,
+            );
+        }
+    }
+    answer["diff"] = json!(diff);
+    Ok(answer)
+}
+
+/// `{previewId, expiresAt, files}`
+fn preview_head(session: &Session, preview: &Value) -> Result<Value, Failure> {
+    let mut files: BTreeMap<String, usize> = BTreeMap::new();
+    for operation in list(&preview["plan"], "operations")? {
+        let edits = operation["edits"].as_array().map_or(0, Vec::len);
+        let paths = ["path", "oldPath", "newPath"].map(|name| operation[name].as_str());
+        for path in paths.into_iter().flatten() {
+            *files.entry(relative(session, path)).or_default() += edits;
+        }
+    }
+    if files.is_empty() {
+        return Err(malformed_answer("plan.operations[].path"));
+    }
+    let files: Vec<Value> = files
+        .into_iter()
+        .map(|(file, edits)| json!({"file": file, "edits": edits}))
+        .collect();
+    Ok(json!({
+        "previewId": text(preview, "previewId")?,
+        "expiresAt": text(preview, "expiresAt")?,
+        "files": files,
+    }))
+}
+
+fn applied(session: &Session, result: &Value) -> Result<Value, Failure> {
+    let synchronized = result["sessionSynchronized"].as_bool();
+    Ok(json!({
+        "previewId": text(result, "previewId")?,
+        "receiptId": text(result, "receiptId")?,
+        "outcome": text(result, "outcome")?,
+        "filesystemState": text(result, "filesystemState")?,
+        "sessionSynchronized": synchronized.ok_or_else(|| malformed_answer("sessionSynchronized"))?,
+        "files": manifest_files(session, result, "manifest")?,
+    }))
+}
+
+fn receipt_answer(session: &Session, receipt: &Value) -> Result<Value, Failure> {
+    let outcome = text(receipt, "outcome")?;
+    let mut answer = json!({
+        "receiptId": text(receipt, "receiptId")?,
+        // The receipt of a recovery has none.
+        "previewId": receipt["previewId"],
+        "outcome": outcome,
+        "filesystemState": text(receipt, "filesystemState")?,
+        "files": manifest_files(session, receipt, "observedManifest")?,
+    });
+    if outcome == "applied" {
+        answer["appliedAt"] = json!(text(receipt, "completedAt")?);
+    }
+    Ok(answer)
+}
+
+fn recovery(session: &Session, status: &Value) -> Result<Value, Failure> {
+    let required = status["required"].as_bool();
+    let mut transactions = Vec::new();
+    for transaction in list(status, "transactions")? {
+        let mut shown = json!({"kind": text(transaction, "kind")?});
+        for name in [
+            "transactionId",
+            "receiptId",
+            "filesystemState",
+            "manifestDigest",
+            "problems",
+        ] {
+            if let Some(value) = transaction.get(name) {
+                shown[name] = value.clone();
+            }
+        }
+        if let Some(path) = transaction["path"].as_str() {
+            shown["record"] = json!(path);
+        }
+        if transaction.get("observedManifest").is_some() {
+            shown["files"] = json!(manifest_files(session, transaction, "observedManifest")?);
+        }
+        transactions.push(shown);
+    }
+    Ok(json!({
+        "required": required.ok_or_else(|| malformed_answer("required"))?,
+        "transactions": transactions,
+    }))
+}
+
+/// `{file, digest?}` of each entry; a file that is not there has no digest.
+fn manifest_files(session: &Session, record: &Value, name: &str) -> Result<Vec<Value>, Failure> {
+    list(record, name)?
+        .iter()
+        .map(|entry| {
+            let mut file = json!({"file": relative(session, text(entry, "path")?)});
+            if let Some(digest) = entry["contentDigest"].as_str() {
+                file["digest"] = json!(digest);
+            }
+            Ok(file)
+        })
+        .collect()
+}
+
+fn relative(session: &Session, path: &str) -> String {
+    let inside = Path::new(path).strip_prefix(session.workspace()).ok();
+    inside
+        .and_then(Path::to_str)
+        .unwrap_or(path)
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
+fn backend_warnings(answer: &Value) -> Vec<Warning> {
+    let warning = |warning: &Value| {
+        let message = warning["message"].as_str().unwrap_or_default();
+        match warning["code"].as_str() {
+            Some("session_synchronization_failed") => Warning {
+                code: "session_synchronization_failed",
+                message: message.to_owned(),
+            },
+            code => Warning {
+                code: "backend_warning",
+                message: format!("{}: {message}", code.unwrap_or("unnamed")),
+            },
+        }
+    };
+    let warnings = answer["warnings"].as_array().into_iter().flatten();
+    warnings.map(warning).collect()
+}
+
+fn text<'a>(record: &'a Value, name: &str) -> Result<&'a str, Failure> {
+    record[name].as_str().ok_or_else(|| malformed_answer(name))
+}
+
+fn list<'a>(record: &'a Value, name: &str) -> Result<&'a [Value], Failure> {
+    let list = record[name].as_array().map(Vec::as_slice);
+    list.ok_or_else(|| malformed_answer(name))
+}
+
+fn malformed_answer(name: &str) -> Failure {
+    let message = format!("the backend's answer has no valid {name}");
+    Failure::new("malformed_backend_answer", Exit::Internal, message)
+}
+
+/// A refusal says that nothing was written; anything else leaves that open.
+fn apply_failure(id: &str, failure: lspctl::Failure) -> Failure {
+    let refused = matches!(failure.delivery.as_str(), "not_sent" | "not_applicable");
+    // The backend's records can fail after its write too, and it does not say which it was.
+    let records = matches!(
+        failure.code.as_str(),
+        "state_unavailable" | "state_capacity_exceeded" | "stored_state_version_unsupported"
+    );
+    let failure = advised(failure);
+    if !refused || records {
+        return unknown_outcome(id, &failure.message, failure.backend);
+    }
+    failure
+}
+
+fn unknown_outcome(id: &str, reason: &str, backend: Option<Value>) -> Failure {
+    let message = format!(
+        "it is not known whether {id} was applied ({reason}); do not apply it again: {}",
+        what_happened(id)
+    );
+    Failure {
+        backend,
+        ..Failure::new("apply_outcome_unknown", Exit::Recovery, message)
+    }
+}
+
+fn what_happened(id: &str) -> String {
+    format!("run `scia receipt show {id}`, then `scia recovery status`")
+}
+
+/// The failure in scia's terms, with what to do next.
+fn advised(failure: lspctl::Failure) -> Failure {
+    let advice = advice(&failure);
+    let mut failure = Failure::from(failure);
+    if let Some(advice) = advice {
+        failure.message = format!("{} {advice}", failure.message);
+    }
+    if failure.code == "source_changed" {
+        failure.retry = "safe";
+    }
+    failure
+}
+
+fn advice(failure: &lspctl::Failure) -> Option<String> {
+    let named = |name: &str| failure.data[name].as_str();
+    let advice = match failure.code.as_str() {
+        "unexpected_target" => {
+            "Nothing was written. Files under `changed` were edited meanwhile: run the command again. Files under `unexpected` were not among the references: when this is an implementation, rename the method where its trait or interface declares it; else use `scia replace`."
+        }
+        "proposal_stale" => {
+            "Nothing was written. The file or the language server changed meanwhile: run `scia read` and start again."
+        }
+        "preview_stale" => {
+            "Nothing was written. `scia preview show` names the files that changed; if it names none, the language server was restarted. Read the code again and make a new preview."
+        }
+        "preview_unknown" => {
+            "It has expired, was discarded or is already applied: `scia receipt show` with this ID tells which; else make a new preview."
+        }
+        "state_record_unknown" => {
+            "No finished apply has this ID; `scia recovery status` shows one that was interrupted."
+        }
+        "preview_foreign" | "receipt_foreign" => "Name its workspace with --workspace.",
+        "preview_unguarded" => "It was not made by scia: make a new one with scia.",
+        "server_edit_unguarded" => {
+            "Nothing was written. The server wants to change files on its own: change this symbol with `scia replace`."
+        }
+        "resource_limit_exceeded" => {
+            return Some(match named("setting") {
+                Some(setting) => {
+                    format!("Raise {setting} in the configuration of lspctl, and run it again.")
+                }
+                None => "Make a smaller change.".to_owned(),
+            });
+        }
+        "server_selection_failed" => {
+            return named("path").map(|path| {
+                format!("The language server has no route for {path}: add its extension to `routes` in the configuration of lspctl.")
+            });
+        }
+        "application_busy" => {
+            "Another apply of this preview is running or was interrupted: run `scia receipt show` with this ID, then `scia recovery status`."
+        }
+        "application_cancelled" | "workspace_lock_timeout" => {
+            "Nothing was written; the same preview can be applied again."
+        }
+        "rolled_back" => "Every file is as it was before: make a new preview.",
+        "recovery_required" | "recovery_evidence_invalid" => {
+            "Run `scia recovery status`, then `scia backend recovery rollback TRANSACTION_ID --manifest-digest DIGEST` with the values it shows."
+        }
+        "document_changed_during_query" | "document_changed_while_reading" | "content_modified" => {
+            "Nothing was written; run the command again."
+        }
+        _ => return None,
+    };
+    Some(advice.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The source after the change; `[` and `]` mark the definition in `marked`.
+    fn changed(marked: &str, input: &str, place: Place) -> Result<String, &'static str> {
+        let start = marked.find('[').unwrap();
+        let end = marked.find(']').unwrap() - 1;
+        let mut source = marked.replace(['[', ']'], "");
+        let (range, text) =
+            change(&source, &(start..end), input, place).map_err(|failure| failure.code)?;
+        source.replace_range(range, &text);
+        Ok(source)
+    }
+
+    #[test]
+    fn a_new_text_keeps_the_line_ends_and_the_indentation_of_the_file() {
+        use Place::{After, Before, Instead};
+        let table = [
+            // One line end at the end is dropped, a second one is the caller's.
+            ("[f]\n", "g\n", Instead, "g\n"),
+            ("[f]\n", "g\n\n", Instead, "g\n\n"),
+            ("[f]", "g\r\n", Instead, "g"),
+            // CRLF is taken over, and not doubled.
+            ("a\r\n[f]\r\n", "g\nh\n", Instead, "a\r\ng\r\nh\r\n"),
+            ("a\r\n[f]\r\n", "g\r\nh", Instead, "a\r\ng\r\nh\r\n"),
+            // In a mixed file the definition's first line decides, and on the last line the file's first.
+            ("a\r\n[f\n]\r\n", "g\nh", Instead, "a\r\ng\nh\r\n"),
+            ("a\n[f\r\n}]\n", "g\nh", Instead, "a\ng\r\nh\n"),
+            ("a\r\nb\n[f]", "g\nh", Instead, "a\r\nb\ng\r\nh"),
+            // The indentation that is there already is dropped once, and only from the first line.
+            ("  [f]\n", "  g\n  h", Instead, "  g\n  h\n"),
+            ("  [f]\n", "    g", Instead, "    g\n"),
+            ("  [f]\n", "g", Instead, "  g\n"),
+            ("\t[f]\n", "  g", Instead, "\t  g\n"),
+            ("a; [f]\n", "a; g", Instead, "a; a; g\n"),
+            ("  [f]\n", "  g\n", Before, "  g\n  f\n"),
+            ("  [f]\r\n", "g\n", Before, "  g\r\n  f\r\n"),
+            ("\u{feff}[f]\n", "g", Before, "\u{feff}g\nf\n"),
+            ("  [f]\n", "  g\n", After, "  f\n  g\n"),
+            ("a\r\n[f]", "g\n", After, "a\r\nf\r\ng"),
+            ("[f]\n", "\ng\n", After, "f\n\ng\n"),
+        ];
+        for (source, input, place, expected) in table {
+            let case = format!("{source:?} {input:?} {place:?}");
+            assert_eq!(
+                changed(source, input, place).as_deref(),
+                Ok(expected),
+                "{case}"
+            );
+        }
+        for input in ["", "\n", " \r\n"] {
+            assert_eq!(changed("[f]", input, Instead), Err("invalid_input"));
+        }
+    }
+
+    #[test]
+    fn an_insertion_never_shares_a_line_with_other_code() {
+        use Place::{After, Before, Instead};
+        let table = [
+            ("a; [f]\n", true, false),
+            ("/* a */ [f]\n", true, false),
+            ("[f],\n", false, true),
+            ("[f];\n", false, true),
+            ("[f] // a\n", false, true),
+            ("{ [f] }", true, true),
+            ("a\n \t[f] \t\r\nb", false, false),
+            ("[f]", false, false),
+        ];
+        for (source, before, after) in table {
+            let shared = |place| changed(source, "g", place) == Err("shared_line");
+            assert_eq!(
+                (shared(Before), shared(After)),
+                (before, after),
+                "{source:?}"
+            );
+            assert!(!shared(Instead), "{source:?}");
+        }
+    }
+
+    fn backend_failure(category: &str, code: &str, delivery: &str) -> lspctl::Failure {
+        lspctl::Failure {
+            exit_code: 1,
+            category: category.to_owned(),
+            code: code.to_owned(),
+            message: "m".to_owned(),
+            stage: "s".to_owned(),
+            delivery: delivery.to_owned(),
+            retry: "safe".to_owned(),
+            data: json!({}),
+            server_error: None,
+            partial_result: None,
+        }
+    }
+
+    #[test]
+    fn an_apply_that_may_have_written_has_an_unknown_outcome() {
+        for (category, delivery) in [
+            ("unavailable", "sent"),
+            ("internal", "uncertain"),
+            ("recovery", "sent"),
+            ("mutation", "a new word"),
+        ] {
+            let failure = apply_failure("prv_1", backend_failure(category, "c", delivery));
+            assert_eq!(
+                (failure.code, failure.exit, failure.retry),
+                ("apply_outcome_unknown", Exit::Recovery, "never")
+            );
+            assert_eq!(failure.backend.unwrap()["delivery"], delivery);
+            let show = failure.message.find("scia receipt show prv_1").unwrap();
+            let status = failure.message.find("scia recovery status").unwrap();
+            assert!(show < status);
+        }
+        for (category, code, delivery, expected, exit) in [
+            (
+                "mutation",
+                "preview_stale",
+                "not_applicable",
+                "mutation_refused",
+                5,
+            ),
+            (
+                "unavailable",
+                "owner_unavailable",
+                "not_sent",
+                "backend_unavailable",
+                4,
+            ),
+            (
+                "recovery",
+                "recovery_required",
+                "not_applicable",
+                "recovery_required",
+                6,
+            ),
+        ] {
+            let failure = apply_failure("prv_1", backend_failure(category, code, delivery));
+            assert_eq!((failure.code, failure.exit as u8), (expected, exit));
+        }
+        // The backend gives the same answer when its records fail before the write and after it.
+        let records = backend_failure("unavailable", "state_unavailable", "not_applicable");
+        let failure = apply_failure("prv_1", records);
+        assert_eq!(
+            (failure.code, failure.retry),
+            ("apply_outcome_unknown", "never")
+        );
+    }
+
+    #[test]
+    fn only_an_apply_without_an_answer_has_an_unknown_outcome() {
+        let timeout = || Failure::new("timeout", Exit::Unavailable, "m");
+        let id = "prv_1".to_owned();
+        let apply = interrupted(&Command::Apply { id: id.clone() }, timeout());
+        assert_eq!(
+            (apply.code, apply.exit),
+            ("apply_outcome_unknown", Exit::Recovery)
+        );
+        let show = Command::Preview {
+            command: PreviewCommand::Show { id },
+        };
+        assert_eq!(interrupted(&show, timeout()).code, "timeout");
+    }
+}

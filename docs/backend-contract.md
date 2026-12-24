@@ -16,6 +16,9 @@ Pinned revision: `c00dd74f5e39ecadd448f1d1c328c44e9c328cf8` (lspctl 0.1.5, as a 
 | Refresh | a question about a position, `workspace/symbol` and diagnostics first show the server every open file as it is on disk; what could not be read is in `refresh_failures` |
 | Evidence | the digest names the bytes the server was shown; scia compares it with the bytes it read itself |
 | URIs in results | normalised by the backend, so a file in the workspace starts with the workspace URI |
+| Previews | `preview_edit` and `rename` refuse an edit of any file that is not expected in exactly the given state, and leave no preview behind |
+| `apply` | writes only the recorded plan, on the recorded bytes, while the Owner that computed it is alive; a repeated one returns the first receipt with the outcome `already_applied` |
+| `delivery` of a failed `apply` | `not_sent` and `not_applicable` mean that nothing was written; anything else is `apply_outcome_unknown`. The exception: `state_unavailable`, `state_capacity_exceeded` and `stored_state_version_unsupported` say `not_applicable` also when the backend's records fail after the write, so they count as unknown too |
 | `deadline` | bounds only the wait before dispatch; a hung Owner is caught by scia's own watchdog, two seconds after `--timeout` |
 
 ## Measured
@@ -32,8 +35,10 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 | progress tokens `rust-analyzer/flycheck/…` are `cargo check` | does not wait for them |
 | requests fail with `content_modified`, `document_changed_during_query` or `document_changed_while_reading` while files change | asks again until the time limit |
 | the Owner drops connections when several clients arrive at once (`owner_unavailable`) | connects again, up to 20 times |
+| while it loads the workspace, also when it loads it again after an edit, it finds no symbols in any file | asks again until there are symbols or the server is idle; else `server_indexing` |
+| a definition's range starts at its attributes and comments, a comment at the end of the line before included | replaces exactly what `read` shows; `insert --before` such a definition is `shared_line` |
+| the references of a trait's method include its implementations and callers; those of an implementation leave out the callers through the trait | a rename from the implementation is refused with `unexpected_target`, and the message names the trait's method |
 | `rustup`'s proxy does not work as the configured executable, because the backend follows its symlink to `rustup` | configure the path that `rustup which rust-analyzer` prints |
-
 | `workspace/diagnostic` is not supported | `diagnostics --all` is `capability_unavailable` |
 | its diagnostics are its own checks, not those of `cargo check` | warns `native_diagnostics_only` |
 
@@ -58,6 +63,8 @@ is noticed, and marked `stale`.
 | `capability_unavailable` keeps the backend's name | `inspect` gives the code as the reason of an `unsupported` part |
 | `refs`, `definition` and the like are never `complete` | a server knows the code it has loaded, not every use there is |
 | A backend `retry` of `unsafe` becomes `never` | scia's callers get three values, and an unsafe retry is not one to make unattended |
-| Backend `data` over 4 KiB becomes `{"omittedBytes": N}` | some failures carry the server's whole answer |
+| Backend `data` over 4 KiB loses the copies of the edit and the record, then the ends of its lists, then everything; `omittedBytes` counts what is gone | some failures carry the server's whole answer, but the files a refusal names must reach the caller |
+| An answer that names a preview or a receipt is never refused for its size | the refusal would hide a write that has happened |
+| `rename` asks for the references first, then `prepareRename` | only the former waits for the index, without which the server refuses every rename |
 | clap without default features | no colours and no suggestions: the reader is a program. `std` and `derive` build the parser, `help` and `usage` the help text, `error-context` names the argument that is wrong |
 | `scia backend` passes on five command groups only | the rest would go around scia's checks |

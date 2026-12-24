@@ -6,11 +6,13 @@ use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile};
 use crate::cli::{Cli, Command, SymbolArgs};
+use crate::edit;
 use crate::inspect::inspect;
 use crate::navigation::{self, Occurrence, Refs, Scope};
-use crate::output::{Completeness, Exit, Failure, Meta, Report, SCHEMA_VERSION, Success};
+use crate::output::{Completeness, Failure, Meta, Report, SCHEMA_VERSION, Success};
 use crate::resolve::{
-    MAX_FILES, Search, Target, parse_selector, resolve_named, search_workspace, still_indexing,
+    MAX_FILES, Search, Target, parse_selector, range_unknown, resolve_named, search_workspace,
+    still_indexing,
 };
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
@@ -125,6 +127,13 @@ fn answer(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fai
             let target = resolve_named(session, target)?;
             Ok(inspect(session, target, *source, *refs, *diagnostics))
         }
+        Command::Replace(_)
+        | Command::Insert { .. }
+        | Command::Rename { .. }
+        | Command::Preview { .. }
+        | Command::Apply { .. }
+        | Command::Receipt { .. }
+        | Command::Recovery { .. } => edit::run(session, command),
     }
 }
 
@@ -428,13 +437,7 @@ pub fn definition_text(target: &Target) -> Result<&str, Failure> {
     (symbol.precision == Precision::Definition)
         .then(|| target.file.snapshot.slice(&symbol.range))
         .flatten()
-        .ok_or_else(|| {
-            let message = format!(
-                "the language server gives only the location of {}, not where its definition ends",
-                symbol.qualified()
-            );
-            Failure::new("definition_range_unknown", Exit::Unavailable, message)
-        })
+        .ok_or_else(|| range_unknown(symbol))
 }
 
 fn read(session: &mut Session, target: &SymbolArgs) -> Result<(Value, Meta), Failure> {

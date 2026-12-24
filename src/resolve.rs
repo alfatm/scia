@@ -209,6 +209,15 @@ fn target(session: &Session, file: Rc<SourceFile>, symbol: Symbol) -> Target {
     }
 }
 
+/// The refusal of a symbol that is known by its location only.
+pub fn range_unknown(symbol: &Symbol) -> Failure {
+    let message = format!(
+        "the language server gives only the location of {}, not where its definition ends",
+        symbol.qualified()
+    );
+    Failure::new("definition_range_unknown", Exit::Unavailable, message)
+}
+
 fn not_found(selector: &str, in_file: bool, incomplete: bool) -> Failure {
     let mut failure = Failure::new(
         "symbol_not_found",

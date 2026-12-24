@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
+use crate::resolve::still_indexing;
 use crate::symbols::{Symbol, SymbolError, from_document_symbols};
 use crate::text::{PositionEncoding, Snapshot, SnapshotError};
 
@@ -298,7 +299,23 @@ impl Session {
 
     /// `None` when the bytes on disk are not the ones the server was shown.
     fn read_file(&mut self, file: &str) -> Result<Option<SourceFile>, Failure> {
-        let answer = self.call(&|backend| backend.document_symbols(Path::new(file)))?;
+        let ask = |backend: &lspctl::Backend| backend.document_symbols(Path::new(file));
+        let mut answer = self.call(&ask)?;
+        // rust-analyzer finds no symbols in any file while it loads the workspace, also when it loads it again.
+        let mut idle_polls = 0;
+        while has_no_symbols(&answer) && idle_polls < 2 {
+            if Instant::now() + RESERVE >= self.deadline {
+                return Err(still_indexing());
+            }
+            std::thread::sleep(POLL);
+            let idle = self.idle_generations()?;
+            idle_polls = if idle.contains(&answer.evidence.owner_generation) {
+                idle_polls + 1
+            } else {
+                0
+            };
+            answer = self.call(&ask)?;
+        }
         let evidence = answer.evidence;
         if is_idle(&evidence.progress) {
             self.idle.insert(evidence.owner_generation.clone());
@@ -313,10 +330,7 @@ impl Session {
         let snapshot = match read {
             Ok(snapshot) if snapshot.digest() == document.digest => Rc::new(snapshot),
             Ok(_) | Err(SnapshotError::Read(_)) => return Ok(None),
-            Err(error) => {
-                let message = format!("{file}: {error}");
-                return Err(Failure::new("unsupported_file", Exit::Unavailable, message));
-            }
+            Err(error) => return Err(unsupported_file(file, &error)),
         };
         let uri = document.uri.clone();
         let encoding = encoding(&evidence);
@@ -373,6 +387,22 @@ impl Session {
             self.idle.remove(&evidence.owner_generation);
         }
         self.idle.contains(&evidence.owner_generation)
+    }
+
+    /// One call that makes a preview, writes, or reads the backend's records. It is never repeated: `call` can run only
+    /// once, and `query`, which asks again, takes no answer but a `QueryResult`.
+    pub fn once<T>(
+        &self,
+        call: impl FnOnce(&lspctl::Backend) -> Result<T, lspctl::Failure>,
+    ) -> Result<T, lspctl::Failure> {
+        call(&self.backend)
+    }
+
+    /// The digest of a file's bytes as they are now. `file` is relative to the workspace.
+    pub fn digest(&self, file: &str) -> Result<String, Failure> {
+        Snapshot::read(&self.root.join(file), MAX_FILE_BYTES)
+            .map(|snapshot| snapshot.digest().to_owned())
+            .map_err(|error| unsupported_file(file, &error))
     }
 
     /// Returns once two polls in a row show the generation idle, since a server pauses between the stages of its
@@ -452,6 +482,10 @@ impl Session {
     }
 }
 
+fn has_no_symbols(answer: &QueryResult) -> bool {
+    answer.result.as_array().is_none_or(Vec::is_empty)
+}
+
 /// `cargo check` runs under progress too, but no answer waits for it.
 fn is_idle(progress: &[Value]) -> bool {
     progress.iter().all(|work| {
@@ -482,6 +516,11 @@ fn is_transient(answer: &Result<QueryResult, lspctl::Failure>, tries: usize) -> 
             "owner_unavailable" => tries < MAX_RECONNECTS,
             _ => false,
         })
+}
+
+fn unsupported_file(file: &str, error: &SnapshotError) -> Failure {
+    let message = format!("{file}: {error}");
+    Failure::new("unsupported_file", Exit::Unavailable, message)
 }
 
 pub fn encoding(evidence: &Evidence) -> PositionEncoding {
