@@ -1,9 +1,9 @@
 # Acceptance of the MVP
 
-The state on 2026-12-24, at commit `7aa41f4` with lspctl `b357e43`, against sections 7.1 and 8 of the
+The state on 2026-12-25, at commit `ff2b7e2` with lspctl `b357e43`, against sections 7.1 and 8 of the
 [MVP plan](scia-mvp-plan.md).
 
-The tests named here were read, to see that they exist and prove what is claimed; **they were not run for this document**.
+The tests named here were read, to see that they exist and prove what is claimed; **they were not run one by one for this document**, but scia's whole suite is green at this commit and lspctl's at its own.
 "By hand" is a command that was run for it. A test of lspctl runs against that project's fake server, never against a
 real one, and scia inherits what it proves only through the pin.
 
@@ -56,17 +56,17 @@ By hand: a use of `create` was appended to `src/api.rs`, which nobody had asked 
 | Item of the plan | State |
 |---|---|
 | Formatting, clippy, release build with `--locked` | pass, run for this document |
-| Tests with `--locked`; the tests of the original lspctl | **not run** for this document. CI runs scia's; whether it is green for this commit was not checked |
+| Tests with `--locked`; the tests of the original lspctl | pass here. CI has never run: it cannot build until the pinned commit of lspctl is pushed |
 | Pinned dependency and protocol, one executable | yes: `scripts/release.sh` was run, its checksum holds, and the packed binary answers with `PATH=/usr/bin:/bin`, where there is no `lspctl` |
 | A real Rust workflow | by hand with the packed binary on the fixture: `doctor --start`, `find`, `read`, `replace`, `apply`, `receipt show`, `rename`, `apply`, then `cargo check --tests` passes |
 | Required fixtures; writes only by the backend, with recovery; unsupported and blocked made plain | yes, but for the gaps in the table above |
 | Worktree isolation, trust, limits, warm reuse | yes: T12 to T15 and the measurements |
 | Cancellation | a time limit ends every command but `apply`. A signal to scia itself is tested for `apply` only |
 | Budgets checked | measured; **one is missed**, the building of an answer from 1000 references, and those that compare with Serena are **open** ([performance.md](performance.md)) |
-| `backend-contract.md`, `reuse-leta.md`, skills | present; the contract names the pinned commit. Its section on files the server read by itself speaks only of an edit between a question and its answer, not of the case above |
+| `backend-contract.md`, `reuse-leta.md`, skills | present; the contract names the pinned commit |
 | Compatibility matrix | **missing** as a document. The contract has the pin, the server version and what the server cannot do; platforms other than Linux are in neither |
 | Licences, notices, licence audit, checksum | yes: the release script writes them, and refuses a crate with a licence it does not know |
-| Offline start with server and dependencies installed | commands here ran with cargo offline; a machine without network was not tried for this document |
+| Offline start with server and dependencies installed | commands here ran with cargo offline; the packed binary of an earlier commit found, read and edited in a network namespace with nothing but a loopback |
 | Nothing pushed or published without the owner | nothing was, by this task |
 
 ## Known limitations
