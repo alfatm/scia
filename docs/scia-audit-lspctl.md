@@ -1,6 +1,6 @@
 # SCIA — аудит исходников lspctl
 
-Дата исходного исследования: 24.12.2026. Сохранены исходные доказательства и нумерация разделов. A/R/U/X — baseline старого CLI, не обещание готового single-binary API. SourceLocator больше не включает generation: оно относится к свежей evidence и preview; отдельный prepare-rename/init не нужен в MVP. Это исторический reference, не обязательный scope. Текущие решения — [ТЗ](../../scia-spec.md) и [MVP](../../scia-mvp-plan.md).
+Дата исходного исследования: 24.12.2026. Сохранены исходные доказательства и нумерация разделов. A/R/U/X — baseline старого CLI, не обещание готового single-binary API. SourceLocator больше не включает generation: оно относится к свежей evidence и preview; отдельный prepare-rename/init не нужен в MVP. Это исторический reference, не обязательный scope. Текущие решения — [ТЗ](scia-spec.md) и [MVP](scia-mvp-plan.md).
 
 ## 19. Source audit: реализуемость всех 53 требований поверх lspctl
 

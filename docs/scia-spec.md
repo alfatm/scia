@@ -2,7 +2,7 @@
 
 Техническое задание и критический анализ реализации независимого open-source инструмента семантической работы с кодом.
 
-- Статус: проект спецификации, v0.7 (24.12.2026), backend — собственный форк lspctl; исследования вынесены в [docs/research](docs/research/).
+- Статус: проект спецификации, v0.7 (24.12.2026), backend — собственный форк lspctl; исследования вынесены в [docs/research](./).
 - Репозиторий SCIA создан владельцем; предполагаемый путь `alfatm/scia` (точный URL не проверен).
 - Cargo package и бинарник: `scia`.
 - Язык: Rust stable, edition 2024.
@@ -29,7 +29,7 @@ SCIA — высокоуровневый, agent-first headless IDE engine. Аге
 
 ## 2. Полный каталог желаемых возможностей
 
-Идентификаторы требований стабильны: ими следует ссылаться из архитектурных решений, issues, roadmap и тестов. Каталог описывает **что хочется получить**, а не заранее выбранный способ реализации. Статус каждой группы определён в §7; аудит всех 53 требований и upstream gaps — [lspctl research](docs/research/scia-audit-lspctl.md).
+Идентификаторы требований стабильны: ими следует ссылаться из архитектурных решений, issues, roadmap и тестов. Каталог описывает **что хочется получить**, а не заранее выбранный способ реализации. Статус каждой группы определён в §7; аудит всех 53 требований и upstream gaps — [lspctl research](scia-audit-lspctl.md).
 
 ### 2.1. Семантическое чтение и навигация
 
@@ -110,7 +110,7 @@ SCIA — высокоуровневый, agent-first headless IDE engine. Аге
 
 Цель SYS-08: **A** — функциональная эквивалентность поддерживаемого semantic workflow; **B** — classic MCP names/inputs; **C** — drop-in schemas, responses, errors и effects конкретной версии Serena. MVP — A для включённого набора операций; B/C опционально после MVP, если есть запрос миграции. Не копировать код Serena.
 
-Classic tool mapping, REPL-анализ и conformance criteria — [Serena audit](docs/research/scia-audit-serena.md). Будущий adapter использует тот же core, проверяет pin/schema/response fixtures, не заявляет неподдерживаемые tools, не обходит trust/preview. Немедленная запись Serena несовместима с native preview→apply без отдельного opt-in решения. Python REPL не входит в SCIA.
+Classic tool mapping, REPL-анализ и conformance criteria — [Serena audit](scia-audit-serena.md). Будущий adapter использует тот же core, проверяет pin/schema/response fixtures, не заявляет неподдерживаемые tools, не обходит trust/preview. Немедленная запись Serena несовместима с native preview→apply без отдельного opt-in решения. Python REPL не входит в SCIA.
 
 ## 4. Высокоуровневый API
 
@@ -350,7 +350,7 @@ Workflow:
 
 ### 7.2. Риски и приоритеты
 
-Для F00/F03 проверить реальную library extraction и snapshot/preview доказательства. Главные риски: incomplete LSP results, stale workspace-wide semantics, unknown rename targets, old running Owner, worktree isolation и LSP memory/queue при нескольких агентах. Отклонять неподтверждённые операции; измерять end-to-end, не строить второй индекс/scheduler. Подробные evidence/gaps — [lspctl audit](docs/research/scia-audit-lspctl.md). Уровни B/C и advanced IDE не блокируют MVP ([Serena audit](docs/research/scia-audit-serena.md)).
+Для F00/F03 проверить реальную library extraction и snapshot/preview доказательства. Главные риски: incomplete LSP results, stale workspace-wide semantics, unknown rename targets, old running Owner, worktree isolation и LSP memory/queue при нескольких агентах. Отклонять неподтверждённые операции; измерять end-to-end, не строить второй индекс/scheduler. Подробные evidence/gaps — [lspctl audit](scia-audit-lspctl.md). Уровни B/C и advanced IDE не блокируют MVP ([Serena audit](scia-audit-serena.md)).
 
 ### 7.3. Выбор способа реализации
 
@@ -370,14 +370,14 @@ Workflow:
 
 ### 7.5. Решение по Leta
 
-[andreasjansson/leta](https://github.com/andreasjansson/leta) уже решает часть высокоуровневых задач SCIA. Переиспользовать проверенные алгоритмы обработки символов, навигации и компактного вывода в существующих модулях SCIA ([карта алгоритмов](docs/research/scia-audit-leta.md)). Не форкать весь Leta, не подключать его CLI/daemon/crates как обязательный backend и не переносить его mutation engine. Это уменьшает объём реализации поверх lspctl, но не меняет каталог, границы ответственности, приоритеты, public API или критерии безопасности. Выборочное портирование — способ реализации, а не дополнительная фича.
+[andreasjansson/leta](https://github.com/andreasjansson/leta) уже решает часть высокоуровневых задач SCIA. Переиспользовать проверенные алгоритмы обработки символов, навигации и компактного вывода в существующих модулях SCIA ([карта алгоритмов](scia-audit-leta.md)). Не форкать весь Leta, не подключать его CLI/daemon/crates как обязательный backend и не переносить его mutation engine. Это уменьшает объём реализации поверх lspctl, но не меняет каталог, границы ответственности, приоритеты, public API или критерии безопасности. Выборочное портирование — способ реализации, а не дополнительная фича.
 
 ## 8. Архитектурные принципы
 
 - Один бинарник scia, один Rust package SCIA, link к pinned fork library. Без внешнего lspctl в PATH.
 - Один источник состояния backend: существующие Owner, document sync, planner, preview/receipt/recovery. SCIA stateless между вызовами, кроме опционального config/skill; никаких sidecar, daemon, БД или второго индекса.
 - CLI-first, Rust-first; JSON только наружу и существующие внутренние протоколы backend, не на границе Rust library. Capability-aware, bounded, fail closed. Никакого новых runtime/scanner/scheduler без доказанного blocker.
-- Leta — кандидаты алгоритмов ([audit](docs/research/scia-audit-leta.md)), не обязательная архитектура. Переиспользовать минимальное; регрессионные тесты и attribution при копировании.
+- Leta — кандидаты алгоритмов ([audit](scia-audit-leta.md)), не обязательная архитектура. Переиспользовать минимальное; регрессионные тесты и attribution при копировании.
 
 ## 9. Системная архитектура
 
@@ -451,7 +451,7 @@ scia/
 2. Запросить `document-symbols` или `workspace-symbols`; применять ранние ограничения, не сканировать все файлы автоматически.
 3. Уточнить кандидатов по документам, группировать по файлу и не запрашивать один файл повторно в рамках операции.
 4. Разрешить путь/вид/сигнатуру, ранжировать точное совпадение выше префикса, затем подстроки. Детерминированная сортировка с tie-breaker по относительному пути и диапазону.
-5. При нескольких кандидатах для операции, требующей один символ, вернуть `ambiguous_symbol` и компактный список локаторов. Никакого выбора первого совпадения или предпочтительного kind. Использовать идеи `resolve.rs` Leta (минимальный селектор, проверка уникальности) с повторной проверкой полного scoped result; [Leta audit](docs/research/scia-audit-leta.md). Неполная выдача не доказывает глобальную уникальность; для write уточнить scoped target и проверяемый диапазон.
+5. При нескольких кандидатах для операции, требующей один символ, вернуть `ambiguous_symbol` и компактный список локаторов. Никакого выбора первого совпадения или предпочтительного kind. Использовать идеи `resolve.rs` Leta (минимальный селектор, проверка уникальности) с повторной проверкой полного scoped result; [Leta audit](scia-audit-leta.md). Неполная выдача не доказывает глобальную уникальность; для write уточнить scoped target и проверяемый диапазон.
 6. Для чтения/редактирования проверить снимок, конвертировать диапазоны согласно согласованной position encoding и убедиться, что они валидны.
 
 Поддержать UTF-8/UTF-16, Unicode scalar coordinates существующего CLI lspctl, LF/CRLF, BOM (если поддерживается backend), конец файла, emoji и пустые диапазоны. Все конвертации централизовать. При невозможности без потерь определить позицию — отказ.
@@ -592,9 +592,9 @@ SCIA должен иметь ноль обязательных фоновых п
 
 ## 17. Исследования и источники (читать по задаче)
 
-- [lspctl](docs/research/scia-audit-lspctl.md): 53 требования, baseline A/R/U/X, proof/digest, fork gaps, source links. F00/F03 сверяют фактический checkout.
-- [Leta](docs/research/scia-audit-leta.md): L01–L11, source mapping, лицензии, regressions, non-reuse.
-- [Serena](docs/research/scia-audit-serena.md): classic tools, REPL, критерии compatibility A/B/C.
+- [lspctl](scia-audit-lspctl.md): 53 требования, baseline A/R/U/X, proof/digest, fork gaps, source links. F00/F03 сверяют фактический checkout.
+- [Leta](scia-audit-leta.md): L01–L11, source mapping, лицензии, regressions, non-reuse.
+- [Serena](scia-audit-serena.md): classic tools, REPL, критерии compatibility A/B/C.
 
 Исследования фиксируют данные на момент аудита; актуальный scope и архитектуру определяют это ТЗ и [MVP](scia-mvp-plan.md). Не читать все research docs для каждой реализации: открывать только релевантную часть.
 

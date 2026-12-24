@@ -4,8 +4,8 @@ SCIA — локальный Rust CLI для coding agents: меньше вызо
 
 ## Документация
 
-- [MVP](scia-mvp-plan.md) — scope, порядок задач и acceptance; [ТЗ](scia-spec.md) — требования и контракты.
-- [User stories](scia-user-story.md) — мотивация. [Исследования](docs/research/) — только релевантные задаче части lspctl/Leta/Serena, не обязательное чтение целиком.
+- [MVP](docs/scia-mvp-plan.md) — scope, порядок задач и acceptance; [ТЗ](docs/scia-spec.md) — требования и контракты.
+- [User stories](docs/scia-user-story.md) — мотивация. [Исследования](docs/) — только релевантные задаче части lspctl/Leta/Serena, не обязательное чтение целиком.
 
 ## Правила
 
@@ -14,7 +14,7 @@ SCIA — локальный Rust CLI для coding agents: меньше вызо
 - SourceLocator: workspace/file/range/digest; свежая SessionEvidence отдельно. Изменённый digest или ambiguous/unknown target → отказ; после restart снова проверь target. Не обходи trust/worktree isolation.
 - SCIA не пишет source напрямую: verified backend-owned preview → exact apply → receipt/recovery. Не повторяй write при unknown outcome.
 - `inspect` resolve один раз, refs locations по умолчанию, enrichment bounded; показывай partial/stale/unsupported/truncation. Doctor + skills, без config wizard; DAG, safe-delete и MCP — после MVP.
-- Leta: адаптируй только нужные алгоритмы из [аудита](docs/research/scia-audit-leta.md); provenance/MIT notices и regression tests при переносе. Без Leta runtime/crates/LMDB/direct writes. Не копируй Serena.
+- Leta: адаптируй только нужные алгоритмы из [аудита](docs/scia-audit-leta.md); provenance/MIT notices и regression tests при переносе. Без Leta runtime/crates/LMDB/direct writes. Не копируй Serena.
 
 ## Workflow
 
