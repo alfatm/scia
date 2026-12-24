@@ -395,14 +395,18 @@ impl Selector {
     }
 
     /// An unanchored selector matches the end of the symbol's path, an anchored one the whole path. A segment matches
-    /// an equal name, or a Rust impl block of the type it names.
+    /// an equal name; one before the last also matches a Rust impl block of the type it names. The last does not, or
+    /// `Foo` would name both the type and every impl block of it.
     pub fn matches(&self, symbol: &Symbol) -> bool {
         let Some(skipped) = symbol.path.len().checked_sub(self.segments.len()) else {
             return false;
         };
-        let mut pairs = self.segments.iter().zip(&symbol.path[skipped..]);
+        let mut ancestors = self.segments.iter().zip(&symbol.path[skipped..]);
+        let last = ancestors.next_back();
         (skipped == 0 || !self.anchored)
-            && pairs.all(|(segment, name)| segment == name || impl_target(name) == Some(segment))
+            && last.is_some_and(|(segment, name)| segment == name)
+            && ancestors
+                .all(|(segment, name)| segment == name || impl_target(name) == Some(segment))
     }
 }
 
@@ -813,8 +817,15 @@ mod tests {
     }
 
     #[test]
+    fn a_type_name_selects_the_type_and_not_its_impl_blocks() {
+        let symbols = [symbol(&["Foo"], 0), symbol(&["impl Foo"], 10)];
+        assert_eq!(starts(&symbols, "Foo", None), [0]);
+        assert_eq!(starts(&symbols, "impl Foo", None), [10]);
+    }
+
+    #[test]
     fn a_kind_filters_before_matches_are_counted() {
-        let mut symbols = [symbol(&["Foo"], 0), symbol(&["impl Foo"], 10)];
+        let mut symbols = [symbol(&["Foo"], 0), symbol(&["Foo"], 10)];
         symbols[0].kind = SymbolKind::Struct;
         assert_eq!(starts(&symbols, "Foo", None), [0, 10]);
         assert_eq!(starts(&symbols, "Foo", Some(SymbolKind::Struct)), [0]);
