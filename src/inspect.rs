@@ -15,7 +15,7 @@ pub fn inspect(
     session: &mut Session,
     target: Target,
     with_source: bool,
-    refs_limit: Option<u16>,
+    uses: Option<Refs>,
     with_diagnostics: bool,
 ) -> (Value, Meta) {
     let mut result = json!({"target": described(&target)});
@@ -24,13 +24,7 @@ pub fn inspect(
         let source = definition_text(&target).map(|text| json!({"source": text, "status": "ok"}));
         result["source"] = source.unwrap_or_else(|failure| whole.failed(&failure));
     }
-    if let Some(limit) = refs_limit {
-        let options = Refs {
-            limit: usize::from(limit),
-            group: false,
-            source: false,
-            declaration: false,
-        };
+    if let Some(options) = uses {
         let part = Occurrence::of(&target).and_then(|place| refs(session, &place, &options));
         result["refs"] = whole.part(part);
     }

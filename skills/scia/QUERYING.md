@@ -25,7 +25,8 @@ scia hover UserService/create --format compact
 the locator back as it is instead of a name; it is refused once the file has changed.
 
 `inspect` finds the symbol once and gives each part a `status`: `ok`, `partial`, `stale`, `unsupported` or
-`unavailable`, with a `reason`. It costs less than the same commands one by one.
+`unavailable`, with a `reason`. It costs less than the same commands one by one. `--group-by symbol` names the function
+or type each use stands in, here and in `refs`.
 
 ## Follow it
 

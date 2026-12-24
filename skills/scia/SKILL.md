@@ -33,7 +33,7 @@ working server, go on with `rg` and ordinary edits.
 
 ```bash
 scia find create --kind method --format compact
-scia inspect UserService/create --refs 20 --diagnostics --format compact
+scia inspect UserService/create --refs 20 --group-by symbol --diagnostics --format compact
 scia read UserService/create
 scia rename UserService/create register
 scia preview show prv_0123456789abcdef0123456789abcdef

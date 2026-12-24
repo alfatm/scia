@@ -143,10 +143,17 @@ fn answer(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fai
             target,
             source,
             refs,
+            group_by,
             diagnostics,
         } => {
             let target = resolve_named(session, target)?;
-            Ok(inspect(session, target, *source, *refs, *diagnostics))
+            let refs = refs.map(|limit| Refs {
+                limit: usize::from(limit),
+                group: group_by.is_some(),
+                source: false,
+                declaration: false,
+            });
+            Ok(inspect(session, target, *source, refs, *diagnostics))
         }
         Command::Replace(_)
         | Command::Insert { .. }

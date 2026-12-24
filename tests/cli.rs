@@ -987,6 +987,10 @@ fn inspect_answers_everything_with_one_resolution() {
     let read = fixture.scia(&["read", "UserService/create"]).ok();
     assert_eq!(result["source"]["source"], read["result"]["source"]);
 
+    let grouped = [&parts[..], &["--group-by", "symbol"]].concat();
+    let grouped = fixture.scia(&grouped).ok();
+    assert_eq!(grouped["result"]["refs"]["items"][0]["symbol"], "register");
+
     // Also the workspace symbols, and whether the server was idle before that first question.
     let searched = fixture.scia(&parts).ok();
     assert!(calls(&searched) <= 6, "{searched}");

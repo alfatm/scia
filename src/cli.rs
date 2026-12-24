@@ -214,6 +214,9 @@ pub enum Command {
         /// Add up to N uses
         #[arg(long, value_name = "N", value_parser = parse_items())]
         refs: Option<u16>,
+        /// Name the definition each use stands in
+        #[arg(long, value_enum, requires = "refs")]
+        group_by: Option<GroupBy>,
         /// Add the diagnostics in the definition
         #[arg(long)]
         diagnostics: bool,
