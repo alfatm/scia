@@ -22,6 +22,8 @@ struct Fixture {
 
 struct Ran {
     output: Output,
+    /// Passed on to the backend, whose answers are not scia's.
+    passed_on: bool,
 }
 
 impl Ran {
@@ -38,7 +40,11 @@ impl Ran {
         let stderr = String::from_utf8_lossy(&self.output.stderr);
         assert_eq!(stderr, "", "stdout: {}", self.stdout());
         assert_eq!(self.stdout().matches('\n').count(), 1);
-        serde_json::from_str(self.stdout()).unwrap()
+        let envelope = serde_json::from_str(self.stdout()).unwrap();
+        if !self.passed_on {
+            follows_the_schema(&envelope).unwrap_or_else(|error| panic!("{error}\n{envelope}"));
+        }
+        envelope
     }
 
     #[track_caller]
@@ -114,15 +120,7 @@ impl Fixture {
 
         std::fs::create_dir_all(fixture.path("config/lspctl")).unwrap();
         std::fs::create_dir_all(fixture.path("state")).unwrap();
-        let config = format!(
-            "version = 1\n\
-             default_server = \"rust\"\n\
-             routes = [{{ server = \"rust\", language_id = \"rust\", extensions = [\".rs\"] }}]\n\
-             [servers.rust]\n\
-             executable = {}\n",
-            json!(rust_analyzer())
-        );
-        std::fs::write(fixture.path("config/lspctl/config.toml"), config).unwrap();
+        fixture.configure(&configuration(&rust_analyzer()));
         fixture
     }
 
@@ -157,7 +155,47 @@ impl Fixture {
         // A command that takes no text may have ended already.
         let _ = scia.stdin.take().unwrap().write_all(input.as_bytes());
         let output = scia.wait_with_output().unwrap();
-        Ran { output }
+        // One that scia refuses itself is refused as `backend`.
+        let passed_on = arguments[0] == "backend" && arguments[1] == "session";
+        Ran { output, passed_on }
+    }
+
+    /// Writes the user's configuration.
+    fn configure(&self, text: &str) {
+        std::fs::write(self.path("config/lspctl/config.toml"), text).unwrap();
+    }
+
+    fn doctor(&self, arguments: &[&str]) -> Value {
+        self.scia(&[&["doctor"], arguments].concat()).ok()["result"].take()
+    }
+
+    /// `skill install` with a home of its own, and `variables` that move the clients' directories.
+    fn install(&self, arguments: &[&str], variables: &[(&str, &Path)]) -> Ran {
+        let home = self.path("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_scia"))
+            .args(["skill", "install", "--target"])
+            .args(arguments)
+            .current_dir(self.workspace())
+            .env("HOME", home)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .envs(variables.iter().copied())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        Ran {
+            output,
+            passed_on: false,
+        }
+    }
+
+    /// Whether the backend has ever started an Owner here: it leaves a record and locks.
+    fn has_owner_files(&self) -> bool {
+        ["endpoints", "launches", "locks"].iter().any(|name| {
+            let directory = self.path("state/lspctl/owners").join(name);
+            std::fs::read_dir(directory).is_ok_and(|mut entries| entries.next().is_some())
+        })
     }
 
     /// `arguments` with `--stdin`, and the text for it.
@@ -256,6 +294,31 @@ impl Drop for Fixture {
             eprintln!("the Owner was not stopped: {}", stopped.stdout());
         }
     }
+}
+
+/// Checks an envelope against `assets/schema.json`, and its result against the definition of its command.
+fn follows_the_schema(envelope: &Value) -> Result<(), String> {
+    let schema = include_str!("../assets/schema.json");
+    let schema: Value = serde_json::from_str(schema).unwrap();
+    if envelope["ok"] == false {
+        return follows(&schema, "/$defs/failure", envelope);
+    }
+    follows(&schema, "/$defs/success", envelope)?;
+    let command = envelope["command"].as_str().unwrap().replace(' ', "%20");
+    follows(&schema, &format!("/$defs/{command}"), &envelope["result"])
+}
+
+fn follows(schema: &Value, pointer: &str, value: &Value) -> Result<(), String> {
+    let url = "https://scia.invalid/schema.json";
+    let mut schemas = boon::Schemas::new();
+    let mut compiler = boon::Compiler::new();
+    compiler.add_resource(url, schema.clone()).unwrap();
+    let compiled = compiler
+        .compile(&format!("{url}#{pointer}"), &mut schemas)
+        .map_err(|error| format!("{error:#}"))?;
+    schemas
+        .validate(value, compiled)
+        .map_err(|error| format!("{error:#}"))
 }
 
 fn digest(file: &Path) -> String {
@@ -1356,4 +1419,399 @@ fn an_apply_without_an_answer_has_an_unknown_outcome() {
         .scia(&["preview", "show", id(&preview), "--timeout", "500ms"])
         .refused(4, "timeout");
     assert_eq!(fixture.digests(), digests);
+}
+
+/// `code` of each problem.
+fn problems(doctor: &Value) -> Vec<&str> {
+    let problems = doctor["problems"].as_array().unwrap();
+    problems
+        .iter()
+        .map(|problem| problem["code"].as_str().unwrap())
+        .collect()
+}
+
+fn configuration(executable: &str) -> String {
+    format!(
+        "version = 1\n\
+         default_server = \"rust\"\n\
+         routes = [{{ server = \"rust\", language_id = \"rust\", extensions = [\".rs\"] }}]\n\
+         [servers.rust]\n\
+         executable = {}\n",
+        json!(executable)
+    )
+}
+
+#[test]
+fn an_answer_that_breaks_the_schema_is_noticed() {
+    let fixture = Fixture::cold();
+    let version = fixture.scia(&["version"]).ok();
+    let mut more = version.clone();
+    more["result"]["surprise"] = json!(1);
+    assert!(follows_the_schema(&more).is_err());
+    let mut less = version.clone();
+    less["meta"].as_object_mut().unwrap().remove("completeness");
+    assert!(follows_the_schema(&less).is_err());
+    let refused = json!({"schemaVersion": 1, "ok": false, "command": null, "error": {"code": "c"}});
+    assert!(follows_the_schema(&refused).is_err());
+}
+
+#[test]
+fn schema_lists_the_commands_and_describes_one() {
+    let fixture = Fixture::shared();
+    let outside = fixture.path("state");
+    let list = fixture.scia_in(&outside, &["schema"]).ok()["result"].take();
+    let commands = list["commands"].as_array().unwrap();
+    for name in ["find", "preview show", "skill install"] {
+        assert!(
+            commands.iter().any(|command| command["name"] == name),
+            "{name}"
+        );
+        let words: Vec<&str> = [&["schema"][..], &name.split(' ').collect::<Vec<_>>()].concat();
+        let one = fixture.scia_in(&outside, &words).ok()["result"].take();
+        assert_eq!(one["command"], name);
+    }
+    fixture
+        .scia_in(&outside, &["schema", "preview"])
+        .refused(2, "invalid_arguments");
+
+    // What an agent gets is enough to check an answer, without the file it came from.
+    let find = fixture.scia_in(&outside, &["schema", "find"]).ok()["result"].take();
+    let answer = &fixture.first;
+    follows(&find["result"], "", &answer["result"]).unwrap();
+    assert!(follows(&find["result"], "", &json!({"items": [{}]})).is_err());
+    follows(&list["envelope"]["success"], "", answer).unwrap();
+}
+
+#[test]
+fn doctor_without_configuration_gives_the_text_to_write() {
+    let fixture = Fixture::cold();
+    let config = fixture.path("config/lspctl/config.toml");
+    std::fs::remove_file(&config).unwrap();
+    let before = fixture.digests();
+    let doctor = fixture.doctor(&["--start"]);
+    assert_eq!(doctor["ready"], false);
+    assert_eq!(problems(&doctor), ["configuration_missing"]);
+    assert_eq!(
+        doctor["config"]["user"],
+        json!({"path": config, "exists": false})
+    );
+    assert_eq!(fixture.digests(), before);
+    assert!(!config.exists() && !fixture.has_owner_files());
+
+    // The text works as it is, but for the executable where that was not found.
+    let fix = doctor["problems"][0]["fix"].as_str().unwrap();
+    let (place, text) = fix.split_once('\n').unwrap();
+    assert!(place.contains(config.to_str().unwrap()));
+    fixture.configure(&text.replace(
+        "\"/path/to/rust-analyzer\"",
+        &json!(rust_analyzer()).to_string(),
+    ));
+    let configured = fixture.doctor(&[]);
+    assert_eq!(configured["ready"], true, "{configured}");
+}
+
+#[test]
+fn doctor_names_each_problem_of_a_server_and_starts_none() {
+    let fixture = Fixture::cold();
+    let good = configuration(&rust_analyzer());
+    let missing = configuration("/no/such/server");
+    for (config, code, fix) in [
+        (
+            missing.as_str(),
+            "server_executable_unavailable",
+            "[servers.rust]",
+        ),
+        ("version = 1\n", "server_missing", "[servers.rust]"),
+        (
+            &good.replace("default_server = \"rust\"\n", ""),
+            "default_server_missing",
+            "default_server = \"rust\"",
+        ),
+        ("version = [\n", "invalid_configuration", "config.toml:1"),
+        (
+            &good.replace("routes", "# routes"),
+            "route_missing",
+            "routes",
+        ),
+    ] {
+        fixture.configure(config);
+        let doctor = fixture.doctor(&[]);
+        assert_eq!(problems(&doctor), [code], "{doctor}");
+        let given = doctor["problems"][0]["fix"].as_str().unwrap();
+        assert!(given.contains(fix), "{given}");
+        assert_eq!(doctor["ready"], code == "route_missing", "{doctor}");
+    }
+    fixture.configure(&missing);
+    let doctor = fixture.doctor(&["--start"]);
+    assert_eq!(
+        doctor["servers"],
+        json!([{
+            "name": "rust",
+            "default": true,
+            "extensions": [".rs"],
+            "executable": null,
+            "refusal": "server_executable_unavailable",
+        }])
+    );
+    assert!(doctor.get("capabilities").is_none());
+    fixture.configure(&good);
+    let doctor = fixture.doctor(&["--server", "python"]);
+    assert_eq!(
+        (problems(&doctor), &doctor["ready"]),
+        (vec!["server_unknown"], &json!(false))
+    );
+    assert!(!fixture.has_owner_files());
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_knows_rustups_proxy_behind_its_symlink() {
+    let fixture = Fixture::cold();
+    std::fs::write(fixture.path("rustup"), "").unwrap();
+    let link = fixture.path("rust-analyzer");
+    std::os::unix::fs::symlink(fixture.path("rustup"), &link).unwrap();
+    fixture.configure(&configuration(link.to_str().unwrap()));
+    let doctor = fixture.doctor(&["--start"]);
+    assert_eq!(doctor["ready"], false);
+    assert_eq!(problems(&doctor), ["executable_is_proxy"]);
+    let fix = doctor["problems"][0]["fix"].as_str().unwrap();
+    assert!(fix.contains("`rustup which rust-analyzer`"), "{fix}");
+    assert!(!fixture.has_owner_files());
+}
+
+#[test]
+fn doctor_leaves_the_trust_in_a_project_to_the_user() {
+    let fixture = Fixture::cold();
+    fixture.write(".lspctl.toml", "version = 1\n[servers.rust]\nargs = []\n");
+    let doctor = fixture.doctor(&["--start"]);
+    assert_eq!(doctor["ready"], false);
+    assert_eq!(problems(&doctor), ["project_trust_required"]);
+    assert_eq!(doctor["config"]["project"]["exists"], true);
+    let fix = doctor["problems"][0]["fix"].as_str().unwrap();
+    let words: Vec<&str> = fix.split(' ').collect();
+    assert_eq!(words[..4], ["scia", "backend", "trust", "grant"]);
+    assert!(!fixture.has_owner_files());
+    // Still refused: doctor has not granted it.
+    assert_eq!(problems(&fixture.doctor(&[])), ["project_trust_required"]);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_scia"))
+        .args(&words[1..])
+        .env("XDG_CONFIG_HOME", fixture.path("config"))
+        .env("XDG_STATE_HOME", fixture.path("state"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{fix}");
+    assert_eq!(fixture.doctor(&[])["ready"], true);
+}
+
+#[test]
+fn doctor_starts_the_server_only_when_asked() {
+    let fixture = Fixture::cold();
+    let cold = fixture.doctor(&[]);
+    assert_eq!((&cold["ready"], problems(&cold)), (&json!(true), vec![]));
+    assert_eq!(cold["servers"][0]["executable"], json!(rust_analyzer()));
+    assert_eq!(cold["sessions"], json!([]));
+    assert_eq!(cold["recoveryRequired"], false);
+    assert!(cold.get("capabilities").is_none() && !fixture.has_owner_files());
+
+    let answer = fixture.scia(&["doctor", "--start"]).ok();
+    let warm = &answer["result"];
+    assert_eq!(warm["ready"], true);
+    assert_eq!(answer["meta"]["warnings"], json!([]));
+    assert_eq!(warm["capabilities"]["rename"], true);
+    assert!(fixture.has_owner_files());
+    assert_eq!(warm["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        (
+            &warm["sessions"][0]["server"],
+            &warm["sessions"][0]["indexing"]
+        ),
+        (&json!("rust"), &json!(false))
+    );
+    // The index is there: the next command finds everything at once.
+    let found = fixture.scia(&["find", "create", "--timings"]).ok();
+    assert_eq!(places(&found["result"]["items"]), BOTH_CREATE);
+    assert_eq!(found["meta"]["timings"]["waitedForIndexMs"], 0);
+
+    let compact = fixture.scia(&["doctor", "--format", "compact"]);
+    let lines: Vec<&str> = compact.stdout().lines().collect();
+    assert_eq!((compact.exit(), lines.len(), lines[0]), (0, 2, "ready"));
+    assert!(lines[1].starts_with("server rust  default  "));
+}
+
+#[test]
+fn a_pending_recovery_is_not_ready() {
+    let fixture = Fixture::cold();
+    // The backend counts a record it cannot read as one to recover.
+    let records = fixture.path("state/lspctl/mutation-v1/transactions");
+    std::fs::create_dir_all(&records).unwrap();
+    let record = records.join(format!("txn_{}.json", "0".repeat(32)));
+    std::fs::write(record, "{").unwrap();
+    let doctor = fixture.doctor(&[]);
+    assert_eq!(
+        (&doctor["ready"], &doctor["recoveryRequired"]),
+        (&json!(false), &json!(true))
+    );
+    assert_eq!(problems(&doctor), ["recovery_required"]);
+}
+
+#[test]
+fn a_server_that_does_not_start_is_a_problem_and_not_a_failure() {
+    let fixture = Fixture::cold();
+    fixture.configure(&configuration(env!("CARGO_BIN_EXE_scia")));
+    let doctor = fixture.doctor(&["--start"]);
+    assert_eq!(doctor["ready"], false);
+    assert_eq!(problems(&doctor), ["initialization_failed"]);
+}
+
+#[test]
+fn doctor_works_outside_git_and_starts_nothing_there() {
+    let fixture = Fixture::cold();
+    let outside = fixture.path("home");
+    std::fs::create_dir_all(&outside).unwrap();
+    let answer = fixture.scia_in(&outside, &["doctor", "--start"]).ok();
+    let doctor = &answer["result"];
+    assert_eq!(answer["workspace"], json!(outside.canonicalize().unwrap()));
+    assert_eq!(problems(doctor), ["workspace_not_found"]);
+    assert_eq!(doctor["ready"], false);
+    assert!(!fixture.has_owner_files());
+    fixture
+        .scia(&["doctor", "--workspace", "/no/such/directory"])
+        .refused(2, "workspace_not_found");
+}
+
+const SKILL_FILES: [&str; 3] = ["SKILL.md", "QUERYING.md", "EDITING.md"];
+
+fn actions(installed: &Value) -> Vec<&str> {
+    let files = installed["result"]["files"].as_array().unwrap();
+    let names: Vec<_> = files.iter().map(|file| &file["file"]).collect();
+    assert_eq!(names, SKILL_FILES);
+    files
+        .iter()
+        .map(|file| file["action"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_skill_goes_where_each_client_looks() {
+    let fixture = Fixture::cold();
+    let elsewhere = fixture.path("elsewhere");
+    let moved = |name| [(name, elsewhere.as_path())];
+    let none: [(&str, &Path); 0] = [];
+    for (arguments, variables, directory) in [
+        (&["claude"][..], &none[..], "workspace/.claude/skills/scia"),
+        (&["opencode"], &none, "workspace/.opencode/skills/scia"),
+        (&["claude", "--user"], &none, "home/.claude/skills/scia"),
+        (
+            &["opencode", "--user"],
+            &none,
+            "home/.config/opencode/skills/scia",
+        ),
+        (
+            &["claude", "--user"],
+            &moved("CLAUDE_CONFIG_DIR"),
+            "elsewhere/skills/scia",
+        ),
+        (
+            &["opencode", "--user"],
+            &moved("XDG_CONFIG_HOME"),
+            "elsewhere/opencode/skills/scia",
+        ),
+    ] {
+        let first = fixture.install(arguments, variables).ok();
+        assert_eq!(actions(&first), ["written"; 3]);
+        let directory = fixture
+            .directory
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join(directory);
+        let told = Path::new(first["result"]["directory"].as_str().unwrap());
+        assert_eq!(told.canonicalize().unwrap(), directory);
+        let mut present: Vec<String> = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        present.sort();
+        assert_eq!(
+            present,
+            [".scia-skill.json", "EDITING.md", "QUERYING.md", "SKILL.md"]
+        );
+        for file in SKILL_FILES {
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/scia");
+            assert_eq!(digest(&directory.join(file)), digest(&source.join(file)));
+        }
+        let second = fixture.install(arguments, variables).ok();
+        assert_eq!(actions(&second), ["unchanged"; 3]);
+    }
+}
+
+#[test]
+fn a_skill_file_the_user_changed_is_kept() {
+    let fixture = Fixture::cold();
+    fixture.install(&["claude"], &[]).ok();
+    let directory = fixture.workspace().join(".claude/skills/scia");
+    let (skill, editing) = (directory.join("SKILL.md"), directory.join("EDITING.md"));
+    std::fs::write(&skill, "mine").unwrap();
+    std::fs::remove_file(&editing).unwrap();
+    let before = fixture.digests();
+    let error = fixture
+        .install(&["claude"], &[])
+        .refused(5, "skill_modified");
+    assert_eq!(error["data"]["files"], json!(["SKILL.md"]));
+    // The missing file is not written either.
+    assert_eq!(fixture.digests(), before);
+
+    let forced = fixture.install(&["claude", "--force"], &[]).ok();
+    assert_eq!(actions(&forced), ["written", "unchanged", "written"]);
+    assert_ne!(std::fs::read_to_string(&skill).unwrap(), "mine");
+
+    // One that scia installed, by what the manifest tells, is replaced by the text of this version.
+    let old = "an older text";
+    std::fs::write(&skill, old).unwrap();
+    let manifest = directory.join(".scia-skill.json");
+    let mut recorded: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    recorded["files"]["SKILL.md"] = json!(format!("sha256:{}", digest(&skill)));
+    std::fs::write(&manifest, recorded.to_string()).unwrap();
+    let updated = fixture.install(&["claude"], &[]).ok();
+    assert_eq!(actions(&updated), ["written", "unchanged", "unchanged"]);
+
+    // Without the manifest nothing vouches for it.
+    std::fs::write(&skill, old).unwrap();
+    std::fs::remove_file(&manifest).unwrap();
+    fixture
+        .install(&["claude"], &[])
+        .refused(5, "skill_modified");
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), old);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_out_of_the_project_is_not_followed() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::cold();
+    let outside = fixture.path("shared");
+    std::fs::create_dir_all(&outside).unwrap();
+    let claude = fixture.workspace().join(".claude");
+    symlink(&outside, &claude).unwrap();
+    for arguments in [&["claude"][..], &["claude", "--force"]] {
+        fixture
+            .install(arguments, &[])
+            .refused(5, "outside_workspace");
+    }
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+
+    std::fs::remove_file(&claude).unwrap();
+    let directory = claude.join("skills/scia");
+    std::fs::create_dir_all(&directory).unwrap();
+    symlink(fixture.path("outside.rs"), directory.join("SKILL.md")).unwrap();
+    fixture
+        .install(&["claude", "--force"], &[])
+        .refused(5, "outside_workspace");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path("outside.rs")).unwrap(),
+        "fn outside() {}\n"
+    );
 }
