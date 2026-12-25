@@ -3,9 +3,10 @@
 //!
 //! `fake_server SCRIPT LOG`. The script is
 //! `{"capabilities": {…}, "answers": {"METHOD": ANSWER, "METHOD URI": ANSWER}}`, where the key with the document's URI
-//! goes first and ANSWER is `{"result": …}`, `{"error": …}` or `{"silent": true}`. With `"write": {"file": …, "text": …}`
-//! the file is written before the answer is sent. A method without an answer gets null. Each request is appended to the
-//! log as one line, `{"method": …, "params": …}`.
+//! goes first and ANSWER is `{"result": …}`, `{"error": …}`, `{"silent": "until_cancelled"}` as the protocol wants it of
+//! a slow server, or `{"silent": "forever"}`. With `"write": {"file": …, "text": …}` the file is written before the
+//! answer is sent. A method without an answer gets null. Each request is appended to the log as one line,
+//! `{"method": …, "params": …}`.
 
 use std::error::Error;
 use std::fs::OpenOptions;
@@ -20,16 +21,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
+    let mut cancellable = Vec::new();
     while let Some(message) = receive(&mut input)? {
         let method = message["method"].as_str().unwrap_or_default();
         if method == "exit" {
             break;
         }
+        let params = &message["params"];
+        if method == "$/cancelRequest" && cancellable.contains(&params["id"]) {
+            let error = json!({"code": -32800, "message": "cancelled"});
+            send(
+                &mut output,
+                &json!({"jsonrpc": "2.0", "id": params["id"], "error": error}),
+            )?;
+        }
         // Notifications need no answer.
         let Some(id) = message.get("id") else {
             continue;
         };
-        let params = &message["params"];
         let mut log = OpenOptions::new().append(true).create(true).open(log)?;
         writeln!(log, "{}", json!({"method": method, "params": params}))?;
         // Read again for each request, so that a test can change the answers of a running server.
@@ -39,7 +48,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let text = answer["write"]["text"].as_str().unwrap_or_default();
             std::fs::write(file, text)?;
         }
-        if answer["silent"] == true {
+        if answer["silent"] == "until_cancelled" {
+            cancellable.push(id.clone());
+        }
+        if !answer["silent"].is_null() {
             continue;
         }
         let mut reply = json!({"jsonrpc": "2.0", "id": id});
@@ -48,11 +60,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             reply["error"] = answer["error"].clone();
         }
-        let reply = reply.to_string();
-        write!(output, "Content-Length: {}\r\n\r\n{reply}", reply.len())?;
-        output.flush()?;
+        send(&mut output, &reply)?;
     }
     Ok(())
+}
+
+fn send(output: &mut impl Write, message: &Value) -> std::io::Result<()> {
+    let message = message.to_string();
+    write!(output, "Content-Length: {}\r\n\r\n{message}", message.len())?;
+    output.flush()
 }
 
 fn answer(script: &Value, method: &str, params: &Value) -> Value {

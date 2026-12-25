@@ -160,6 +160,11 @@ impl Fake {
             .collect()
     }
 
+    /// The next command starts the server again.
+    fn stop(&self) -> Ran {
+        self.scia(&["backend", "session", "stop", "--workspace", "."])
+    }
+
     fn text(&self, file: &str) -> String {
         std::fs::read_to_string(self.path("workspace").join(file)).unwrap()
     }
@@ -173,7 +178,7 @@ impl Fake {
 
 impl Drop for Fake {
     fn drop(&mut self) {
-        let stopped = self.scia(&["backend", "session", "stop", "--workspace", "."]);
+        let stopped = self.stop();
         if !stopped.output.status.success() {
             eprintln!("the Owner was not stopped: {}", stopped.stdout());
         }
@@ -546,4 +551,138 @@ fn two_symbols_of_one_name_without_ranges_stay_two() {
         let paths: Vec<&Value> = items.iter().map(|item| &item["path"]).collect();
         assert_eq!(paths, ["A/make", "B/make"]);
     }
+}
+
+/// Three files with one symbol `make` each, and one outside the workspace.
+fn makers() -> Fake {
+    let text = "fn make() {}\n";
+    let files = ["src/a.rs", "src/deep/b.rs", "src/deeper/c.rs"];
+    let fake = Fake::new(&files.map(|file| (file, text)));
+    let kinds = [FUNCTION, STRUCT, FUNCTION];
+    let mut hints: Vec<Value> = files
+        .iter()
+        .zip(kinds)
+        .map(|(file, kind)| {
+            let location = json!({"uri": fake.uri(file), "range": range(text, "make")});
+            json!({"name": "make", "kind": kind, "location": location})
+        })
+        .collect();
+    let outside = json!({"uri": "file:///elsewhere/make.rs", "range": range(text, "make")});
+    hints.push(json!({"name": "make", "kind": FUNCTION, "location": outside}));
+    let mut answers = json!({WORKSPACE_SYMBOLS: {"result": hints}});
+    for (file, kind) in files.iter().zip(kinds) {
+        let symbol = symbol(text, "make", kind, "fn make() {}", json!([]));
+        answers[fake.symbols_of(file)] = json!({"result": [symbol]});
+    }
+    fake.answers(&answers);
+    fake
+}
+
+/// A request without a document, or about one.
+fn asked(method: &str, file: &str) -> (String, String) {
+    (method.to_owned(), file.to_owned())
+}
+
+#[test]
+fn find_filters_and_cuts_before_it_opens_a_file() {
+    let fake = makers();
+    for (arguments, files, reason) in [
+        (
+            &[][..],
+            &["src/a.rs", "src/deep/b.rs", "src/deeper/c.rs"][..],
+            Value::Null,
+        ),
+        (&["--scope", "src/deep"], &["src/deep/b.rs"], Value::Null),
+        (&["--kind", "struct"], &["src/deep/b.rs"], Value::Null),
+        (
+            &["--kind", "function", "--scope", "src/deep"],
+            &[],
+            Value::Null,
+        ),
+        (&["--limit", "1"], &["src/a.rs"], json!("limit")),
+        (
+            &["--limit", "3"],
+            &["src/a.rs", "src/deep/b.rs", "src/deeper/c.rs"],
+            Value::Null,
+        ),
+    ] {
+        fake.asked();
+        let answer = fake.scia(&[&["find", "make"], arguments].concat()).ok();
+        let items = answer["result"]["items"].as_array().unwrap();
+        let found: Vec<&Value> = items.iter().map(|item| &item["file"]).collect();
+        assert_eq!(found, files, "{arguments:?}");
+        // `complete` would say that there is no other one.
+        let completeness = if reason.is_null() {
+            "unknown"
+        } else {
+            "partial"
+        };
+        let meta = &answer["meta"];
+        assert_eq!(meta["completeness"], completeness);
+        assert_eq!(meta["truncationReason"], reason);
+        assert_eq!(meta["warnings"][0]["code"], "external_symbols_omitted");
+        let opened = files.iter().map(|file| asked(DOCUMENT_SYMBOLS, file));
+        let expected: Vec<_> = [asked(WORKSPACE_SYMBOLS, "")]
+            .into_iter()
+            .chain(opened)
+            .collect();
+        assert_eq!(fake.asked(), expected, "{arguments:?}");
+    }
+}
+
+#[test]
+fn an_outline_asks_the_server_once() {
+    let fake = makers();
+    // The first one starts the server.
+    for _ in 0..2 {
+        let answer = fake.scia(&["outline", "src/a.rs"]).ok();
+        assert_eq!(answer["result"]["items"][0]["path"], "make");
+        assert_eq!(fake.asked(), [asked(DOCUMENT_SYMBOLS, "src/a.rs")]);
+    }
+}
+
+#[test]
+fn a_search_that_failed_is_no_empty_list() {
+    let mut fake = makers();
+    fake.configure("2s");
+    // `read` would call it a symbol that does not exist.
+    let all = ["find", "read", "refs", "inspect"];
+    let refused = |fake: &Fake, commands: &[&str], exit: i32, code: &str| {
+        for command in commands {
+            fake.scia(&[command, "make"]).refused(exit, code);
+        }
+    };
+    let error = json!({"code": -32603, "message": "broken"});
+    fake.answers(&json!({WORKSPACE_SYMBOLS: {"error": error}}));
+    refused(&fake, &all, 8, "backend_error");
+    fake.answers(&json!({WORKSPACE_SYMBOLS: {"silent": "until_cancelled"}}));
+    refused(&fake, &all[..2], 4, "timeout");
+    // The backend ends a server that does not answer a cancellation either, and the next command starts another.
+    fake.answers(&json!({WORKSPACE_SYMBOLS: {"silent": "forever"}}));
+    refused(&fake, &all[..1], 8, "backend_error");
+    fake.answers(&json!({WORKSPACE_SYMBOLS: {"result": {"items": []}}}));
+    refused(&fake, &all, 8, "backend_error");
+
+    // A file that cannot be asked about costs `find` its details, and `outline` everything.
+    let hint =
+        json!([{"name": "make", "kind": FUNCTION, "location": {"uri": fake.uri("src/a.rs")}}]);
+    for (failing, exit, code) in [
+        (json!({"error": error}), 8, "backend_error"),
+        (json!({"silent": "until_cancelled"}), 4, "timeout"),
+    ] {
+        fake.answers(&json!({
+            WORKSPACE_SYMBOLS: {"result": hint},
+            DOCUMENT_SYMBOLS: failing,
+        }));
+        let answer = fake.scia(&["find", "make"]).ok();
+        assert_eq!(answer["result"]["items"][0]["precision"], "location-only");
+        assert_eq!(answer["meta"]["completeness"], "unknown");
+        assert_eq!(answer["meta"]["warnings"][0]["code"], "file_not_read");
+        fake.scia(&["outline", "src/a.rs"]).refused(exit, code);
+    }
+
+    fake.stop();
+    fake.capabilities["workspaceSymbolProvider"] = json!(false);
+    fake.answers(&json!({}));
+    refused(&fake, &all, 4, "capability_unavailable");
 }
