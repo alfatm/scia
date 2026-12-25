@@ -80,7 +80,7 @@ pub fn examine(
     let in_workspace = found.is_ok();
     let root = match found {
         Ok(root) => root,
-        Err(failure) if options.workspace.is_none() => {
+        Err(failure) if options.workspace.is_empty() => {
             let fix = "run scia inside a git worktree, or pass --workspace PATH";
             problems.push(Problem::new(failure.code, failure.message, fix));
             current_directory()?

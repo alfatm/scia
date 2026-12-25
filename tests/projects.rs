@@ -427,6 +427,22 @@ fn path_without_lspctl() -> OsString {
     std::env::join_paths(directories).unwrap()
 }
 
+/// `find PATTERN` in several workspaces, with more words at the end.
+fn find_in(pattern: &str, workspaces: &[&Path], more: &[&str]) -> Vec<String> {
+    let given = workspaces
+        .iter()
+        .flat_map(|root| ["--workspace", root.to_str().unwrap()]);
+    let words = ["find", pattern].into_iter().chain(given);
+    words
+        .chain(more.iter().copied())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn words(owned: &[String]) -> Vec<&str> {
+    owned.iter().map(String::as_str).collect()
+}
+
 /// `shared.rs` has the same path and the same bytes everywhere, so only the workspace in the locator tells them apart.
 #[test]
 fn a_locator_of_another_project_is_refused() {
@@ -684,4 +700,133 @@ fn every_way_to_a_root_is_one_workspace() {
         alpha.owns(&fixture.scia(&fixture.path("state"), &find).ok());
     }
     assert_eq!(fixture.owners().len(), 1);
+}
+
+/// One workspace's part of the answer, in the shape of an answer about it alone.
+#[track_caller]
+fn alone(answer: &Value, at: usize) -> Value {
+    let group = &answer["result"]["workspaces"][at];
+    json!({
+        "command": "find",
+        "workspace": group["workspace"],
+        "result": {"items": group["items"]},
+    })
+}
+
+#[test]
+fn one_find_answers_for_each_workspace_from_its_own_files() {
+    let fixture = Fixture::new();
+    let alpha = fixture.repository("alpha", 1);
+    let feature = fixture.worktree(&alpha, "feature", 3);
+    let beta = fixture.repository("beta", 2);
+    let link = fixture.path("link");
+    symlink(&alpha.root, &link).unwrap();
+    let elsewhere = fixture.path("state");
+    let roots: [&Path; 4] = [&beta.root, &alpha.root, &feature.root, &link];
+
+    // Cold: it starts the three servers itself.
+    let answer = fixture
+        .scia(&elsewhere, &words(&find_in(CREATE, &roots, &[])))
+        .ok();
+    assert_eq!(answer["workspace"], Value::Null);
+    assert_eq!(answer["meta"]["completeness"], "unknown", "{answer}");
+    let groups = answer["result"]["workspaces"].as_array().unwrap();
+    assert_eq!(groups.len(), 3, "the link is alpha again: {answer}");
+    for (at, project) in [&beta, &alpha, &feature].into_iter().enumerate() {
+        assert_eq!(groups[at]["status"], "ok");
+        assert_eq!(groups[at]["meta"]["server"], "rust");
+        project.owns(&alone(&answer, at));
+    }
+    assert_eq!(fixture.owners().len(), 3);
+
+    // The same answer again, by the same servers, and the one `find` gives in each workspace alone.
+    let again = fixture
+        .scia(&elsewhere, &words(&find_in(CREATE, &roots, &[])))
+        .ok();
+    assert_eq!(again["result"], answer["result"]);
+    let single = fixture.scia(&beta.root, &["find", CREATE]).ok();
+    assert_eq!(single["result"]["items"], groups[0]["items"]);
+    assert_eq!(single["meta"], groups[0]["meta"]);
+    assert_eq!(fixture.owners().len(), 3);
+
+    // The limit is for all of them together.
+    let limited = find_in("e", &roots, &["--limit", "4"]);
+    let limited = fixture.scia(&elsewhere, &words(&limited)).ok();
+    let groups = limited["result"]["workspaces"].as_array().unwrap();
+    let counts: Vec<_> = groups
+        .iter()
+        .map(|group| group["items"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(counts, [2, 1, 1], "{limited}");
+    assert_eq!(limited["meta"]["truncationReason"], "limit");
+
+    // The option names a server in each of them.
+    let unknown = find_in(CREATE, &roots, &["--server", "none"]);
+    fixture
+        .scia(&elsewhere, &words(&unknown))
+        .refused(5, "backend_blocked");
+}
+
+#[test]
+fn a_workspace_that_fails_costs_no_other_its_answer() {
+    let fixture = Fixture::new();
+    let alpha = fixture.repository("alpha", 1);
+    let beta = fixture.repository("beta", 2);
+    let untrusted = fixture.repository("untrusted", 1);
+    untrusted.put(".lspctl.toml", "version = 1\n[servers.rust]\nargs = []\n");
+    let gone = fixture.path("trees/gone");
+
+    // The server of beta never answers; its Owner waits for it.
+    let waiting = fixture.path("waiting");
+    let script = format!(
+        "#!/bin/sh\ncase \"$PWD\" in */beta) : > '{waiting}'; while [ -e '{waiting}' ]; do sleep 0.02; done;; esac\nexec '{server}' \"$@\"\n",
+        waiting = waiting.display(),
+        server = rust_analyzer(),
+    );
+    let server = fixture.path("held-server");
+    std::fs::write(&server, script).unwrap();
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fixture.configure(&configuration(server.to_str().unwrap()));
+    fixture.answers_from_its_own_files(&alpha);
+
+    let roots: [&Path; 4] = [&beta.root, &gone, &untrusted.root, &alpha.root];
+    let find = |roots: &[&Path], more: &[&str]| {
+        let find = [&["--timeout", "3s"], more].concat();
+        fixture.scia(&alpha.root, &words(&find_in(CREATE, roots, &find)))
+    };
+    let answer = find(&roots, &[]).ok();
+    assert!(waiting.exists());
+    let groups = answer["result"]["workspaces"].as_array().unwrap();
+    let failure = |at: usize| (&groups[at]["status"], &groups[at]["error"]["code"]);
+    let failed = json!("failed");
+    assert_eq!(failure(0), (&failed, &json!("timeout")), "{answer}");
+    assert_eq!(failure(1), (&failed, &json!("workspace_not_found")));
+    assert_eq!(failure(2), (&failed, &json!("trust_required")));
+    assert_eq!(groups[3]["status"], "ok");
+    alpha.owns(&alone(&answer, 3));
+    assert_eq!(answer["meta"]["completeness"], "partial");
+    assert_eq!(answer["meta"]["warnings"][0]["code"], "workspaces_failed");
+    // No server was started without trust.
+    assert_eq!(fixture.owners_of(&untrusted.root).len(), 0);
+
+    let compact = find(&roots, &["--format", "compact"]);
+    let expected = [
+        format!("workspace {}\n! timeout: ", beta.root.display()),
+        format!("workspace {}\n! workspace_not_found: ", gone.display()),
+        format!(
+            "workspace {}\nimpl UserService/create  method  ",
+            alpha.root.display()
+        ),
+    ];
+    for part in expected {
+        assert!(compact.stdout().contains(&part), "{}", compact.stdout());
+    }
+
+    let error = find(&[&gone, &untrusted.root], &[]).refused(4, "workspaces_failed");
+    let message = error["message"].as_str().unwrap();
+    for part in ["workspace_not_found", "trust_required", "trees/gone"] {
+        assert!(message.contains(part), "{message}");
+    }
+    find(&[&gone, &fixture.path("trees/other")], &[]).refused(2, "workspace_not_found");
+    std::fs::remove_file(waiting).unwrap();
 }

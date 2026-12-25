@@ -21,3 +21,4 @@ pub mod schema;
 pub mod skill;
 pub mod symbols;
 pub mod text;
+pub mod workspaces;

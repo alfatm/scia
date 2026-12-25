@@ -648,17 +648,21 @@ pub fn malformed(error: &SymbolError) -> Failure {
 
 /// The canonical root of the code to work on: the one asked for, or the git worktree around the current directory.
 pub fn workspace_root(options: &GlobalOptions) -> Result<PathBuf, Failure> {
-    let chosen = match &options.workspace {
+    let chosen = match options.workspace.first() {
         Some(path) => path.clone(),
         None => enclosing_workspace(&current_directory()?).ok_or_else(|| {
             let message = "no enclosing directory holds .git; pass --workspace PATH";
             Failure::new("workspace_not_found", Exit::Input, message)
         })?,
     };
-    chosen.canonicalize().map_err(|error| {
+    canonical_root(&chosen)
+}
+
+pub fn canonical_root(path: &Path) -> Result<PathBuf, Failure> {
+    path.canonicalize().map_err(|error| {
         let message = format!(
             "cannot open the workspace {}: {error}; pass --workspace PATH",
-            chosen.display()
+            path.display()
         );
         Failure::new("workspace_not_found", Exit::Input, message)
     })

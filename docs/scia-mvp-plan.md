@@ -168,9 +168,9 @@ Pinned Leta 0.13.0; source paths/functions, provenance и ограничения
 | MP-T04 · MP-F02/F03, MP-S03 | Чужой preview, stale locator, symlink наружу | Locator другого workspace; rename с целью вне workspace |
 | MP-T05 · MP-F04 | Отказ и остановка одного Owner, idle shutdown | Падение одного Owner при активном запросе в другом; удалённый или перемещённый workspace |
 | MP-T06 · MP-S04/MP-F04 | Прогоны Claude Code в worktree, без lspctl в PATH | Два агента в двух worktrees одновременно; прогон внутри T3 Code |
-| MP-T07/T08 · MP-P01–04 | Повторный `--workspace` отклоняется до запроса | Deferred: P1 |
+| MP-T07/T08 · MP-P01–04 | Повторный `--workspace` отклоняется до запроса | P1, после MVP |
 
-Поиск корня остаётся в SCIA: library форка принимает только готовый путь, поэтому второго discovery нет. Выполнено 25.12.2026: MP-T01–T06 закрыты, исправлены два дефекта (SCIA и форк); таблица выше — состояние до работ, итог — в [acceptance](acceptance.md#several-projects-and-worktrees). OpenCode в двух worktrees и прогон внутри T3 Code проверены; последний нашёл третий дефект (незагруженный проект назывался готовым), исправлен. MP-T07/T08 deferred.
+Поиск корня остаётся в SCIA: library форка принимает только готовый путь, поэтому второго discovery нет. Выполнено 25.12.2026: MP-T01–T06 закрыты, исправлены два дефекта (SCIA и форк); таблица выше — состояние до работ, итог — в [acceptance](acceptance.md#several-projects-and-worktrees). OpenCode в двух worktrees и прогон внутри T3 Code проверены; последний нашёл третий дефект (незагруженный проект назывался готовым), исправлен. MP-T07 сделан после MVP: `find` с повторным `--workspace`.
 
 ## 6. Milestones
 

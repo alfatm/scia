@@ -12,6 +12,16 @@ scia outline src/service.rs --depth 1 --format compact
 server's index, which leaves out fields and impl blocks: name their file with `--file`. A name that fits several
 symbols is refused with the candidates (exit code 3), never guessed.
 
+In several projects at once, up to 8, and only with `find`:
+
+```bash
+scia find UserService --workspace ../backend --workspace ../shared-sdk
+```
+
+`result.workspaces` holds one entry for each, with its own `status`, `items` and `meta`, and `file` relative to its
+`workspace`. One that is `failed` says nothing about what it holds. `--limit` and `--timeout` are for all of them
+together. To go on, name the one workspace: `scia read UserService --workspace ../backend`.
+
 ## Read it
 
 ```bash

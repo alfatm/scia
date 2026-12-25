@@ -5,13 +5,16 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::error::ErrorKind;
-use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use lspctl::SourcePosition;
 
 use crate::output::{Exit, Failure, Format, Report};
 use crate::symbols::{SourceLocator, SymbolKind};
 
 const MAX_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Each may cost a language server of its own.
+const MAX_WORKSPACES: usize = 8;
 
 /// Symbol-level code navigation for coding agents, on top of language servers.
 #[derive(Debug, Clone, Parser)]
@@ -30,9 +33,9 @@ pub struct Cli {
 
 #[derive(Debug, Clone, Args)]
 pub struct GlobalOptions {
-    /// Root of the code to work on [default: the enclosing git worktree]
+    /// Root of the code to work on; `find` takes up to 8 of them [default: the enclosing git worktree]
     #[arg(long, global = true, value_name = "PATH")]
-    pub workspace: Option<PathBuf>,
+    pub workspace: Vec<PathBuf>,
     /// Language server to ask, by its name in the backend's configuration
     #[arg(long, global = true, value_name = "NAME")]
     pub server: Option<String>,
@@ -430,7 +433,13 @@ pub enum Parsed {
 }
 
 pub fn parse(arguments: &[OsString]) -> Parsed {
-    let error = match Cli::try_parse_from(arguments) {
+    let parsed = Cli::try_parse_from(arguments).and_then(|cli| {
+        let refusal = refused_workspaces(&cli, arguments);
+        refusal.map_or(Ok(cli), |message| {
+            Err(Cli::command().error(ErrorKind::ArgumentConflict, message))
+        })
+    });
+    let error = match parsed {
         Ok(cli) => return Parsed::Run(Box::new(cli)),
         Err(error) => error,
     };
@@ -448,6 +457,35 @@ pub fn parse(arguments: &[OsString]) -> Parsed {
     let mut report = Report::failure(None, None, &failure, format, format.default_bytes());
     report.on_stderr = format == Format::Compact;
     Parsed::Exit(report)
+}
+
+/// Why the command cannot work in the workspaces it was given.
+fn refused_workspaces(cli: &Cli, arguments: &[OsString]) -> Option<String> {
+    let given = cli.options.workspace.len();
+    // Clap keeps only one side of a global option that stands both before and after the command's name.
+    let written = arguments
+        .iter()
+        .take_while(|argument| *argument != "--")
+        .filter_map(|argument| argument.to_str())
+        .filter(|argument| *argument == "--workspace" || argument.starts_with("--workspace="))
+        .count();
+    if written.max(given) <= 1 {
+        return None;
+    }
+    let Command::Find { file, scope, .. } = &cli.command else {
+        let name = cli.command.name();
+        return Some(format!(
+            "{name} works in one workspace; only find takes several --workspace"
+        ));
+    };
+    if written > given {
+        return Some("put every --workspace on the same side of the word find".to_owned());
+    }
+    if file.is_some() || scope.is_some() {
+        return Some("--file and --scope name a place in one workspace, not in several".to_owned());
+    }
+    (given > MAX_WORKSPACES)
+        .then(|| format!("find takes at most {MAX_WORKSPACES} --workspace, not {given}"))
 }
 
 /// Clap's text without its usage and hints, on one line.
@@ -593,6 +631,42 @@ mod tests {
         assert_eq!((compact.exit, compact.on_stderr), (2, true));
         assert_eq!(compact.text.matches('\n').count(), 1);
         assert_eq!(refusal(&["scia"]).exit, 2);
+    }
+
+    #[test]
+    fn only_find_takes_several_workspaces_and_none_is_dropped_in_silence() {
+        let two = ["--workspace", "a", "--workspace=b"];
+        let find = [&["scia", "find", "x"][..], &two].concat();
+        for words in [&find, &[&["scia"], &two[..], &["find", "x"]].concat()] {
+            let Parsed::Run(cli) = parsed(words) else {
+                panic!("{words:?}");
+            };
+            assert_eq!(cli.options.workspace, ["a", "b"].map(PathBuf::from));
+        }
+        let eight = ["--workspace=a"; 8];
+        assert!(matches!(
+            parsed(&[&find[..3], &eight].concat()),
+            Parsed::Run(_)
+        ));
+
+        let split = [&["scia", "--workspace", "a", "find", "x"][..], &two[2..]].concat();
+        let around = ["scia", "--workspace=a", "refs", "x", "--workspace=b"];
+        for (words, reason) in [
+            (split, "same side"),
+            (around.to_vec(), "refs works in one workspace"),
+            ([&["scia", "read", "x"], &two[..]].concat(), "read works"),
+            ([&["scia", "apply", "x"], &two[..]].concat(), "apply works"),
+            ([&find[..], &["--file", "a.rs"]].concat(), "--file"),
+            ([&find[..], &["--scope", "src"]].concat(), "--scope"),
+            ([&find[..], &eight[1..]].concat(), "at most 8"),
+        ] {
+            let refused = refusal(&words);
+            assert_eq!(refused.exit, 2, "{words:?}");
+            assert!(refused.text.contains(reason), "{}", refused.text);
+        }
+        // After `--` it is the pattern, not the option.
+        let pattern = ["scia", "find", "--workspace=a", "--", "--workspace"];
+        assert!(matches!(parsed(&pattern), Parsed::Run(_)));
     }
 
     #[test]

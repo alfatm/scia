@@ -1,4 +1,5 @@
-//! The commands: each opens one session, resolves or searches once, and gives one answer.
+//! The commands: each opens one session (`find` one for each workspace it is given), resolves or searches once, and gives
+//! one answer.
 
 use std::collections::BTreeSet;
 
@@ -16,7 +17,10 @@ use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
 };
 use crate::text::PositionEncoding;
-use crate::{doctor, edit, schema, skill};
+use crate::{doctor, edit, schema, skill, workspaces};
+
+/// The `result` and the `meta`.
+pub type Answer = Result<(Value, Meta), Failure>;
 
 pub fn run(cli: &Cli) -> Report {
     let options = &cli.options;
@@ -39,10 +43,10 @@ pub fn run(cli: &Cli) -> Report {
             max_bytes = usize::MAX;
             skill::install(options, *target, *user, *force, &mut workspace)
         }
-        _ => Session::open(options, cli.time_limit()).and_then(|mut session| {
-            workspace = Some(session.workspace().to_owned());
-            answer(&mut session, &cli.command)
-        }),
+        Command::Find { pattern, limit, .. } if options.workspace.len() > 1 => {
+            parse_selector(pattern).and_then(|_| workspaces::find(cli, usize::from(*limit)))
+        }
+        _ => in_one_workspace(cli, &mut workspace),
     };
     match answer {
         Ok((result, meta)) => Report::success(
@@ -65,7 +69,14 @@ pub fn run(cli: &Cli) -> Report {
     }
 }
 
-fn answer(session: &mut Session, command: &Command) -> Result<(Value, Meta), Failure> {
+/// `workspace` becomes the root as soon as it is known, for a failure too.
+pub fn in_one_workspace(cli: &Cli, workspace: &mut Option<String>) -> Answer {
+    let mut session = Session::open(&cli.options, cli.time_limit())?;
+    *workspace = Some(session.workspace().to_owned());
+    answer(&mut session, &cli.command)
+}
+
+fn answer(session: &mut Session, command: &Command) -> Answer {
     if asks_about_all_files(command) {
         // Before the first call, which may start the server.
         session.look_for_idle()?;

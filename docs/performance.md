@@ -228,6 +228,18 @@ since in trials the agent found one and wrote a client for it. Neither side was 
   code, not where the build is slow, and not in a language without such checks.
 - Five runs, one model, one repository. The differences in the last two tasks are within what the runs vary among themselves.
 
+## One search in several projects
+
+Preliminary: 40 warm runs one after another on 2026-12-25, on a machine with a load average of 80, so only the comparison
+counts. Four crates of 40 functions each, `find create`, release build.
+
+| | p50 | p95 |
+|---|---|---|
+| one `find` with four `--workspace` | 32 ms | 36 ms |
+| four `find`, one after another | 50 ms | 54 ms |
+
+Peak memory was not measured, and neither was another number of workspaces at a time than two.
+
 ## Two agents at once in two worktrees
 
 Two Claude Code agents (claude-opus-5-5, medium effort) started at the same moment in two git worktrees of the lspctl
