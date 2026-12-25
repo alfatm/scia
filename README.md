@@ -27,10 +27,11 @@ $ scia refs UserService/create --include-source --format compact
 | `definition`, `declaration`, `type-definition`, `implementations SYMBOL` | places in the code |
 | `hover SYMBOL` | type, signature and documentation |
 | `diagnostics (--file FILE \| SYMBOL \| --all) [--limit N]` | what the server finds wrong, and whether that is `fresh`, `stale` or `unknown` |
+| `calls SYMBOL [--outgoing] [--depth N] [--limit N]` | who calls a function, or what it calls, up to 10 calls away |
 | `inspect SYMBOL [--source] [--refs N [--group-by symbol]] [--diagnostics]` | all of it in one answer, each part with its own status |
 
 SYMBOL is `name`, `Type/method`, or `/name` for the top level of a file, narrowed by `--file` and `--kind`; or
-`--locator JSON` from an earlier answer. `refs`, `hover` and the four that give places also take
+`--locator JSON` from an earlier answer. `refs`, `calls`, `hover` and the four that give places also take
 `--file FILE --position LINE:COLUMN`. Lines and columns start at 1, and a column counts characters. `--timings` adds
 what a command cost.
 

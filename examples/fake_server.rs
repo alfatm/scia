@@ -2,8 +2,8 @@
 //! order, missing ranges, an error, silence.
 //!
 //! `fake_server SCRIPT LOG`. The script is
-//! `{"capabilities": {…}, "answers": {"METHOD": ANSWER, "METHOD URI": ANSWER}}`, where the key with the document's URI
-//! goes first and ANSWER is `{"result": …}`, `{"error": …}`, `{"silent": "until_cancelled"}` as the protocol wants it of
+//! `{"capabilities": {…}, "answers": {"METHOD": ANSWER, "METHOD URI": ANSWER}}`, where the key with the document's URI,
+//! or with the name of the item that a call hierarchy goes on from, goes first and ANSWER is `{"result": …}`, `{"error": …}`, `{"silent": "until_cancelled"}` as the protocol wants it of
 //! a slow server, or `{"silent": "forever"}`. With `"write": {"file": …, "text": …}` the file is written before the
 //! answer is sent, and with `"status": …` the server first tells its own state, as rust-analyzer does; that of
 //! `initialized` right after its start. A method without an answer gets null. Each request is appended to the log as one
@@ -96,9 +96,10 @@ fn answer(script: &Value, method: &str, params: &Value) -> Value {
         return json!({"result": result});
     }
     let answers = &script["answers"];
-    let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
-    let of_file = answers.get(format!("{method} {uri}"));
-    of_file.unwrap_or(&answers[method]).clone()
+    let uri = params["textDocument"]["uri"].as_str();
+    let subject = uri.or_else(|| params["item"]["name"].as_str());
+    let own = answers.get(format!("{method} {}", subject.unwrap_or_default()));
+    own.unwrap_or(&answers[method]).clone()
 }
 
 /// The next message; `None` at the end of the input.

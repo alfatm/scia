@@ -431,6 +431,11 @@ impl Session {
         })
     }
 
+    /// Whether there is time for another question, with some kept back for the answer itself.
+    pub fn has_time(&self) -> bool {
+        Instant::now() + RESERVE < self.deadline
+    }
+
     /// Looks which Owners are idle, once in a command: one that is not seen here has to settle. A command that depends on
     /// the index looks before its first call, because that may start the server, and a server that has just started pauses.
     pub fn look_for_idle(&mut self) -> Result<(), Failure> {

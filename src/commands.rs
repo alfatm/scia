@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile};
+use crate::calls::Calls;
 use crate::cli::{Cli, Command, SkillCommand, SymbolArgs};
 use crate::inspect::inspect;
 use crate::navigation::{self, Occurrence, Refs, Scope};
@@ -127,6 +128,20 @@ fn answer(session: &mut Session, command: &Command) -> Answer {
             let occurrence = Occurrence::named(session, target)?;
             Ok(navigation::refs(session, &occurrence, &options)?.answer(session))
         }
+        Command::Calls {
+            target,
+            outgoing,
+            depth,
+            limit,
+        } => {
+            let options = Calls {
+                outgoing: *outgoing,
+                depth: *depth,
+                limit: usize::from(*limit),
+            };
+            let occurrence = Occurrence::named(session, target)?;
+            Ok(options.of(session, &occurrence)?.answer(session))
+        }
         Command::Definition { target } => {
             navigation::go_to(session, target, lspctl::Backend::definition)
         }
@@ -186,6 +201,7 @@ fn asks_about_all_files(command: &Command) -> bool {
             refs, diagnostics, ..
         } => refs.is_some() || *diagnostics,
         Command::Refs { .. }
+        | Command::Calls { .. }
         | Command::Definition { .. }
         | Command::Declaration { .. }
         | Command::TypeDefinition { .. }
