@@ -37,7 +37,7 @@ run in turn, each first in every other pair, against one Owner and one language 
 | Peak memory of scia, small answer: at most 24 MiB | 8.4 to 10.7 MiB for `find`, `read` and `refs` | met |
 | Peak memory of scia, bounded `inspect`: at most 64 MiB | 8.9 to 10.7 MiB with 20 references, 19 MiB with 1000 | met |
 | `outline`: at most 1 backend call | 1 | met |
-| `refs`: at most 1 call, and 1 for each file needed, resolution apart | with `--file`: 1 to resolve and 1 for the references; `--group-by symbol` adds 1 for each of the 2 files | met |
+| `refs`: at most 1 call, and 1 for each file needed, resolution apart | with `--file`: 1 to resolve and 1 for the references; `--group-by symbol` adds 1 for each of the 2 files | met but for Rust, where each place that holds the name and is not listed costs 1 more: see [below](#the-uses-the-server-leaves-out) |
 | Language server restarts in a warm run | 0: the same Owner generation and server process before and after | met |
 | Owners for one workspace, after 1, 4 and 8 clients | 1 Owner, 1 language server | met |
 
@@ -68,6 +68,23 @@ for a core.
 **Accepted on 2026-12-25:** the budget of the grouped form is 6 ms. It matters only at `--limit 1000`, twenty times the
 default, and a millisecond is lost in the 20 ms and more that the server takes for such an answer. What it costs: nobody
 has profiled the rest, so a further growth would start from an unknown place.
+
+### The uses the server leaves out
+
+What `refs` costs when it asks about each place that is not in the server's list. One run on the rust-analyzer workspace,
+warm, with a load average of 50 to 115 on 48 threads, so the seconds are an upper bound.
+
+| Name | Uses listed | Lines shown beside them | Calls | Time |
+|---|---|---|---|---|
+| a method of the planted type `Gauge`, rare name (`reset`, `percent`, `merge`, `advance`) | 0, 0, 0, 3 | 1, 1, 2, 5 | 5 to 24 | 0.1 to 0.3 s |
+| `Gauge/finish`, a common name | 0 | 10 | 618 | 7.5 s |
+| `Module/parent` | 15 | 4 | 946 | 7.4 s |
+| `Module/krate` | 147 | 2 | 492 | 5.1 s |
+| `Function/name`, the most common one tried | 40 | 39 | 1352 | 12.9 s, and some places were left out |
+
+The questions are answered one after another, about 8 ms each. Before this, the answer for `finish`, `reset` and `percent`
+was "0 references" in a fraction of a second, and it was wrong. **The owner put right answers before cost on
+2026-12-25.**
 
 ## Where the time goes
 
@@ -305,6 +322,31 @@ is `7608318`; the first task and the last were not run again on it, and are of `
   warnings in a further step. They stand first now, and none of 18 runs took that step.
 - The skill costs one more step than the block, to load it, also where scia has no work.
 - Three runs of each kind tell a wrong answer from a right one, and not $0.08 from $0.09.
+
+### Tasks with uses that the server leaves out
+
+A small type was planted in the same workspace. Six of its ten methods are used only where the server does not look:
+behind `cfg(windows)`, behind a feature, in a doctest, in `quote!`, and in macro bodies, once through another name of the
+type. Five tasks: list the unused methods, delete them, rename two others, and add a parameter to one. A right answer keeps the
+build of every platform and feature, and the doctests. Load average 40 to 170. Before is `07d864b`, after is `42b77da`.
+
+| Right answers | Claude Opus 5.5 | Claude Haiku 5.5 | Together |
+|---|---|---|---|
+| without scia | 20 of 20 | 78 of 80 | 98 of 100 |
+| skill, before and after | 19, **20** of 20 | 74, **80** of 80 | 93, **100** of 100 |
+| block, before and after | 19, **20** of 20 | 74, **79** of 80 | 93, **99** of 100 |
+
+- **Before this change scia made agents wrong more often than no scia did.** It said "0 references" of a method that is used,
+  and some took its word: 14 of 200 answers were wrong. Seven called a used method unused, five deleted one, one missed an
+  unused method, and one left callers behind.
+- **After it 1 of 200 was wrong** (the difference is no chance: p below 0.001). There the agent saw the line, in a macro's body,
+  and wrongly held that nothing calls the macro.
+- **That scia now beats an agent with `rg` is not shown**: 199 of 200 against 98 of 100 may be chance (p = 0.26). These tasks are
+  the ones where text search is at its best, because the names are few and rare.
+- Cost with Opus: $0.16 with the skill, $0.19 with the block and without scia; 63, 62 and 45 seconds.
+- An easier variant, where every variable was called `gauge`, told nothing apart: 30 of 30 right with the skill, the block
+  and without, on the version before.
+- Four of the earlier tasks, two runs each with the block and with the skill, were right on the new version too, 16 of 16.
 
 ## One search in several projects
 
