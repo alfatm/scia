@@ -237,7 +237,7 @@ impl Report {
         }
     }
 
-    /// The list of candidates is cut first, then what the backend adds, then the message.
+    /// The list of candidates or uses is cut first, then what the backend adds, then the message.
     pub fn failure(
         command: Option<&str>,
         workspace: Option<&str>,
@@ -251,14 +251,17 @@ impl Report {
         };
         let mut cut = failure.clone();
         let mut text = render(&cut);
-        let candidates = failure.data["candidates"].as_array();
-        if let Some(candidates) = candidates.filter(|_| text.len() > max_bytes) {
-            cut.data["candidatesTruncated"] = json!(true);
+        for (list, truncated) in FAILURE_LISTS {
+            let items = failure.data[list].as_array();
+            let Some(items) = items.filter(|_| text.len() > max_bytes) else {
+                continue;
+            };
+            cut.data[truncated] = json!(true);
             let mut with = |count: usize| {
-                cut.data["candidates"] = json!(candidates[..count]);
+                cut.data[list] = json!(items[..count]);
                 render(&cut)
             };
-            let count = largest(candidates.len(), |count| with(count).len() <= max_bytes);
+            let count = largest(items.len(), |count| with(count).len() <= max_bytes);
             text = with(count);
         }
         if text.len() > max_bytes {
@@ -272,6 +275,12 @@ impl Report {
         }
     }
 }
+
+/// The lists in the data of a refusal, each with the field that says it was cut.
+const FAILURE_LISTS: [(&str, &str); 2] = [
+    ("candidates", "candidatesTruncated"),
+    ("uses", "usesTruncated"),
+];
 
 /// A server words its errors itself, at any length. The message of a pending recovery stays whole even over the limit:
 /// it tells how to settle a write that may have happened.
@@ -995,8 +1004,13 @@ fn failure_compact(failure: &Failure) -> String {
     for candidate in failure.data["candidates"].as_array().into_iter().flatten() {
         line(&mut text, &symbol_line(candidate, &Value::Null));
     }
-    if failure.data["candidatesTruncated"] == true {
-        line(&mut text, "! truncated: candidates");
+    for item in failure.data["uses"].as_array().into_iter().flatten() {
+        line(&mut text, &location_line(item));
+    }
+    for (list, truncated) in FAILURE_LISTS {
+        if failure.data[truncated] == true {
+            line(&mut text, &format!("! truncated: {list}"));
+        }
     }
     text
 }
@@ -1317,16 +1331,18 @@ mod tests {
     }
 
     #[test]
-    fn the_candidates_of_a_failure_are_cut_too() {
+    fn the_lists_of_a_failure_are_cut_too() {
         let mut failure = Failure::new("ambiguous_symbol", Exit::Resolution, "m");
-        failure.data = json!({"candidates": items(100)["items"], "candidatesTruncated": false});
-        for format in [Format::Json, Format::Compact] {
-            let report = Report::failure(Some("read"), None, &failure, format, 1024);
-            assert!(report.text.len() <= 1024 && report.text.len() > 900);
+        for (list, truncated) in FAILURE_LISTS {
+            failure.data = json!({list: items(100)["items"], truncated: false});
+            for format in [Format::Json, Format::Compact] {
+                let report = Report::failure(Some("read"), None, &failure, format, 1024);
+                assert!(report.text.len() <= 1024 && report.text.len() > 900);
+            }
+            let report = Report::failure(Some("read"), None, &failure, Format::Json, 1024);
+            let envelope: Value = serde_json::from_str(&report.text).unwrap();
+            assert_eq!(envelope["error"]["data"][truncated], true);
         }
-        let report = Report::failure(Some("read"), None, &failure, Format::Json, 1024);
-        let envelope: Value = serde_json::from_str(&report.text).unwrap();
-        assert_eq!(envelope["error"]["data"]["candidatesTruncated"], true);
     }
 
     #[test]

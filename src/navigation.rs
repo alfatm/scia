@@ -545,6 +545,35 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     Ok(part)
 }
 
+/// What a list of references with the declaration says of a definition.
+pub struct Uses {
+    /// The definition's own name is among them.
+    pub declared: bool,
+    /// How many stand outside the definition; one inside is only the definition using itself.
+    pub elsewhere: usize,
+}
+
+pub fn uses(session: &Session, target: &Target, references: &Answer) -> Result<Uses, Failure> {
+    let encoding = references.result.evidence.position_encoding;
+    let mut uses = Uses {
+        declared: false,
+        elsewhere: 0,
+    };
+    for spot in spots(session, &references.result.result)? {
+        let here = !spot.external && spot.file == target.file.file;
+        let range = target.file.snapshot.byte_range(spot.name, encoding);
+        let own = range.filter(|range| {
+            let definition = &target.symbol.range;
+            here && definition.start <= range.start && range.end <= definition.end
+        });
+        match own {
+            Some(own) => uses.declared |= own == target.symbol.selection,
+            None => uses.elsewhere += 1,
+        }
+    }
+    Ok(uses)
+}
+
 /// The trimmed line holding `byte`, and whether its end was cut off.
 fn line_text(snapshot: &Snapshot, byte: usize) -> (String, bool) {
     let (before, after) = snapshot.text().split_at(byte);

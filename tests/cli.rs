@@ -1428,6 +1428,123 @@ fn edits_reach_the_named_one_of_methods_with_the_same_name() {
 }
 
 #[test]
+fn an_unused_definition_is_deleted_with_its_lines() {
+    let fixture = Fixture::start();
+    let old = fixture_text(SERVICE);
+    let start = old.find("\n#[allow(dead_code)]\nfn never_called").unwrap();
+    let preview = fixture.scia(&["delete", "never_called"]).ok();
+    assert_eq!(fixture.text(SERVICE), old);
+    assert_eq!(preview["result"]["mentions"], json!([]));
+    assert_eq!(preview["meta"]["completeness"], "unknown");
+    assert_eq!(preview["meta"]["warnings"][0]["code"], "delete_scope");
+    fixture.apply(&preview);
+    assert_eq!(fixture.text(SERVICE), old[..start]);
+
+    // A function that only calls itself is unused; the macro's body is no use to the server, but is mentioned.
+    let more = "\npub(crate) fn again(n: u32) -> u32 {\n    again(n)\n}\n\nmacro_rules! hidden {\n    () => {\n        again(1)\n    };\n}\n";
+    fixture.write(SERVICE, &format!("{}{more}", &old[..start]));
+    let preview = fixture.scia(&["delete", "again"]).ok();
+    let text = fixture.text(SERVICE);
+    let line = text[..text.find("        again(1)").unwrap()]
+        .matches('\n')
+        .count()
+        + 1;
+    assert_eq!(preview["result"]["mentions"], json!([line]));
+    fixture.apply(&preview);
+    let left = &more[more.find("\nmacro_rules").unwrap()..];
+    assert_eq!(fixture.text(SERVICE), format!("{}{left}", &old[..start]));
+    fixture.cargo("test");
+}
+
+#[test]
+fn what_something_may_still_use_is_not_deleted() {
+    let fixture = Fixture::start_with(|workspace| {
+        let own = "\
+#[cfg(windows)]
+fn inactive() {}
+#[unsafe(no_mangle)]
+extern \"C\" fn exported() {}
+#[test]
+fn tested() {}
+struct Pair {
+    left: u32,
+}
+impl Pair {
+    fn lonely(&self) -> u32 {
+        self.left
+    }
+}
+trait Shape {
+    fn area(&self);
+}
+fn holder() {
+    impl Shape for Pair {
+        fn area(&self) {}
+    }
+}
+mod inner {}
+fn one() {} fn two() {}
+pub(crate) fn shared() {}
+";
+        std::fs::write(workspace.join("src/own.rs"), own).unwrap();
+        std::fs::write(workspace.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(workspace.join("src/unlinked.rs"), "fn stray() {}\n").unwrap();
+        let lib = workspace.join("src/lib.rs");
+        let text = std::fs::read_to_string(&lib).unwrap();
+        let text = format!("{text}mod own;\nfn uses() {{\n    own::shared();\n}}\n");
+        std::fs::write(lib, text).unwrap();
+    });
+    let before = fixture.digests();
+    let delete = |symbol: &str, file: &str| fixture.scia(&["delete", symbol, "--file", file]);
+    let own = "src/own.rs";
+    for (symbol, file, reason) in [
+        ("register", "src/api.rs", "it is `pub`"),
+        (
+            "impl Repository for UserService/load",
+            SERVICE,
+            "the trait of its impl block",
+        ),
+        ("impl UserService", SERVICE, "only functions"),
+        ("UserService/created", SERVICE, "only functions"),
+        ("inactive", own, "does not list its own definition"),
+        (
+            "stray",
+            "src/unlinked.rs",
+            "does not list its own definition",
+        ),
+        ("exported", own, "the attribute `unsafe`"),
+        ("tested", own, "the attribute `test`"),
+        ("main", "src/main.rs", "a program starts"),
+        ("Shape/area", own, "Shape needs it"),
+        ("holder", own, "it holds an impl block"),
+        ("inner", own, "only functions"),
+    ] {
+        let error = delete(symbol, file).refused(5, "delete_refused");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains(reason), "{symbol}: {message}");
+    }
+    delete("one", own).refused(5, "shared_line");
+
+    let error = delete("labelled", SERVICE).refused(5, "still_used");
+    let text = fixture_text(SERVICE);
+    let at = position(&text, "        labelled(", "labelled");
+    assert_eq!(error["data"]["total"], 1);
+    assert_eq!(spots(&error["data"]["uses"]), [format!("{SERVICE}:{at}")]);
+    assert_eq!(
+        error["data"]["uses"][0]["symbol"],
+        "impl UserService/create"
+    );
+    let error = delete("shared", own).refused(5, "still_used");
+    assert_eq!(error["data"]["uses"][0]["file"], "src/lib.rs");
+    // The impl blocks use the type.
+    delete("Pair", own).refused(5, "still_used");
+
+    assert_eq!(fixture.previews(), Vec::<PathBuf>::new());
+    assert_eq!(fixture.digests(), before);
+    delete("Pair/lonely", own).ok();
+}
+
+#[test]
 fn neighbours_in_a_windows_file_with_wide_characters_keep_their_bytes() {
     let fixture = Fixture::cold();
     let wide = "// Привет 🦀\r\nconst A: &str = \"я🦀\"; fn one() {}\r\n";

@@ -125,6 +125,11 @@ impl Symbol {
         impl_header(self.name()).is_some()
     }
 
+    /// An impl block for a trait, `impl Trait for Type`.
+    pub fn is_trait_impl(&self) -> bool {
+        impl_header(self.name()).is_some_and(|header| split_at_word(header, "for").is_some())
+    }
+
     /// The path joined with `/`.
     pub fn qualified(&self) -> String {
         self.path.join("/")

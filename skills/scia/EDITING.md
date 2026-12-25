@@ -14,7 +14,7 @@ scia insert --before --locator "$LOCATOR" --from-file more.rs
 ```
 
 - `replace` replaces exactly what `read` shows, its doc comments and attributes included. Give the whole definition.
-  Delete code with an ordinary edit: `replace` and `insert` both refuse empty text.
+  `replace` and `insert` both refuse empty text: `scia delete` deletes.
 - Your text gets the line ends of the file, and one line end at its end is dropped, as is a BOM. The indentation
   of the first line may be there or not. Indent the other lines yourself.
 - `insert` adds no blank line: begin the text with one for `--after`, end it with one for `--before`.
@@ -41,6 +41,20 @@ implementation.
 - `external_references`: the symbol is also used or declared outside the workspace.
 - `rename_refused`: the message says why, for example that the new name is not valid, or that an impl block has no name.
 - Renaming a file, or a module that has its own file, is not supported.
+
+## Delete
+
+```bash
+scia delete never_called --file src/service.rs
+```
+
+It takes a Rust function, type, trait or constant that is not `pub`, with its doc comments, attributes and lines.
+
+- `still_used`: `uses` lists where, also in tests. Change those first, or leave the code.
+- `delete_refused`: something out of the server's sight may use it, and the message says what. When you know that nothing
+  does, use an ordinary edit.
+- Before the apply look at the lines under `mentions`, and run `rg -w NAME`: the server does not see code in macro bodies
+  and behind an inactive `cfg`, and a build on this machine does not either in the latter case. Build after it.
 
 ## Look, then apply
 

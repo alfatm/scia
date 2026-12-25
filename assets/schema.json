@@ -66,6 +66,9 @@
               "properties": {
                 "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
                 "candidatesTruncated": {"type": "boolean"},
+                "total": {"type": "integer", "minimum": 1, "description": "how many uses the server knows outside the definition"},
+                "uses": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}},
+                "usesTruncated": {"type": "boolean"},
                 "reason": {"type": "string"},
                 "mismatch": {"type": "string"},
                 "delivery": {"type": "string"},
@@ -580,6 +583,33 @@
           "additionalProperties": false
         }
       ]
+    },
+    "delete": {
+      "type": "object",
+      "properties": {
+        "previewId": {"type": "string"},
+        "expiresAt": {"type": "string"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"file": {"type": "string"}, "edits": {"type": "integer", "minimum": 0}},
+            "required": ["file", "edits"],
+            "additionalProperties": false
+          }
+        },
+        "diff": {"type": "string"},
+        "mentions": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {"type": "integer", "minimum": 1},
+          "description": "the first 20 lines of the file, as it is now, that hold the name outside the definition; the server takes none for a use"
+        },
+        "diffTruncated": {"const": true},
+        "filesTruncated": {"const": true}
+      },
+      "required": ["previewId", "expiresAt", "files", "diff", "mentions"],
+      "additionalProperties": false
     },
     "preview show": {
       "type": "object",

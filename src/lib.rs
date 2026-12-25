@@ -12,6 +12,7 @@ pub mod backend;
 pub mod calls;
 pub mod cli;
 pub mod commands;
+pub mod delete;
 pub mod delta;
 pub mod doctor;
 pub mod edit;

@@ -273,6 +273,12 @@ pub enum Command {
         #[arg(long, value_name = "JSON", value_parser = parse_locator, conflicts_with_all = ["file", "kind"])]
         locator: Option<SourceLocator>,
     },
+    /// Preview the deletion of one definition that is not `pub` and has no use the language server knows
+    #[command(group = one_symbol())]
+    Delete {
+        #[command(flatten)]
+        target: SymbolArgs,
+    },
     /// Show or discard a preview
     Preview {
         #[command(subcommand)]
@@ -428,6 +434,7 @@ impl Command {
             Self::Replace(_) => "replace",
             Self::Insert { .. } => "insert",
             Self::Rename { .. } => "rename",
+            Self::Delete { .. } => "delete",
             Self::Preview {
                 command: PreviewCommand::Show { .. },
             } => "preview show",

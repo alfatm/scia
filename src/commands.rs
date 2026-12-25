@@ -187,6 +187,7 @@ fn answer(session: &mut Session, command: &Command) -> Answer {
         Command::Replace(_)
         | Command::Insert { .. }
         | Command::Rename { .. }
+        | Command::Delete { .. }
         | Command::Preview { .. }
         | Command::Apply { .. }
         | Command::Receipt { .. }
@@ -208,7 +209,8 @@ fn asks_about_all_files(command: &Command) -> bool {
         | Command::Implementations { .. }
         | Command::Hover { .. }
         | Command::Diagnostics { .. }
-        | Command::Rename { .. } => true,
+        | Command::Rename { .. }
+        | Command::Delete { .. } => true,
         _ => false,
     }
 }

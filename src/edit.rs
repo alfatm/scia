@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::backend::{Answer, Gap, Session, SourceFile};
 use crate::cli::{Command, EditArgs, PreviewCommand, ReceiptCommand, TextArgs};
+use crate::delete::delete;
 use crate::delta::Before;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
 use crate::resolve::{
@@ -23,7 +24,7 @@ use crate::text::{LspRange, Position, Snapshot, SnapshotError};
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 
 /// The backend's own largest page.
-const MAX_REFERENCES: usize = 1000;
+pub const MAX_REFERENCES: usize = 1000;
 
 /// `command` is one of those that change files or show such changes.
 pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Failure> {
@@ -43,6 +44,12 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
             completeness = Completeness::Unknown;
             warnings.push(rename_scope(target.symbol.name()));
             rename(session, &target, names.last().map_or("", String::as_str))?
+        }
+        Command::Delete { target } => {
+            let (preview, scope) = delete(session, target)?;
+            completeness = Completeness::Unknown;
+            warnings.push(scope);
+            preview
         }
         Command::Preview {
             command: PreviewCommand::Show { id },
@@ -229,7 +236,7 @@ fn change(
     let text = with_line_ends(input, line_end);
     if text.trim().is_empty() {
         let message = match place {
-            Place::Instead => "the new text is empty, and deleting a definition is not supported",
+            Place::Instead => "the new text is empty; `scia delete` deletes a definition",
             Place::Before | Place::After => "the new text is empty: there is nothing to insert",
         };
         return Err(Failure::new("invalid_input", Exit::Input, message));
@@ -256,7 +263,7 @@ fn change(
     }
 }
 
-fn shared_line(side: &str, code: &str, enclosed: bool) -> Failure {
+pub fn shared_line(side: &str, code: &str, enclosed: bool) -> Failure {
     let advice = if enclosed {
         "replace the enclosing definition"
     } else {
@@ -291,7 +298,7 @@ fn with_line_ends(input: &str, line_end: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', line_end)
 }
 
-fn range_edit(file: &SourceFile, range: Range<usize>, new_text: String) -> Value {
+pub fn range_edit(file: &SourceFile, range: Range<usize>, new_text: String) -> Value {
     // A place that does not exist becomes null, which the backend refuses.
     let position = |byte| -> Option<Position> {
         file.snapshot
@@ -476,8 +483,8 @@ fn backend_code(failure: &Failure) -> Option<&str> {
     failure.backend.as_ref()?["code"].as_str()
 }
 
-/// Refuses an answer that may lack a place the rename would have to change.
-fn complete(answer: &Answer) -> Result<(), Failure> {
+/// Refuses an answer that may lack a use of the symbol.
+pub fn complete(answer: &Answer) -> Result<(), Failure> {
     let result = &answer.result;
     match &answer.gap {
         None => {}
@@ -505,7 +512,7 @@ fn complete(answer: &Answer) -> Result<(), Failure> {
 }
 
 fn incomplete(reason: &str) -> Failure {
-    let message = format!("the files to change are not all known: {reason}");
+    let message = format!("the uses of the symbol are not all known: {reason}");
     Failure::new("incomplete_references", Exit::Unavailable, message)
 }
 
@@ -557,7 +564,7 @@ fn location_uris<'a>(result: &'a Value) -> Result<Vec<&'a str>, Failure> {
 }
 
 /// The answer of a command that asked for a new preview; `None` when the edit changes nothing.
-fn created(session: &Session, preview: Option<&Value>) -> Result<Value, Failure> {
+pub fn created(session: &Session, preview: Option<&Value>) -> Result<Value, Failure> {
     let Some(preview) = preview else {
         return Ok(json!({"unchanged": true}));
     };
@@ -826,7 +833,7 @@ fn what_happened(id: &str) -> String {
 }
 
 /// The failure in scia's terms, with what to do next.
-fn advised(failure: lspctl::Failure) -> Failure {
+pub fn advised(failure: lspctl::Failure) -> Failure {
     let advice = advice(&failure);
     let mut failure = Failure::from(failure);
     if let Some(advice) = advice {
