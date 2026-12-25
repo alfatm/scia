@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `b357e430655d63c9c9161a6ad1938d8296e30aeb` (lspctl 0.1.5, as a library).
+Pinned revision: `d88ad2e4b41226ec652b0c9b8e6f2c11c78ebd6d` (lspctl 0.1.5, as a library).
 
 ## Relied on, not checked
 
@@ -65,6 +65,12 @@ A file that was never opened and changes, or is new, reaches the server only by 
 sends no file notifications (its decision 0003). On a tmpfs such as `/tmp` rust-analyzer does not watch `src/`, and its
 answers then miss the change without a sign of it. Scia cannot notice that either; `outline FILE` opens the file, which
 keeps it fresh from then on.
+
+## A workspace that was moved
+
+An Owner belongs to a directory, not only to its path: a project put where another one was before gets an Owner of its
+own. The Owner of the directory that was moved away stays until its idle time is over, and until then `sessions()` of
+the new project lists both.
 
 ## An Owner of another build
 
