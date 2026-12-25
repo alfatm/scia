@@ -688,6 +688,7 @@ fn a_search_that_failed_is_no_empty_list() {
 }
 
 const REFERENCES: &str = "textDocument/references";
+const DIAGNOSTICS: &str = "textDocument/diagnostic";
 const USES: &str = "src/uses.rs";
 
 /// `target` in one file, and `count` uses of it in the one function of another file.
@@ -780,4 +781,241 @@ fn a_cut_list_of_references_tells_the_total_or_that_it_is_unknown() {
         (1000, Value::Null, json!("server_limit"))
     );
     assert_eq!(cut(&fake, "10"), (10, Value::Null, json!("limit")));
+}
+
+/// One function that calls itself, so that every part of `inspect` is about the file it was resolved in.
+const ITSELF: &str = "fn itself() {\n    itself();\n}\n";
+
+/// The answers of a server that can do all that `inspect` asks for.
+fn inspectable(fake: &Fake) -> Value {
+    let name = json!({"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 9}});
+    let call = json!({"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 10}});
+    let symbol = json!([{
+        "name": "itself",
+        "kind": FUNCTION,
+        "range": range(ITSELF, ITSELF.trim_end()),
+        "selectionRange": name,
+    }]);
+    let hint = json!([{"name": "itself", "kind": FUNCTION, "location": {"uri": fake.uri(LIB), "range": name}}]);
+    let diagnostic = json!({"range": call, "severity": 2, "message": "endless"});
+    json!({
+        WORKSPACE_SYMBOLS: {"result": hint},
+        DOCUMENT_SYMBOLS: {"result": symbol},
+        REFERENCES: {"result": [{"uri": fake.uri(LIB), "range": call}]},
+        DIAGNOSTICS: {"result": {"kind": "full", "items": [diagnostic]}},
+    })
+}
+
+const INSPECT: [&str; 8] = [
+    "inspect",
+    "itself",
+    "--source",
+    "--refs",
+    "9",
+    "--group-by",
+    "symbol",
+    "--diagnostics",
+];
+
+/// `status` and `reason` of the source, the references and the diagnostics. What a part that is there holds is checked.
+#[track_caller]
+fn statuses(answer: &Value) -> [(String, String); 3] {
+    let result = &answer["result"];
+    assert_eq!(result["target"]["path"], "itself");
+    ["source", "refs", "diagnostics"].map(|name| {
+        let part = &result[name];
+        let field = |name: &str| part[name].as_str().unwrap_or_default().to_owned();
+        if part["status"] == "ok" {
+            let (content, expected) = match name {
+                "source" => (&part["source"], json!(ITSELF.trim_end())),
+                "refs" => (&part["items"][0]["symbol"], json!("itself")),
+                _ => (&part["items"][0]["message"], json!("endless")),
+            };
+            assert_eq!(content, &expected);
+        }
+        (field("status"), field("reason"))
+    })
+}
+
+#[test]
+fn each_part_of_inspect_fails_alone() {
+    let mut fake = Fake::new(&[(LIB, ITSELF)]);
+    fake.configure("2s");
+    let ok = || ("ok".to_owned(), String::new());
+    let not = |status: &str, reason: &str| (status.to_owned(), reason.to_owned());
+    let inspect = |fake: &Fake, answers: &Value| {
+        fake.asked();
+        fake.answers(answers);
+        let answer = fake.scia(&INSPECT).ok();
+        let statuses = statuses(&answer);
+        let good = statuses.iter().all(|(status, _)| status == "ok");
+        assert_eq!(
+            answer["meta"]["completeness"] == "partial",
+            !good,
+            "{answer}"
+        );
+        // However the parts end, the symbol is looked for once.
+        let requests = fake.asked();
+        let count = |wanted: &str| {
+            requests
+                .iter()
+                .filter(|(method, _)| method == wanted)
+                .count()
+        };
+        assert_eq!(
+            (count(WORKSPACE_SYMBOLS), count(DOCUMENT_SYMBOLS)),
+            (1, 1),
+            "{requests:?}"
+        );
+        statuses
+    };
+    let whole = inspectable(&fake);
+    assert_eq!(inspect(&fake, &whole), [ok(), ok(), ok()]);
+
+    let error = json!({"error": {"code": -32603, "message": "broken"}});
+    let late = json!({"silent": "until_cancelled"});
+    // The server is ended, and the diagnostics come from the next one.
+    let never = json!({"silent": "forever"});
+    for (method, failing, reason) in [
+        (REFERENCES, &error, "backend_error"),
+        (DIAGNOSTICS, &error, "backend_error"),
+        (REFERENCES, &late, "timeout"),
+        (DIAGNOSTICS, &late, "timeout"),
+        (REFERENCES, &never, "backend_error"),
+    ] {
+        let mut answers = whole.clone();
+        answers[method] = failing.clone();
+        let failed = not("unavailable", reason);
+        let expected = if method == REFERENCES {
+            [ok(), failed, ok()]
+        } else {
+            [ok(), ok(), failed]
+        };
+        assert_eq!(inspect(&fake, &answers), expected, "{method}");
+    }
+
+    // The file changes while the server works on a part, and stays another one for the next.
+    let file = fake.path("workspace").join(LIB);
+    let stale = || not("stale", "source_changed");
+    for (method, expected) in [
+        (REFERENCES, [ok(), stale(), stale()]),
+        (DIAGNOSTICS, [ok(), ok(), stale()]),
+    ] {
+        let mut answers = whole.clone();
+        answers[method]["write"] = json!({"file": file, "text": format!("\n{ITSELF}")});
+        assert_eq!(inspect(&fake, &answers), expected, "{method}");
+        std::fs::write(&file, ITSELF).unwrap();
+    }
+
+    fake.stop();
+    fake.capabilities["referencesProvider"] = json!(false);
+    let unsupported = not("unsupported", "capability_unavailable");
+    assert_eq!(inspect(&fake, &whole), [ok(), unsupported, ok()]);
+
+    // Diagnostics that cannot be asked for may still be sent, so that none came says nothing.
+    fake.stop();
+    fake.capabilities["referencesProvider"] = json!(true);
+    fake.capabilities["diagnosticProvider"] = Value::Null;
+    let unknown = not("partial", "diagnostics_unknown");
+    assert_eq!(inspect(&fake, &whole), [ok(), ok(), unknown]);
+}
+
+/// Text of which JSON escapes nearly every character, and that is several bytes to one character elsewhere.
+fn escaped(length: usize) -> String {
+    "\"\\\t\u{1}\u{7f}🚀".chars().cycle().take(length).collect()
+}
+
+/// Runs the command with a limit. What it prints is never longer, and is an answer or a refusal that says so.
+#[track_caller]
+fn fits(fake: &Fake, command: &[&str], format: &str, limit: usize) -> bool {
+    let number = limit.to_string();
+    let all = [
+        command,
+        &["--format", format, "--max-output-bytes", &number],
+    ]
+    .concat();
+    let ran = fake.scia(&all);
+    assert!(ran.stdout().len() <= limit, "{limit}: {}", ran.stdout());
+    let fitting = ran.output.status.success();
+    if format == "json" {
+        let envelope = ran.json(if fitting { 0 } else { 2 });
+        let code = &envelope["error"]["code"];
+        assert!(fitting || code == "output_too_large", "{envelope}");
+    } else {
+        assert!(fitting || ran.stdout().starts_with("error output_too_large: "));
+    }
+    fitting
+}
+
+#[test]
+fn no_answer_is_longer_than_its_limit() {
+    let body = format!("    \"{}\n", escaped(150)).repeat(300);
+    let text = format!("fn long() {{ // {}\n{body}}}\n", escaped(1500));
+    let fake = Fake::new(&[(LIB, &text)]);
+    let mut long = symbol(&text, "long", FUNCTION, text.trim_end(), json!([]));
+    long["detail"] = json!(escaped(1500));
+    let name = long["selectionRange"].clone();
+    fake.answers(&json!({
+        DOCUMENT_SYMBOLS: {"result": [long]},
+        REFERENCES: {"result": [{"uri": fake.uri(LIB), "range": name}]},
+        DIAGNOSTICS: {"result": {"kind": "full", "items": [
+            {"range": name, "severity": 1, "message": escaped(1500)},
+        ]}},
+    }));
+    let read = fake.scia(&["read", "long", "--file", LIB]).ok();
+    assert_eq!(read["result"]["source"], text.trim_end());
+
+    let inspect = [
+        "inspect",
+        "long",
+        "--file",
+        LIB,
+        "--source",
+        "--refs",
+        "9",
+        "--diagnostics",
+    ];
+    let read = ["read", "long", "--file", LIB];
+    let outline = ["outline", LIB];
+    // A compact outline shows no details, so it has nothing here that is too long.
+    assert!(fits(&fake, &outline, "compact", 1024));
+    for (command, format) in [
+        (&read[..], "json"),
+        (&read, "compact"),
+        (&outline, "json"),
+        (&inspect, "json"),
+        (&inspect, "compact"),
+    ] {
+        // The first limit that is enough, by halves.
+        let (mut below, mut enough) = (1024, 32 * 1024);
+        assert!(!fits(&fake, command, format, below), "{command:?} {format}");
+        assert!(fits(&fake, command, format, enough), "{command:?} {format}");
+        while below + 1 < enough {
+            let middle = usize::midpoint(below, enough);
+            let fitting = fits(&fake, command, format, middle);
+            if fitting {
+                enough = middle;
+            } else {
+                below = middle;
+            }
+        }
+    }
+}
+
+#[test]
+fn no_refusal_is_longer_than_its_limit() {
+    let fake = Fake::new(&[(LIB, "")]);
+    let error = json!({"code": -32603, "message": escaped(5000)});
+    fake.answers(&json!({WORKSPACE_SYMBOLS: {"error": error}}));
+    let whole = fake.scia(&["read", "long"]).refused(8, "backend_error");
+    assert_eq!(whole["message"], escaped(5000));
+    for format in ["json", "compact"] {
+        let limit = ["--format", format, "--max-output-bytes", "1024"];
+        let ran = fake.scia(&[&["read", "long"], &limit[..]].concat());
+        assert!(ran.stdout().len() <= 1024, "{} bytes", ran.stdout().len());
+        assert!(ran.stdout().contains("backend_error"));
+        if format == "json" {
+            ran.refused(8, "backend_error");
+        }
+    }
 }
