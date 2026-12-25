@@ -68,6 +68,8 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word.
 | `completeness: partial` | something is missing: see `warnings` and `truncationReason` |
 | `stale` on an item | the file is not the one the server was shown; ask again |
 | `server_indexing` | the index was not finished in time; ask again or raise `--timeout` |
+| `project_not_loaded` | the server could not load the project, so "nothing found" means nothing; the message says what to repair |
+| `project_partly_loaded` | the server loaded it, but complains: uses in macros or of dependencies may be missing. Check with `rg` |
 | `capability_unavailable` | this server cannot do it; `scia doctor --start` lists what it can |
 
 An empty list with `partial` is not "nothing found". When it matters, for example before a deletion, check with `rg` too.

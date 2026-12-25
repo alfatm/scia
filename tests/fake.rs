@@ -1020,3 +1020,93 @@ fn no_refusal_is_longer_than_its_limit() {
         }
     }
 }
+
+const FAILED: &str = "Failed to load workspaces.";
+
+#[test]
+fn a_project_the_server_could_not_load_is_not_an_empty_one() {
+    let text = "fn alpha() {}\n";
+    let fake = Fake::new(&[(LIB, text)]);
+    let alpha = symbol(text, "alpha", FUNCTION, "fn alpha() {}", json!([]));
+    let status = json!({"health": "error", "quiescent": true, "message": FAILED});
+    fake.answers(&json!({
+        "initialized": {"status": status},
+        WORKSPACE_SYMBOLS: {"result": []},
+        DOCUMENT_SYMBOLS: {"result": [alpha]},
+        REFERENCES: {"result": []},
+    }));
+    for command in ["find", "read", "refs", "inspect"] {
+        let error = fake.scia(&[command, "alpha"]);
+        let error = error.refused(4, "project_not_loaded");
+        assert!(error["message"].as_str().unwrap().contains(FAILED));
+        assert_eq!(error["retry"], "after_change");
+    }
+    // What the file alone tells is still told.
+    let read = fake.scia(&["read", "alpha", "--file", LIB]).ok();
+    assert_eq!(read["meta"]["completeness"], "complete");
+
+    let refs = ["refs", "alpha", "--file", LIB];
+    let answer = fake.scia(&refs).ok();
+    assert_eq!(answer["result"], json!({"total": null, "items": []}));
+    assert_eq!(answer["meta"]["completeness"], "partial");
+    assert_eq!(answer["meta"]["warnings"][0]["code"], "project_not_loaded");
+    let compact = fake.scia(&[&refs[..], &["--format", "compact"]].concat());
+    assert!(compact.stdout().contains("! warning project_not_loaded: "));
+
+    fake.scia(&["rename", "alpha", "beta", "--file", LIB])
+        .refused(4, "project_not_loaded");
+    assert!(!fake.has_previews());
+
+    let doctor = fake.scia(&["doctor"]).ok();
+    assert_eq!(doctor["result"]["ready"], false);
+    let problem = &doctor["result"]["problems"][0];
+    assert_eq!(problem["code"], "project_not_loaded");
+    assert!(problem["message"].as_str().unwrap().contains(FAILED));
+}
+
+#[test]
+fn what_the_server_complains_of_is_told_with_its_answers() {
+    let fake = used(2);
+    let told = format!("no dependencies {}", "x".repeat(400));
+    let status = json!({"health": "warning", "quiescent": true, "message": told});
+    fake.answers(&json!({
+        REFERENCES: {"result": [], "status": status},
+        DOCUMENT_SYMBOLS: {"result": [symbol(&fake.text(LIB), "target", FUNCTION, "fn target() {}", json!([]))]},
+    }));
+    let refs = fake.scia(&["refs", "target", "--file", LIB]).ok();
+    let warning = &refs["meta"]["warnings"][0];
+    assert_eq!(warning["code"], "project_partly_loaded");
+    let message = warning["message"].as_str().unwrap();
+    assert!(message.contains("no dependencies") && message.len() < 300);
+    // It may be harmless, so it stops nothing.
+    let doctor = fake.scia(&["doctor"]).ok();
+    assert_eq!(doctor["result"]["ready"], true);
+    let problem = &doctor["result"]["problems"][0];
+    assert_eq!(problem["code"], "project_partly_loaded");
+    assert!(problem["message"].as_str().unwrap().contains(&told));
+}
+
+/// It runs no work that it reports, as rust-analyzer between two stages of loading.
+#[test]
+fn a_server_that_says_it_is_not_done_is_waited_for() {
+    let text = "fn alpha() {}\n";
+    let fake = Fake::new(&[(LIB, text)]);
+    let status = |quiescent: bool| json!({"health": "ok", "quiescent": quiescent, "message": null});
+    fake.answers(&json!({WORKSPACE_SYMBOLS: {"result": [], "status": status(false)}}));
+    let find = ["find", "alpha", "--timeout", "2s"];
+    // A server that has just started, and one that runs.
+    for _ in 0..2 {
+        fake.scia(&find).refused(4, "server_indexing");
+    }
+    let location = json!({"uri": fake.uri(LIB), "range": range(text, "alpha")});
+    let hint = json!([{"name": "alpha", "kind": FUNCTION, "location": location}]);
+    let alpha = symbol(text, "alpha", FUNCTION, "fn alpha() {}", json!([]));
+    fake.answers(&json!({
+        WORKSPACE_SYMBOLS: {"result": hint},
+        DOCUMENT_SYMBOLS: {"result": [alpha], "status": status(true)},
+    }));
+    fake.scia(&["outline", LIB]).ok();
+    let found = fake.scia(&find).ok();
+    assert_eq!(found["result"]["items"][0]["path"], "alpha");
+    assert!(found["meta"]["warnings"].as_array().unwrap().is_empty());
+}

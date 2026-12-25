@@ -11,7 +11,6 @@ use crate::navigation::{self, Occurrence, Refs, Scope};
 use crate::output::{Completeness, Exit, Failure, Meta, Report, SCHEMA_VERSION, Success};
 use crate::resolve::{
     MAX_FILES, Search, Target, parse_selector, range_unknown, resolve_named, search_workspace,
-    still_indexing,
 };
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
@@ -226,14 +225,14 @@ impl Find<'_> {
             session.warn("external_symbols_omitted", message);
         }
         search.candidates.retain(|(file, _)| self.in_scope(file));
-        let (cut, indexed) = (search.cut, search.indexed);
+        let (cut, gap) = (search.cut, search.gap.take());
         let (items, reasons) = if self.pattern.contains('/') {
             self.nested(session, &search, name)?
         } else {
             self.named(session, search)
         };
-        if items.is_empty() && !indexed {
-            return Err(still_indexing());
+        if let Some(gap) = gap.filter(|_| items.is_empty()) {
+            return Err(gap.refusal());
         }
         let mut meta = session.meta(Completeness::Unknown);
         if cut {

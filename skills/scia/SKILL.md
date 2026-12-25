@@ -63,6 +63,7 @@ A symbol is `name`, `Type/method`, or `/name` for the top level of a file; `--fi
 - `partial`: something is missing, and `meta.warnings` or `meta.truncationReason` says what. `unknown`: the list is
   what the server knows, not a proof that there is no more. `stale`: a file changed meanwhile, ask again.
 - `server_indexing`: the index is not finished. Ask again, or raise `--timeout`; do not conclude that nothing exists.
+- `project_not_loaded`: the server knows nothing of the project. Repair what the message names, do not work around it.
 - Never repeat an `apply` whose outcome is unknown.
 - Keep the environment as it is: with another exported variable scia starts another server, with an index of its own.
 - Work in the current git worktree: scia takes the one around the current directory. Do not pass another worktree with

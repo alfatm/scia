@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
-use crate::backend::{Session, SourceFile, malformed};
+use crate::backend::{Gap, Session, SourceFile, malformed};
 use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
 use crate::output::{Exit, Failure};
@@ -40,7 +40,7 @@ pub struct Search {
     pub external: usize,
     /// The server or the backend held something back.
     pub cut: bool,
-    pub indexed: bool,
+    pub gap: Option<Gap>,
     pub encoding: PositionEncoding,
 }
 
@@ -73,7 +73,7 @@ pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Fai
         external: total - candidates.len(),
         candidates,
         cut,
-        indexed: answer.indexed,
+        gap: answer.gap,
         encoding: answer.result.evidence.position_encoding,
     })
 }
@@ -101,17 +101,6 @@ pub fn parse_selector(text: &str) -> Result<Selector, Failure> {
     })
 }
 
-pub fn still_indexing() -> Failure {
-    Failure {
-        retry: "safe",
-        ..Failure::new(
-            "server_indexing",
-            Exit::Unavailable,
-            "the language server is still indexing and has not found the symbol yet; retry, or raise --timeout",
-        )
-    }
-}
-
 /// The definition a command line names, by its locator or by its selector.
 pub fn resolve_named(session: &mut Session, target: &SymbolArgs) -> Result<Target, Failure> {
     match &target.locator {
@@ -134,7 +123,7 @@ pub fn resolve_target(
     let parsed = parse_selector(selector)?;
     let mut names = BTreeSet::new();
     let mut incomplete = false;
-    let mut indexed = true;
+    let mut gap = None;
     if let Some(file) = file {
         names.insert(session.argument(file)?);
     } else {
@@ -147,7 +136,7 @@ pub fn resolve_target(
                 .map(|(file, _)| file),
         );
         incomplete = search.cut || names.len() > MAX_FILES;
-        indexed = search.indexed;
+        gap = search.gap;
     }
     let mut matches = Vec::new();
     for name in names.iter().take(MAX_FILES) {
@@ -163,8 +152,10 @@ pub fn resolve_target(
         }
     }
     match matches.len() {
-        0 if !indexed => Err(still_indexing()),
-        0 => Err(not_found(selector, file.is_some(), incomplete)),
+        0 => Err(gap.map_or_else(
+            || not_found(selector, file.is_some(), incomplete),
+            |gap| gap.refusal(),
+        )),
         1 if !incomplete => {
             let (file, symbol) = matches.remove(0);
             Ok(target(session, file, symbol))
