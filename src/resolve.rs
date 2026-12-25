@@ -45,6 +45,7 @@ pub struct Search {
 }
 
 pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Failure> {
+    session.look_for_idle()?;
     let rust_analyzer = session.server_is_rust_analyzer()?;
     // rust-analyzer drops every `#`, so a raw identifier is asked for without its prefix. The `#` at the end makes it
     // return functions even when a type matches.
