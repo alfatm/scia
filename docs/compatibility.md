@@ -26,7 +26,9 @@ but nothing here vouches for it.
 | Server | State |
 |---|---|
 | rust-analyzer | tested: that of stable 1.101.0 in CI, 1.102.0-nightly (2026-12-04 and 2026-12-05) by hand. What it cannot do is in the [backend contract](backend-contract.md#measured) |
-| typescript-language-server, svelteserver | **not tried**: not installed where the tests ran |
+| typescript-language-server 6.1.0 with TypeScript 6.0.3 | tested, with and without typescript-svelte-plugin 0.3.56. No refactorings, no `fresh` diagnostics |
+| the server of TypeScript 7.1.2 (`tsc --lsp --stdio`) | tested. It takes no plugin, so it sees no Svelte component |
+| svelte-language-server 0.19.3 | tested; a second for each component |
 | Any other server that lspctl can start | not tried |
 
 What each command needs of a server; `scia doctor --start` lists the commands a server supports. Without it the command is
@@ -41,6 +43,9 @@ refused with `capability_unavailable`, or marked `unsupported` as a part of `ins
 | `definition`, `declaration`, `type-definition`, `implementations`, `hover` | document symbols and the capability of that name |
 | `diagnostics` | pull diagnostics, or those the server publishes. `--all` needs workspace diagnostics, which rust-analyzer lacks |
 | `rename` | document symbols, references, rename |
+
+`delete` takes Rust only. The rest works alike in every tested language, within what the
+[backend contract](backend-contract.md#typescript-and-svelte) lists. `tests/languages.rs` holds the proofs and says how to run them; they need Node.
 
 ## Agents
 

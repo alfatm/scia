@@ -5,7 +5,8 @@ editing on top of language servers: find a symbol, its references and its body; 
 symbol; instead of reading and editing code by lines and grep.
 
 **Status:** early development. The published `0.0.x` releases reserve the name and have no API yet. From source, one
-binary finds, lists, reads and changes symbols and answers questions about them through rust-analyzer.
+binary finds, lists, reads and changes symbols and answers questions about them through language servers. Rust,
+TypeScript and Svelte are tested.
 
 ```console
 $ scia find create --format compact
@@ -87,6 +88,41 @@ routes = [{ server = "rust", language_id = "rust", extensions = [".rs"] }]
 [servers.rust]
 executable = "/path/that/rustup-which-rust-analyzer/prints"
 ```
+
+With TypeScript and Svelte beside it, one table for each server and a route for its files:
+
+```toml
+version = 1
+default_server = "rust"
+routes = [
+  { server = "rust", language_id = "rust", extensions = [".rs"] },
+  { server = "typescript", language_id = "typescript", extensions = [".ts", ".mts", ".cts"] },
+  { server = "typescript", language_id = "typescriptreact", extensions = [".tsx"] },
+  { server = "typescript", language_id = "javascript", extensions = [".js", ".mjs", ".cjs"] },
+  { server = "svelte", language_id = "svelte", extensions = [".svelte"] },
+]
+
+[servers.rust]
+executable = "/path/to/rust-analyzer"
+
+[servers.typescript]
+executable = "/path/to/typescript-language-server"
+args = ["--stdio"]
+
+[servers.typescript.initialization_options]
+tsserver = { path = "/path/to/typescript-6/lib" }
+plugins = [{ name = "typescript-svelte-plugin", location = "/path/to/the/node_modules/that/holds/it" }]
+
+[servers.svelte]
+executable = "/path/to/svelteserver"
+args = ["--stdio"]
+```
+
+| Choice | What it means |
+|---|---|
+| `typescript-svelte-plugin` | without it, uses in components are missing from every answer about a `.ts` file, and a rename breaks them; scia warns of it (`other_languages`). It works only in a project with `svelte` in its `node_modules` |
+| TypeScript 7 instead: `executable = "/path/to/tsc"`, `args = ["--lsp", "--stdio"]` | faster, with diagnostics that are certain, but it takes no plugin: for projects without components |
+| `default_server` | only decides who is asked first; a name is looked for with every server whose files hold it |
 
 The skill teaches a coding agent when to use scia, and how:
 

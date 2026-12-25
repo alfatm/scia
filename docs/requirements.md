@@ -5,7 +5,7 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 
 | Status | Meaning |
 |---|---|
-| done | works for Rust, and the proof named here passes |
+| done | works for Rust, and unless [compatibility](compatibility.md) says otherwise for TypeScript and Svelte; and the proof named here passes |
 | part | the part the MVP needs works; the last column says what is missing |
 | open | not built |
 | delegated | left to the agent or its tools on purpose |
@@ -27,7 +27,7 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 | SYM-10 | P1 | open | | type hierarchy |
 | SYM-11 | P1 | open | | `calls --depth` and `refs` give the material |
 | SYM-12 | P1 | part | `a_definition_outside_the_workspace_is_named_and_not_opened` | the file outside is named, not read |
-| SYM-13 | P1 | open | Rust alone | TypeScript and Svelte are blocked: no server for them where the tests ran |
+| SYM-13 | P1 | done | `a_name_is_found_in_every_language_before_any_file_was_opened`, `uses_are_found_in_projects_that_were_not_opened`, `a_rename_in_typescript_reaches_into_svelte` | |
 
 ## Diagnostics and editing
 
@@ -77,6 +77,6 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 | SYS-07 | P1 | part | `the_skill_goes_where_each_client_looks` | no target for Pi |
 | SYS-08 | P2 | open | | MCP |
 | SYS-09 | P1 | done | lspctl as a library; `every_command_defines_its_result_and_explains_its_arguments` | |
-| SYS-10 | P1; Rust P0 | part | [compatibility](compatibility.md) | languages other than Rust |
+| SYS-10 | P1; Rust P0 | part | [compatibility](compatibility.md) | languages other than Rust, TypeScript and Svelte |
 | SYS-11 | P1 | part | the package job of CI, `scripts/release.sh` | Linux x86_64 only; nothing is published |
 | IDE-01 | P2 | out | | another backend |

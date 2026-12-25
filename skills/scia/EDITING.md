@@ -21,6 +21,7 @@ scia insert --before --locator "$LOCATOR" --from-file more.rs
   Doc comments and attributes belong to the definition, so `--before` puts the text above them.
 - `shared_line`: other code, such as a comma, stands on the same line. Replace the enclosing definition instead,
   or use an ordinary edit when there is none.
+- In TypeScript the definition of `export const a = 1;` is `a = 1`, without what stands around it: replace what `read` shows.
 - `definition_range_unknown`: the server gives only the place of the name. Use an ordinary edit.
 - Instead of a locator, SYMBOL with `--file` and `--expected-digest` works too, with the digest of the file you read.
 
@@ -38,6 +39,8 @@ for the old name with `rg -w OLD_NAME`, and build. To rename a method of a trait
 implementation.
 
 - `incomplete_references`: the server does not know all uses yet. Retry, or raise `--timeout`.
+- `other_languages`: uses in the named files stay as they are, for example in Svelte components without the plugin. Change
+  them yourself, or do not apply.
 - `external_references`: the symbol is also used or declared outside the workspace.
 - `rename_refused`: the message says why, for example that the new name is not valid, or that an impl block has no name.
 - Renaming a file, or a module that has its own file, is not supported.
@@ -77,6 +80,7 @@ missing import, a `match` with missing arms, an extraction or an inlining; type 
 - The server picks new names itself, such as `fun_name`: rename afterwards.
 - `action_refused`: it changes other files, runs a command inside the server, or is a fix from an earlier `cargo check`
   (`unavailable` in the list says so before). Use an ordinary edit.
+- For TypeScript only the fixes work; its refactorings are commands of the server, and `act` refuses them.
 - `needs_confirmation`: the server itself doubts the edit. Read the diff twice.
 
 ## Look, then apply

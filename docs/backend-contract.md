@@ -52,6 +52,39 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 | `incomingCalls` counts a function that is only named. It leaves out a call in a macro's body, as `references` does, and one outside any function (a `const`, a `static`, a type), which `references` has | says so in the skill; `calls` is never `complete` |
 | its diagnostics are its own checks, not those of `cargo check` | warns `native_diagnostics_only` |
 
+### TypeScript and Svelte
+
+typescript-language-server 6.1.0 with TypeScript 6.0.3 and typescript-svelte-plugin 0.3.56, the server inside TypeScript
+7.1.2, svelte-language-server 0.19.3, Linux.
+
+| Fact | What scia does about it |
+|---|---|
+| before it was shown a file, the first refuses `workspace/symbol` with "No Project" and the second answers `[]`; later both know only the projects of the files they were shown, for references too | [shows them files first](#what-a-server-is-shown-first) |
+| typescript-language-server misplaces every range in a `.svelte` file once that is opened with it, although it reads it right by itself, with the plugin | the fork never opens a file with a server it is not routed to; a rename there needs its expected bytes, and each edit must replace a name that is also replaced in a file that was opened |
+| without the plugin it knows no use in a component, and does not say so | warns `other_languages` with the files that hold the name |
+| the plugin works only in a project that has `svelte` in its `node_modules` | the README says so |
+| `incomingCalls` covers only the project of the function; `references` covers all that are loaded | compares the two, and warns `callers_missing` with the files that only the references name |
+| after a file was opened with other text, a range that ends the file ends one column behind its last line | takes the end of the line, which is what LSP says, but only where a range is shown and not where text is changed |
+| `workspace/symbol` gives the whole definition as the range, not the name | finds the definition by either |
+| the range of `export const a = 1;` is `a = 1` | nothing: `read` shows it, `replace` replaces just that, and `insert` refuses with `shared_line` |
+| it publishes diagnostics without the version of the file | `freshness` is `unknown`, and `apply --diagnostics` cannot compare them. TypeScript 7 and the Svelte server are asked for them, and are `fresh` |
+| extractions and other refactorings come as a command of its own | `act` refuses them with `action_refused`; its quick fixes work. TypeScript 7 offers no refactorings |
+| the Svelte server waits a second before it answers `documentSymbol` | uses `hover` to show it a file; every command about a component still takes that second for each |
+| it gives the whole definition as the place of its name | looks for the name in it |
+
+## What a server is shown first
+
+rust-analyzer loads the workspace by itself. To any other server scia first shows the files that hold the name as text,
+at most 20, one of each project (`tsconfig.json`, `jsconfig.json`) before the second of any: that loads the projects the
+answer has to come from, and also finds uses in files that no project includes, such as tests. With more than 20
+projects the answer is `partial` (`projects_not_searched`), and a rename is refused.
+
+The search is `git grep`, because it leaves out what git ignores. Without git nothing but Rust can be searched without
+`--file`.
+
+When a name is given without a file, and several servers are configured, each one whose files hold the name is asked, and
+answers for its own files only. A server that does not start costs the answer its part: `server_not_searched`.
+
 ## The state before a question
 
 An index finished between a question and its answer leaves `Evidence.progress` empty, although the answer was computed
@@ -117,6 +150,8 @@ could also start an Owner, so `scia doctor` finds this problem with `--start` on
 | A diagnostic is known again by its severity, code, source and message, and by the text of its line | an edit moves all lines behind it, so its place says nothing. One on an edited line is both new and gone, because the same words may be about another mistake there |
 | `--timeout` ends these diagnostics between two questions, and a question that is open takes as long as the backend's `request_timeout` | the backend takes no limit for one question. A server that hangs thus delays the answer to a finished apply, or the write itself, by that long at most twice |
 | `act` takes the title of an action, and asks the server for the list again | the server keeps no list between two commands, and a number in it could mean another action by then. Two of one title are refused |
+| The text search decides which servers are asked, not only the default one | "no symbol" from the Rust server alone would be wrong in a repository that also has TypeScript, and starting every server for every name would cost seconds and gigabytes |
+| `other_languages` names no scripts and no Rust files | the servers of component files read scripts too, and Rust shares no names with them, so it would be a false alarm nearly always |
 | `act` refuses an action that changes any other file | the digests that guard a preview must be those the server has seen, and it names them for the files it was shown only. Showing it the others and asking again would lift this; most fixes, extractions and inlinings need one file |
 | A command that comes with an action is not run, with `command_not_run` when the edit stands on its own | a command can do anything, and nothing of it could be shown before |
 | `delete` has no way to force it, and refuses what is `pub`, belongs to a trait or a type, holds an impl block, or has an attribute that is not known to be harmless | an empty list of references does not prove that nothing uses it. An ordinary edit remains for a caller that knows better |
