@@ -13,7 +13,7 @@ use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
 use crate::resolve::still_indexing;
 use crate::symbols::{Symbol, SymbolError, from_document_symbols};
-use crate::text::{PositionEncoding, Snapshot, SnapshotError};
+use crate::text::{Snapshot, SnapshotError};
 
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const POLL: Duration = Duration::from_millis(50);
@@ -317,7 +317,7 @@ impl Session {
             Err(error) => return Err(unsupported_file(file, &error)),
         };
         let uri = document.uri.clone();
-        let encoding = encoding(&evidence);
+        let encoding = evidence.position_encoding;
         let symbols = from_document_symbols(&answer.result, &uri, &snapshot, encoding)
             .map_err(|error| malformed(&error))?;
         Ok(Some(SourceFile {
@@ -531,13 +531,6 @@ fn is_transient(answer: &Result<QueryResult, lspctl::Failure>) -> bool {
 fn unsupported_file(file: &str, error: &SnapshotError) -> Failure {
     let message = format!("{file}: {error}");
     Failure::new("unsupported_file", Exit::Unavailable, message)
-}
-
-pub fn encoding(evidence: &Evidence) -> PositionEncoding {
-    match evidence.position_encoding {
-        lspctl::PositionEncoding::Utf8 => PositionEncoding::Utf8,
-        lspctl::PositionEncoding::Utf16 => PositionEncoding::Utf16,
-    }
 }
 
 pub fn malformed(error: &SymbolError) -> Failure {

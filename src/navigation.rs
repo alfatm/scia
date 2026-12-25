@@ -10,7 +10,7 @@ use std::rc::Rc;
 use lspctl::{DiagnosticState, Evidence, QueryResult, SourcePosition};
 use serde_json::{Value, json};
 
-use crate::backend::{Answer, Session, SourceFile, Text, encoding};
+use crate::backend::{Answer, Session, SourceFile, Text};
 use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
 use crate::resolve::{MAX_FILES, Target, inside, resolve_named};
@@ -309,7 +309,7 @@ impl Items {
             self.items.push(item);
             return None;
         };
-        let name = columns(&mut item, &snapshot, spot, encoding(evidence));
+        let name = columns(&mut item, &snapshot, spot, evidence.position_encoding);
         let source = self.opened.get(&spot.file).cloned();
         let changed = source
             .as_ref()
@@ -550,7 +550,7 @@ pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result
         None => reported_by_file(session, &answer.result.result)?,
     };
     if let Scope::Symbol(target) = scope {
-        let (snapshot, encoding) = (&target.file.snapshot, encoding(evidence));
+        let (snapshot, encoding) = (&target.file.snapshot, evidence.position_encoding);
         found.retain(|(spot, _)| {
             // One that cannot be placed is kept: it may be in the symbol.
             snapshot

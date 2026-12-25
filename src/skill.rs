@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::backend::{text_of, workspace_root};
 use crate::cli::{Client, GlobalOptions};
 use crate::output::{Exit, Failure, Meta};
+use crate::text::digest;
 
 const FILES: [(&str, &str); 3] = [
     ("SKILL.md", include_str!("../skills/scia/SKILL.md")),
@@ -195,10 +195,6 @@ fn on_disk(path: &Path) -> Result<Option<Vec<u8>>, Failure> {
     fs::read(path)
         .map(Some)
         .map_err(|error| io_failure("read", path, &error))
-}
-
-fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
 fn write_manifest(directory: &Path) -> Result<(), Failure> {
