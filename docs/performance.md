@@ -228,6 +228,22 @@ since in trials the agent found one and wrote a client for it. Neither side was 
   code, not where the build is slow, and not in a language without such checks.
 - Five runs, one model, one repository. The differences in the last two tasks are within what the runs vary among themselves.
 
+## After the fixes and the simplification of 2026-12-25
+
+The same program on the commit before (`ab40dd8`) and after (`38782c6`) the changes found by the
+[CodeScout cases](reuse-codescout.md), in turn, two runs each. The load average was between 178 and 292 on 48 threads,
+from other work, so **the p95 of these runs prove nothing, and the budgets were not checked again**; they are not in
+`performance.json`.
+
+| | Before | After |
+|---|---|---|
+| Calls and bytes of `find`, `read`, `refs` and of `inspect`, both workspaces, both formats | | the same to the byte |
+| Peak memory of one command, MiB | 8.1 to 18.6 | 8.1 to 18.8 |
+| Median of the paired differences to lspctl, one equal call, ms | 1.1, -0.5 | -0.3, -0.2 |
+| The same for `refs` on the fixture, ms | 4.3, 2.5 | 3.2, 2.8 |
+| The same for an outline of 1000 symbols, ms | 2.6, 2.8 | 2.5, 2.8 |
+| Failures of parallel clients | 0 | 0 |
+
 ## Not run
 
 | | Why |

@@ -142,7 +142,17 @@ Pinned Leta 0.13.0; source paths/functions, provenance и ограничения
 | A04 | F01/S04 | Navigation-команды — именованные методы поверх одного общего query; raw наружу не выдан | Ожидается already-covered; подтвердить T04 |
 | A05 | S02–S07 | Общие нормализация, resolver и snapshot; inspect делает один resolve | Ожидается already-covered; недостающие тесты — C01–C05 |
 
-Порядок: сначала тесты C01–C07 (§5.2), они страхуют рефакторинг; затем A02, оценка A01 и короткий отчёт по A03–A05. Замеры до и после по §7.2.
+Итог 25.12.2026 (таблица выше — состояние до работ):
+
+| Check | Статус | Что сделано |
+|---|---|---|
+| A01 | already-covered, замена опций типами — skipped | Публичный API типизирован, повторного разбора командной строки нет; причина — в [контракте](backend-contract.md#decisions). Diff форка: 0 |
+| A02 | simplified | В SCIA один digest и один `PositionEncoding` (тип форка), без преобразования между ними. Общие helpers форка не открыты: причина там же |
+| A03 | already-covered | Rename и replace/insert идут через `preview_edit`/`rename` форка с одним guard; T06/T07/T09–T12 |
+| A04 | already-covered | T04; лишних обработчиков нет |
+| A05 | already-covered | Один нормализатор и один resolver; число запросов и чтений проверяют тесты C03–C05 |
+
+Замеры до и после: [performance.md](performance.md#after-the-fixes-and-the-simplification-of-2026-12-25). Вызовы, байты и память не изменились; p95 на загруженной машине не перепроверен.
 
 ### 5.4. Несколько проектов и worktrees (MP-F/MP-S/MP-P)
 
