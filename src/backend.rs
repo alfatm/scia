@@ -318,6 +318,11 @@ impl Session {
         }
     }
 
+    /// To be called after a write: what was read before it is no longer what the files hold.
+    pub fn forget_files(&mut self) {
+        self.files.clear();
+    }
+
     /// Reads and queries a file once per command. `path` is relative to the workspace.
     pub fn file(&mut self, path: &str) -> Result<Rc<SourceFile>, Failure> {
         let file = self.relative(&self.root.join(path))?;

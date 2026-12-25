@@ -284,6 +284,9 @@ pub enum Command {
     Apply {
         /// The `previewId` of a preview
         id: String,
+        /// Tell which diagnostics the change added to and removed from the files it wrote; --timeout bounds this part
+        #[arg(long)]
+        diagnostics: bool,
     },
     /// Show what an apply did
     Receipt {

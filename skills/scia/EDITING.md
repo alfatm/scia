@@ -46,7 +46,7 @@ implementation.
 
 ```bash
 scia preview show prv_0123456789abcdef0123456789abcdef
-scia apply prv_0123456789abcdef0123456789abcdef
+scia apply prv_0123456789abcdef0123456789abcdef --diagnostics
 scia preview discard prv_0123456789abcdef0123456789abcdef
 ```
 
@@ -55,6 +55,11 @@ the edit changes nothing, and there is no preview.
 
 `apply` writes exactly the preview. It is refused (exit code 5) when a file changed since, or the language server was
 restarted: read the symbol again and make a new preview. Never force an old one by hand.
+
+With `--diagnostics` the answer has what the change added (`new`) and removed (`gone`) in the files it wrote. Fix the
+`new` ones first. It says nothing of other files, such as those that call a function whose parameters you changed: build
+for these. With a `status` other than `ok` the files under `unchecked` are not known, and empty lists mean nothing for
+them; the apply itself is done all the same.
 
 Let it end by itself: `--timeout` does not bound it, and a killed `apply` leaves some files written and others not.
 

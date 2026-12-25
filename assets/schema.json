@@ -627,6 +627,32 @@
         "filesystemState": {"type": "string"},
         "sessionSynchronized": {"type": "boolean"},
         "files": {"type": "array", "items": {"$ref": "#/$defs/fileState"}},
+        "diagnostics": {
+          "type": "object",
+          "description": "with --diagnostics: what changed in the files of this apply, and in no other",
+          "properties": {
+            "status": {"enum": ["ok", "partial", "unavailable"], "description": "`unavailable`: no file was compared, so empty lists say nothing"},
+            "reason": {"type": "string", "description": "why the status is not ok"},
+            "new": {"type": "array", "items": {"$ref": "#/$defs/diagnosticItem"}},
+            "gone": {
+              "type": "array",
+              "items": {"$ref": "#/$defs/diagnosticItem"},
+              "description": "their lines are those before the apply"
+            },
+            "unchecked": {
+              "type": "array",
+              "description": "files whose diagnostics are not known before or after the apply",
+              "items": {
+                "type": "object",
+                "properties": {"file": {"type": "string"}, "reason": {"type": "string"}},
+                "required": ["file", "reason"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["status", "new", "gone", "unchecked"],
+          "additionalProperties": false
+        },
         "filesTruncated": {"const": true}
       },
       "required": ["previewId", "receiptId", "outcome", "filesystemState", "sessionSynchronized", "files"],

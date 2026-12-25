@@ -18,7 +18,7 @@ use crate::symbols::{Precision, Symbol};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
 
 /// The backend's own largest page.
-const PAGE: usize = 1000;
+pub const PAGE: usize = 1000;
 const MAX_LINE_CHARACTERS: usize = 200;
 
 /// The name an LSP question is asked about.

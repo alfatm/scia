@@ -1200,6 +1200,45 @@ fn a_replacement_is_previewed_then_written_exactly_once() {
 }
 
 #[test]
+fn an_apply_tells_which_diagnostics_it_added_and_removed() {
+    let fixture = Fixture::start();
+    // Old, and moved by every edit above it.
+    let old = "\nfn old() -> u32 {\n    \"old\"\n}\n";
+    fixture.write(SERVICE, &(fixture_text(SERVICE) + old));
+    let apply = |new: &str| {
+        let locator = fixture.locator("UserService/create", SERVICE);
+        let preview = fixture.edit(&["replace", "--locator", &locator], new).ok();
+        let id = id(&preview).to_owned();
+        let applied = fixture.scia(&["apply", &id, "--diagnostics"]).ok();
+        assert_eq!(applied["result"]["outcome"], "applied");
+        (id, applied["result"]["diagnostics"].clone())
+    };
+    let broken = NEW_CREATE.replace("self.created = number;", "self.created = \"many\";\n");
+    let (id, delta) = apply(&broken);
+    let text = fixture.text(SERVICE);
+    let at = position(&text, "self.created = \"many\"", "\"");
+    assert_eq!(spots(&delta["new"]), [format!("{SERVICE}:{at}")], "{delta}");
+    assert_eq!(delta["new"][0]["code"], "E0308");
+    let nothing = json!([]);
+    assert_eq!(
+        (&delta["status"], &delta["gone"], &delta["unchecked"]),
+        (&json!("ok"), &nothing, &nothing)
+    );
+
+    // The state before that apply is gone, and "nothing new" would be a lie.
+    let again = fixture.scia(&["apply", &id, "--diagnostics"]).ok();
+    let unknown = &again["result"]["diagnostics"];
+    assert_eq!(
+        (&unknown["status"], &unknown["reason"]),
+        (&json!("unavailable"), &json!("already_applied"))
+    );
+    assert_eq!(again["meta"]["completeness"], "partial");
+
+    let (_, fixed) = apply(NEW_CREATE);
+    assert_eq!((&fixed["new"], &fixed["gone"]), (&nothing, &delta["new"]));
+}
+
+#[test]
 fn edits_keep_every_other_byte() {
     let fixture = Fixture::cold();
     let locator = fixture.locator("windows_line", "src/crlf.rs");

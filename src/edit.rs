@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::backend::{Answer, Gap, Session, SourceFile};
 use crate::cli::{Command, EditArgs, PreviewCommand, ReceiptCommand, TextArgs};
+use crate::delta::Before;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
 use crate::resolve::{
     Target, inside, parse_selector, range_unknown, resolve_locator, resolve_target,
@@ -58,18 +59,31 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
                 "discarded": true,
             })
         }
-        Command::Apply { id } => {
+        Command::Apply { id, diagnostics } => {
+            let before = diagnostics.then(|| {
+                let files = previewed_files(session, id);
+                Before::take(session, files)
+            });
             let answer = session.once(|backend| backend.apply(id));
             let answer = answer.map_err(|failure| apply_failure(id, failure))?;
             warnings = backend_warnings(&answer);
-            applied(session, &answer["result"]).map_err(|failure| Failure {
+            let mut result = applied(session, &answer["result"]).map_err(|failure| Failure {
                 message: format!(
                     "{}; the files may have been written: {}",
                     failure.message,
                     what_happened(id)
                 ),
                 ..failure
-            })?
+            })?;
+            if let Some(before) = before {
+                let outcome = result["outcome"].as_str().unwrap_or_default();
+                let delta = before.compare(session, outcome);
+                if delta["status"] != "ok" {
+                    completeness = Completeness::Partial;
+                }
+                result["diagnostics"] = delta;
+            }
+            result
         }
         Command::Receipt {
             command: ReceiptCommand::Show { id },
@@ -95,7 +109,7 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
 /// written.
 pub fn interrupted(command: &Command, failure: Failure) -> Failure {
     match command {
-        Command::Apply { id } => Failure {
+        Command::Apply { id, .. } => Failure {
             data: failure.data,
             ..unknown_outcome(id, &failure.message, None)
         },
@@ -623,6 +637,16 @@ fn preview_head(session: &Session, preview: &Value) -> Result<Value, Failure> {
     }))
 }
 
+/// The files the preview changes, as answers name them.
+fn previewed_files(session: &Session, id: &str) -> Result<Vec<String>, Failure> {
+    let preview = session.once(|backend| backend.preview_show(id));
+    let head = preview_head(session, &preview.map_err(advised)?)?;
+    let files = list(&head, "files")?.iter();
+    files
+        .map(|file| Ok(text(file, "file")?.to_owned()))
+        .collect()
+}
+
 fn applied(session: &Session, result: &Value) -> Result<Value, Failure> {
     let synchronized = result["sessionSynchronized"].as_bool();
     Ok(json!({
@@ -1067,7 +1091,13 @@ mod tests {
         let died = || Failure::new("internal_error", Exit::Internal, "m");
         let timeout = || Failure::new("timeout", Exit::Unavailable, "m");
         let id = "prv_1".to_owned();
-        let apply = interrupted(&Command::Apply { id: id.clone() }, died());
+        let apply = interrupted(
+            &Command::Apply {
+                id: id.clone(),
+                diagnostics: false,
+            },
+            died(),
+        );
         assert_eq!(
             (apply.code, apply.exit),
             ("apply_outcome_unknown", Exit::Recovery)

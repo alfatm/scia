@@ -35,7 +35,7 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 |---|---|---|---|---|
 | DIA-01 | P0 | done | `diagnostics_follow_the_file_on_disk`, `workspace_diagnostics_are_refused_and_not_empty` | the whole workspace, which rust-analyzer does not support |
 | DIA-02 | P0 | done | `inspect_answers_everything_with_one_resolution` | none in the symbols that use it |
-| DIA-03 | P1 | open | | |
+| DIA-03 | P1 | done | `an_apply_tells_which_diagnostics_it_added_and_removed`, `an_apply_is_told_whatever_becomes_of_the_diagnostics` | files that the apply did not change |
 | DIA-04 | P1 | open | | |
 | EDIT-01 | P0 | done | `a_rename_reaches_every_file_that_uses_the_symbol`, `a_rename_that_cannot_be_trusted_is_refused` | |
 | EDIT-02 | P0 | done | `a_replacement_is_previewed_then_written_exactly_once`, `edits_keep_every_other_byte` | |

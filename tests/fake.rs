@@ -921,6 +921,126 @@ fn each_part_of_inspect_fails_alone() {
     assert_eq!(inspect(&fake, &whole), [ok(), ok(), unknown]);
 }
 
+/// The answer to `apply --diagnostics` of a new text for `ITSELF`, which is written whatever the diagnostics do.
+/// The server gives `before` until it is asked for them, and `after` from then on.
+#[track_caller]
+fn applied_with(fake: &Fake, before: &Value, after: &Value, options: &[&str]) -> Ran {
+    std::fs::write(fake.path("workspace").join(LIB), ITSELF).unwrap();
+    let mut answers = inspectable(fake);
+    answers[DIAGNOSTICS] = after.clone();
+    let then = json!({"capabilities": fake.capabilities, "answers": answers}).to_string();
+    answers[DIAGNOSTICS] = before.clone();
+    answers[DIAGNOSTICS]["write"] = json!({"file": fake.path("script.json"), "text": then});
+    fake.answers(&answers);
+    let digest = digest(ITSELF);
+    let replace = [
+        "replace",
+        "itself",
+        "--file",
+        LIB,
+        "--expected-digest",
+        &digest,
+        "--stdin",
+    ];
+    let new = "fn itself() {\n    itself(); // new\n}";
+    let preview = fake.scia_with(&replace, new).ok();
+    let id = preview["result"]["previewId"].as_str().unwrap();
+    let ran = fake.scia(&[&["apply", id, "--diagnostics"], options].concat());
+    assert_eq!(fake.text(LIB), format!("{new}\n"));
+    ran
+}
+
+fn reported(messages: &[&str]) -> Value {
+    let place = json!({"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 10}});
+    let item = |message| json!({"range": place, "severity": 1, "message": message});
+    let items: Vec<Value> = messages.iter().map(item).collect();
+    json!({"result": {"kind": "full", "items": items}})
+}
+
+#[test]
+fn an_apply_is_told_whatever_becomes_of_the_diagnostics() {
+    let mut fake = Fake::new(&[(LIB, ITSELF)]);
+    fake.configure("2s");
+    let error = json!({"error": {"code": -32603, "message": "broken"}});
+    let late = json!({"silent": "until_cancelled"});
+    let never = json!({"silent": "forever"});
+    let good = reported(&["kept", "cured"]);
+    let messages = |items: &Value| -> Vec<String> {
+        let message = |item: &Value| item["message"].as_str().unwrap().to_owned();
+        items.as_array().unwrap().iter().map(message).collect()
+    };
+    let answer = applied_with(&fake, &good, &reported(&["kept", "caused"]), &[]).ok();
+    let delta = &answer["result"]["diagnostics"];
+    assert_eq!(delta["status"], "ok", "{answer}");
+    assert_eq!(messages(&delta["new"]), ["caused"]);
+    assert_eq!(messages(&delta["gone"]), ["cured"]);
+    assert_eq!(answer["meta"]["completeness"], "complete");
+
+    let unknown = |fake: &Fake, before: &Value, after: &Value, reason: &str| {
+        let answer = applied_with(fake, before, after, &[]).ok();
+        assert_eq!(answer["result"]["outcome"], "applied");
+        assert_eq!(answer["meta"]["completeness"], "partial");
+        let expected = json!({
+            "status": "unavailable",
+            "reason": reason,
+            "new": [],
+            "gone": [],
+            "unchecked": [{"file": LIB, "reason": reason}],
+        });
+        assert_eq!(answer["result"]["diagnostics"], expected);
+    };
+    unknown(&fake, &error, &good, "backend_error");
+    unknown(&fake, &late, &good, "timeout");
+    unknown(&fake, &good, &error, "backend_error");
+    unknown(&fake, &good, &late, "timeout");
+    unknown(&fake, &good, &never, "backend_error");
+
+    // None were published, which is not the same as none.
+    fake.stop();
+    fake.capabilities["diagnosticProvider"] = Value::Null;
+    unknown(&fake, &good, &good, "diagnostics_unknown");
+}
+
+#[test]
+fn an_apply_gives_up_diagnostics_for_its_limit_but_not_its_receipt() {
+    let fake = Fake::new(&[(LIB, ITSELF)]);
+    let long = |name: &str| -> Vec<String> {
+        (0..40)
+            .map(|at| format!("{name} {at} {}", "x".repeat(60)))
+            .collect()
+    };
+    let (cured, caused) = (long("cured"), long("caused"));
+    let [before, after] = [&cured, &caused].map(|messages| {
+        let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
+        reported(&messages)
+    });
+    let ran = applied_with(&fake, &before, &after, &["--max-output-bytes", "4096"]);
+    assert!(ran.stdout().len() <= 4096);
+    let answer = ran.ok();
+    let delta = &answer["result"]["diagnostics"];
+    assert_eq!(delta["gone"], json!([]));
+    assert!((1..40).contains(&delta["new"].as_array().unwrap().len()));
+    assert_eq!(
+        (&delta["status"], &delta["reason"]),
+        (&json!("partial"), &json!("output_budget"))
+    );
+    assert!(answer["result"]["receiptId"].is_string());
+
+    let compact = ["--format", "compact"];
+    let ran = applied_with(
+        &fake,
+        &reported(&["cured"]),
+        &reported(&["caused"]),
+        &compact,
+    );
+    let lines =
+        "diagnostics: ok\nnew  src/lib.rs:2:5  error  caused\ngone  src/lib.rs:2:5  error  cured\n";
+    assert!(ran.stdout().contains(lines), "{}", ran.stdout());
+    let ran = applied_with(&fake, &reported(&[]), &reported(&[]), &compact);
+    let lines = "diagnostics: ok\nno new diagnostics in the changed files\n";
+    assert!(ran.stdout().contains(lines), "{}", ran.stdout());
+}
+
 /// Text of which JSON escapes nearly every character, and that is several bytes to one character elsewhere.
 fn escaped(length: usize) -> String {
     "\"\\\t\u{1}\u{7f}🚀".chars().cycle().take(length).collect()

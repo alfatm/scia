@@ -56,7 +56,7 @@ $ scia apply prv_…
 | `replace`, `insert --before`, `insert --after` | need the locator, or the symbol, `--file` and `--expected-digest`; refused when the file is no longer the one that was read |
 | `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server has loaded, not macro bodies, inactive `cfg`, doc links or strings, and says so (`rename_scope`) |
 | `preview show ID`, `preview discard ID` | show the diff and why it can no longer be applied; drop it |
-| `apply ID` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing |
+| `apply ID [--diagnostics]` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing; `--diagnostics` tells which ones the change added to and removed from the files it wrote |
 | `receipt show ID`, `recovery status` | tell what an apply did, and which one was interrupted |
 
 The new text gets the line ends of the file. A BOM and its own line end at the end are dropped, and so is the first
