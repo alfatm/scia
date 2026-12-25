@@ -686,3 +686,98 @@ fn a_search_that_failed_is_no_empty_list() {
     fake.answers(&json!({}));
     refused(&fake, &all, 4, "capability_unavailable");
 }
+
+const REFERENCES: &str = "textDocument/references";
+const USES: &str = "src/uses.rs";
+
+/// `target` in one file, and `count` uses of it in the one function of another file.
+fn used(count: usize) -> Fake {
+    let text = "fn target() {}\n";
+    let calls = "    target();\n".repeat(count);
+    let uses = format!("fn caller() {{\n{calls}}}\n");
+    let fake = Fake::new(&[(LIB, text), (USES, &uses)]);
+    let target = symbol(text, "target", FUNCTION, text.trim_end(), json!([]));
+    let caller = symbol(&uses, "caller", FUNCTION, uses.trim_end(), json!([]));
+    // Backwards, as no order is promised.
+    let references: Vec<Value> = (1..=count)
+        .rev()
+        .map(|line| {
+            let range = json!({"start": {"line": line, "character": 4}, "end": {"line": line, "character": 10}});
+            json!({"uri": fake.uri(USES), "range": range})
+        })
+        .collect();
+    fake.answers(&json!({
+        REFERENCES: {"result": references},
+        fake.symbols_of(LIB): {"result": [target]},
+        fake.symbols_of(USES): {"result": [caller]},
+    }));
+    fake
+}
+
+#[test]
+fn many_references_in_one_file_cost_no_more_than_one() {
+    let refs = [
+        "refs",
+        "target",
+        "--file",
+        LIB,
+        "--timings",
+        "--limit",
+        "200",
+    ];
+    let grouped = [&refs[..], &["--group-by", "symbol", "--include-source"]].concat();
+    // Each with a server that has not seen the file of the uses.
+    let cost = |count: usize, arguments: &[&str]| {
+        let fake = used(count);
+        let answer = fake.scia(arguments).ok();
+        assert_eq!(answer["result"]["total"], count);
+        assert_eq!(answer["meta"]["truncated"], false);
+        let items = answer["result"]["items"].as_array().unwrap();
+        let lines: Vec<_> = items.iter().map(|item| item["line"].as_u64()).collect();
+        assert_eq!(lines, (2..count as u64 + 2).map(Some).collect::<Vec<_>>());
+        let read = answer["meta"]["timings"]["filesRead"].as_u64().unwrap();
+        (items.clone(), fake.asked(), read)
+    };
+    let resolution = asked(DOCUMENT_SYMBOLS, LIB);
+    let (_, requests, read) = cost(150, &refs);
+    assert_eq!(requests, [resolution.clone(), asked(REFERENCES, LIB)]);
+    assert_eq!(read, 2);
+
+    let (items, requests, read) = cost(150, &grouped);
+    for item in items {
+        assert_eq!(
+            (&item["symbol"], &item["text"]),
+            (&json!("caller"), &json!("target();"))
+        );
+    }
+    let enrichment = asked(DOCUMENT_SYMBOLS, USES);
+    assert_eq!(requests, [resolution, asked(REFERENCES, LIB), enrichment]);
+    assert_eq!(read, cost(1, &grouped).2);
+}
+
+#[test]
+fn a_cut_list_of_references_tells_the_total_or_that_it_is_unknown() {
+    let cut = |fake: &Fake, limit: &str| {
+        let answer = fake
+            .scia(&["refs", "target", "--file", LIB, "--limit", limit])
+            .ok();
+        let (result, meta) = (&answer["result"], &answer["meta"]);
+        assert_eq!(meta["completeness"], "partial");
+        assert_eq!(meta["truncated"], true);
+        let items = result["items"].as_array().unwrap().len();
+        (
+            items,
+            result["total"].clone(),
+            meta["truncationReason"].clone(),
+        )
+    };
+    let fake = used(150);
+    assert_eq!(cut(&fake, "100"), (100, json!(150), json!("limit")));
+    // One more than the backend gives at once.
+    let fake = used(1001);
+    assert_eq!(
+        cut(&fake, "1000"),
+        (1000, Value::Null, json!("server_limit"))
+    );
+    assert_eq!(cut(&fake, "10"), (10, Value::Null, json!("limit")));
+}
