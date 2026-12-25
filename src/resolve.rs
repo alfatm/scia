@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
-use crate::backend::{Session, SourceFile, encoding, malformed};
+use crate::backend::{Session, SourceFile, malformed};
 use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
 use crate::output::{Exit, Failure};
@@ -74,7 +74,7 @@ pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Fai
         candidates,
         cut,
         indexed: answer.indexed,
-        encoding: encoding(&answer.result.evidence),
+        encoding: answer.result.evidence.position_encoding,
     })
 }
 

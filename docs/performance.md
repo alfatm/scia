@@ -202,12 +202,68 @@ Medians; the range is the fastest and the slowest of the five.
   shows that a semantic tool pays off on tasks of this size.
 - Five runs of three small tasks, one model and one crate are a first indication, not a statistic.
 
+## Agents with scia and without, on a large workspace
+
+30 runs of the same agent on 2026-12-25: three tasks on the sources of rust-analyzer (587 000 lines), five runs with scia and
+five without, one of each side by side, at a load average of 110 to 350. The names are common ones on purpose, so this is the
+ground a semantic tool is made for. The compiler gave the right answers: the method was marked deprecated, and each warning is
+a use. Without scia the agent had text search, its editor and `cargo check`, and no language server: rust-analyzer was hidden,
+since in trials the agent found one and wrote a client for it. Neither side was to build the workspace's own programs.
+
+| Task | | Right | Seconds | Tool calls | Input tokens | Cost |
+|---|---|---|---|---|---|---|
+| list the 147 uses in 62 files of one of 36 methods `krate` | scia | 5 of 5 | **65** (50 to 82) | 11 | **284 000** | **$0.23** |
+| | without | 3 of 5 | 210 (106 to 229) | 24 | 1 251 000 | $1.15 |
+| rename one of 62 methods `ty`, 28 uses in 18 files | scia | 5 of 5 | 62 (49 to 94) | 7 | 207 000 | $0.16 |
+| | without | 5 of 5 | 71 (38 to 91) | 8 | 194 000 | $0.16 |
+| give a method one more parameter, 50 callers in 39 files | scia | 5 of 5 | 64 (48 to 91) | 10 | 275 000 | $0.19 |
+| | without | 5 of 5 | **53** (48 to 87) | 9 | **176 000** | **$0.13** |
+
+- **Finding every use of a common name is where scia pays off**: faster and cheaper in each of the five pairs, 3 times and
+  5 times in the median, and always right. Of the two runs without it that failed, one missed a use, and one had the right
+  answer but left a copy of the sources in the workspace.
+- **A rename is a draw.** The agent without scia renames the definition and lets the compiler name the uses.
+- **A new parameter goes better without scia**: the compiler lists every caller, and the agent with scia asks it anyway.
+- So a compiler that reports every place is a good substitute. It helps only after a change that breaks the build: not to read
+  code, not where the build is slow, and not in a language without such checks.
+- Five runs, one model, one repository. The differences in the last two tasks are within what the runs vary among themselves.
+
+## Two agents at once in two worktrees
+
+Two Claude Code agents (claude-opus-5-5, medium effort) started at the same moment in two git worktrees of the lspctl
+repository, with one scia, one configuration, one state directory and no `lspctl` in `PATH`. Each renamed the same
+function, to a name of its own, and wrote a doc comment on it. One run, to see that it works, not to compare anything.
+
+| | Worktree a | Worktree b |
+|---|---|---|
+| Result | right, `cargo check --tests` passes | the same |
+| The other agent's name or comment in it | none | none |
+| Turns, seconds, cost | 9, 22 s, $0.13 | 9, 24 s, $0.13 |
+
+Each worktree had an Owner of its own. A preview made in b and applied from a was refused (`mutation_refused`, exit
+code 5), and nothing was written.
+
+## After the fixes and the simplification of 2026-12-25
+
+The same program on the commit before (`ab40dd8`) and after (`38782c6`) the changes found by the
+[CodeScout cases](reuse-codescout.md), in turn, two runs each. The load average was between 178 and 292 on 48 threads,
+from other work, so **the p95 of these runs prove nothing, and the budgets were not checked again**; they are not in
+`performance.json`.
+
+| | Before | After |
+|---|---|---|
+| Calls and bytes of `find`, `read`, `refs` and of `inspect`, both workspaces, both formats | | the same to the byte |
+| Peak memory of one command, MiB | 8.1 to 18.6 | 8.1 to 18.8 |
+| Median of the paired differences to lspctl, one equal call, ms | 1.1, -0.5 | -0.3, -0.2 |
+| The same for `refs` on the fixture, ms | 4.3, 2.5 | 3.2, 2.8 |
+| The same for an outline of 1000 symbols, ms | 2.6, 2.8 | 2.5, 2.8 |
+| Failures of parallel clients | 0 | 0 |
+
 ## Not run
 
 | | Why |
 |---|---|
-| Harder tasks, larger repositories, other models and agents | outside the agreed 45 runs |
-| The same tasks with no semantic tool, five runs each | the same; the trials above say that it is the next thing to measure |
+| Other models, agents and languages; lspctl and Serena on the large workspace | outside the agreed runs |
 | Memory and processor use during the agent runs | not recorded |
 
 The target of 20% less context than lspctl for find, read and refs is reached in bytes: 46 to 57% less as JSON, 81 to 91%

@@ -12,10 +12,11 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PositionEncoding {
-    Utf8,
-    Utf16,
+pub use lspctl::PositionEncoding;
+
+/// `sha256:` and 64 lowercase hex digits, as the backend writes them.
+pub fn digest(bytes: &[u8]) -> String {
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
 /// Zero-based, in the encoding the server negotiated.
@@ -90,7 +91,7 @@ impl Snapshot {
     }
 
     pub fn from_text(text: String) -> Self {
-        let digest = format!("sha256:{}", hex::encode(Sha256::digest(text.as_bytes())));
+        let digest = digest(text.as_bytes());
         let line_starts = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(at, _)| at + 1))
             .collect();
@@ -105,7 +106,7 @@ impl Snapshot {
         &self.text
     }
 
-    /// `sha256:` and 64 lowercase hex digits over the raw bytes, a BOM included.
+    /// Over the raw bytes, a BOM included.
     pub fn digest(&self) -> &str {
         &self.digest
     }
