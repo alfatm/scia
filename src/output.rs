@@ -340,10 +340,13 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
     let kept = if success.result.get("target").is_some() {
         shrink_parts(&mut success, max_bytes, render)
     } else if let Some(Value::Array(groups)) = success.result.get("workspaces").cloned() {
-        shrink(group_sizes(&groups).iter().sum(), max_bytes, |count| {
+        // Each count in turn: a workspace that gets its last item back loses its marks, which may be longer.
+        let total: usize = group_sizes(&groups).iter().sum();
+        let mut counts = (1..=total).rev().map(|count| {
             success.result["workspaces"] = json!(share(&groups, count, "max_output_bytes"));
             render(&success)
-        })
+        });
+        counts.find(|text| text.len() <= max_bytes)
     } else if let Some(Value::Array(items)) = success.result.get("items").cloned() {
         shrink(items.len(), max_bytes, |count| {
             success.result["items"] = json!(items[..count]);
@@ -672,10 +675,15 @@ fn workspaces(text: &mut String, groups: &[Value]) {
             let error = &group["error"];
             let told = format!("! {}: {}", field(&error["code"]), field(&error["message"]));
             line(text, &told);
+            continue;
+        }
+        let cut = group["meta"]["truncated"] == true;
+        if cut && group["items"].as_array().is_none_or(Vec::is_empty) {
+            line(text, "! no symbols shown");
         } else {
             symbols(text, group);
-            meta_lines(text, &group["meta"]);
         }
+        meta_lines(text, &group["meta"]);
     }
 }
 
@@ -1117,6 +1125,33 @@ mod tests {
                 assert_eq!(envelope["meta"]["truncationReason"], "max_output_bytes");
             }
         }
+    }
+
+    #[test]
+    fn an_answer_that_fits_is_found_although_more_items_may_be_shorter() {
+        let mut whole = success(groups(&[41, 1, 1, 1, 1, 1, 1, 1]));
+        whole.meta.truncate("max_output_bytes");
+        let whole_groups = whole.result["workspaces"].as_array().unwrap().clone();
+        let mut length = |count: usize| {
+            whole.result["workspaces"] = json!(share(&whole_groups, count, "max_output_bytes"));
+            success_compact(&whole).len()
+        };
+        let max = length(8);
+        assert!(length(7) > max);
+        let groups = success(groups(&[41, 1, 1, 1, 1, 1, 1, 1]));
+        let cut = Report::success(groups, Format::Compact, max);
+        assert_eq!((cut.exit, cut.text.len()), (0, max));
+    }
+
+    #[test]
+    fn compact_never_shows_a_workspace_that_was_cut_as_empty() {
+        let mut whole = success(groups(&[1, 2]));
+        let cut = share(whole.result["workspaces"].as_array().unwrap(), 1, "limit");
+        whole.result["workspaces"] = json!(cut);
+        let shown = success_compact(&whole);
+        assert!(
+            shown.contains("workspace /1\n! no symbols shown\n! partial\n! truncated: limit\n")
+        );
     }
 
     #[test]

@@ -842,14 +842,15 @@ fn a_workspace_that_fails_costs_no_other_its_answer() {
     let fixture = Fixture::new();
     let alpha = fixture.repository("alpha", 1);
     let beta = fixture.repository("beta", 2);
+    let hung = fixture.repository("hung", 2);
     let untrusted = fixture.repository("untrusted", 1);
     untrusted.put(".lspctl.toml", "version = 1\n[servers.rust]\nargs = []\n");
     let gone = fixture.path("trees/gone");
 
-    // The server of beta never answers; its Owner waits for it.
+    // Two servers never answer, as many as are asked at once.
     let waiting = fixture.path("waiting");
     let script = format!(
-        "#!/bin/sh\ncase \"$PWD\" in */beta) : > '{waiting}'; while [ -e '{waiting}' ]; do sleep 0.02; done;; esac\nexec '{server}' \"$@\"\n",
+        "#!/bin/sh\ncase \"$PWD\" in */beta|*/hung) : > '{waiting}'; while [ -e '{waiting}' ]; do sleep 0.02; done;; esac\nexec '{server}' \"$@\"\n",
         waiting = waiting.display(),
         server = rust_analyzer(),
     );
@@ -859,7 +860,7 @@ fn a_workspace_that_fails_costs_no_other_its_answer() {
     fixture.configure(&configuration(server.to_str().unwrap()));
     fixture.answers_from_its_own_files(&alpha);
 
-    let roots: [&Path; 4] = [&beta.root, &gone, &untrusted.root, &alpha.root];
+    let roots: [&Path; 5] = [&beta.root, &gone, &hung.root, &untrusted.root, &alpha.root];
     let find = |roots: &[&Path], more: &[&str]| {
         let find = [&["--timeout", "3s"], more].concat();
         fixture.scia(&alpha.root, &words(&find_in(CREATE, roots, &find)))
@@ -871,9 +872,10 @@ fn a_workspace_that_fails_costs_no_other_its_answer() {
     let failed = json!("failed");
     assert_eq!(failure(0), (&failed, &json!("timeout")), "{answer}");
     assert_eq!(failure(1), (&failed, &json!("workspace_not_found")));
-    assert_eq!(failure(2), (&failed, &json!("trust_required")));
-    assert_eq!(groups[3]["status"], "ok");
-    alpha.owns(&alone(&answer, 3));
+    assert_eq!(failure(2), (&failed, &json!("timeout")));
+    assert_eq!(failure(3), (&failed, &json!("trust_required")));
+    assert_eq!(groups[4]["status"], "ok");
+    alpha.owns(&alone(&answer, 4));
     assert_eq!(answer["meta"]["completeness"], "partial");
     assert_eq!(answer["meta"]["warnings"][0]["code"], "workspaces_failed");
     // No server was started without trust.
@@ -899,4 +901,29 @@ fn a_workspace_that_fails_costs_no_other_its_answer() {
     }
     find(&[&gone, &fixture.path("trees/other")], &[]).refused(2, "workspace_not_found");
     std::fs::remove_file(waiting).unwrap();
+}
+
+/// The backend waits for a stopped Owner without a limit, so only scia itself can end the question.
+#[test]
+fn an_owner_that_hangs_is_left_behind() {
+    let fixture = Fixture::new();
+    let alpha = fixture.repository("alpha", 1);
+    let beta = fixture.repository("beta", 2);
+    for project in [&alpha, &beta] {
+        fixture.answers_from_its_own_files(project);
+    }
+    let owners = fixture.owners_of(&beta.root);
+    let pid = owners[0]["ownerPid"].as_u64().unwrap().to_string();
+    let signal = |name: &str| {
+        let sent = Command::new("kill").args([name, &pid]).status();
+        assert!(sent.unwrap().success());
+    };
+    signal("-STOP");
+    let find = find_in(CREATE, &[&beta.root, &alpha.root], &["--timeout", "2s"]);
+    let find = fixture.scia(&alpha.root, &words(&find));
+    signal("-CONT");
+    let answer = find.ok();
+    let failed = &answer["result"]["workspaces"][0];
+    assert_eq!(failed["error"]["code"], "timeout", "{answer}");
+    alpha.owns(&alone(&answer, 1));
 }

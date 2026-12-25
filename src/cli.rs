@@ -466,8 +466,10 @@ fn refused_workspaces(cli: &Cli, arguments: &[OsString]) -> Option<String> {
     let written = arguments
         .iter()
         .take_while(|argument| *argument != "--")
-        .filter_map(|argument| argument.to_str())
-        .filter(|argument| *argument == "--workspace" || argument.starts_with("--workspace="))
+        .filter(|argument| {
+            let bytes = argument.as_encoded_bytes();
+            bytes == b"--workspace" || bytes.starts_with(b"--workspace=")
+        })
         .count();
     if written.max(given) <= 1 {
         return None;
@@ -652,7 +654,7 @@ mod tests {
         let split = [&["scia", "--workspace", "a", "find", "x"][..], &two[2..]].concat();
         let around = ["scia", "--workspace=a", "refs", "x", "--workspace=b"];
         for (words, reason) in [
-            (split, "same side"),
+            (split.clone(), "same side"),
             (around.to_vec(), "refs works in one workspace"),
             ([&["scia", "read", "x"], &two[..]].concat(), "read works"),
             ([&["scia", "apply", "x"], &two[..]].concat(), "apply works"),
@@ -663,6 +665,13 @@ mod tests {
             let refused = refusal(&words);
             assert_eq!(refused.exit, 2, "{words:?}");
             assert!(refused.text.contains(reason), "{}", refused.text);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let mut words: Vec<OsString> = split.iter().map(OsString::from).collect();
+            words.splice(1..3, [OsString::from_vec(b"--workspace=/x\xff".to_vec())]);
+            assert!(matches!(parse(&words), Parsed::Exit(refused) if refused.exit == 2));
         }
         // After `--` it is the pattern, not the option.
         let pattern = ["scia", "find", "--workspace=a", "--", "--workspace"];

@@ -260,7 +260,7 @@
     "foundWorkspace": {
       "type": "object",
       "properties": {
-        "workspace": {"type": "string", "description": "the canonical root; `file` in its items is relative to it"},
+        "workspace": {"type": "string", "description": "the canonical root, or the path as given when it cannot be opened; `file` in the items is relative to it"},
         "status": {"enum": ["ok", "partial", "failed"]},
         "items": {"type": "array", "items": {"$ref": "#/$defs/foundItem"}},
         "meta": {"$ref": "#/$defs/meta"},

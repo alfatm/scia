@@ -3,7 +3,6 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -110,42 +109,47 @@ fn ask(cli: &Cli) -> Vec<Asked> {
         asked.push(Asked { name, answer });
     }
 
-    let waiting = Arc::new(Mutex::new(waiting));
+    // An even part of the time for each: whoever takes longer keeps running, but no longer holds up the next.
+    let patience = cli.options.timeout / u32::try_from(asked.len()).unwrap_or(u32::MAX);
+    let end = deadline + GRACE;
+    let mut unanswered = waiting.len();
     let (sender, receiver) = mpsc::channel();
-    for _ in 0..AT_ONCE {
-        let (cli, waiting, sender) = (cli.clone(), Arc::clone(&waiting), sender.clone());
+    let start = |(at, root)| {
+        let (cli, sender) = (cli.clone(), sender.clone());
         // Not joined: the backend's read from a hung Owner has no time limit.
         std::thread::spawn(move || {
-            while let Some((at, root)) = next(&waiting) {
-                // The receiver is gone only after the answer was given without this one.
-                let _ = sender.send((at, ask_one(&cli, root, deadline)));
-            }
+            let answer = std::panic::catch_unwind(|| ask_one(cli, root, deadline));
+            // The receiver is gone only after the answer was given without this one.
+            let _ = sender.send((at, answer.unwrap_or_else(|_| Err(stopped()))));
         });
-    }
-    drop(sender);
-    let end = deadline + GRACE;
-    while let Ok((at, answer)) =
-        receiver.recv_timeout(end.saturating_duration_since(Instant::now()))
-    {
-        asked[at].answer = Some(answer);
+    };
+    waiting.drain(..AT_ONCE.min(waiting.len())).for_each(&start);
+    while unanswered > 0 && Instant::now() < end {
+        let left = end.saturating_duration_since(Instant::now());
+        let wait = if waiting.is_empty() {
+            left
+        } else {
+            left.min(patience)
+        };
+        let answered = receiver.recv_timeout(wait);
+        if let Ok((at, answer)) = answered {
+            asked[at].answer = Some(answer);
+            unanswered -= 1;
+        }
+        waiting.pop_front().into_iter().for_each(&start);
     }
     asked
 }
 
-fn next(waiting: &Mutex<VecDeque<(usize, PathBuf)>>) -> Option<(usize, PathBuf)> {
-    let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
-    waiting.pop_front()
+fn ask_one(mut cli: Cli, root: PathBuf, deadline: Instant) -> Answer {
+    cli.options.workspace = vec![root];
+    cli.options.timeout = deadline.saturating_duration_since(Instant::now());
+    in_one_workspace(&cli, &mut None)
 }
 
-fn ask_one(cli: &Cli, root: PathBuf, deadline: Instant) -> Answer {
-    let left = deadline.saturating_duration_since(Instant::now());
-    if left.is_zero() {
-        return Err(missing());
-    }
-    let mut cli = cli.clone();
-    cli.options.workspace = vec![root];
-    cli.options.timeout = left;
-    in_one_workspace(&cli, &mut None)
+fn stopped() -> Failure {
+    let message = "the question stopped without an answer";
+    Failure::new("internal_error", Exit::Internal, message)
 }
 
 fn missing() -> Failure {
