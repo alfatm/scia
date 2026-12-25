@@ -221,8 +221,8 @@ pub enum Command {
         /// Add the line of each use; `--format compact` always has it
         #[arg(long)]
         include_source: bool,
-        /// Only how many uses each file has, of all of them
-        #[arg(long, conflicts_with_all = ["limit", "group_by", "include_source"])]
+        /// Only how many uses each file has, of all of them whatever --limit says
+        #[arg(long, conflicts_with_all = ["group_by", "include_source"])]
         count: bool,
         /// List the symbol's own definition too
         #[arg(long)]

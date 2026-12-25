@@ -838,8 +838,9 @@ fn refs_can_be_counted_by_file() {
         ]})
     );
     assert_eq!(answer["meta"]["truncated"], false);
-    let listed = [&count[..], &["--limit", "1"]].concat();
-    fixture.scia(&listed).refused(2, "invalid_arguments");
+    // Agents give both, and a count needs no limit.
+    let limited = [&count[..], &["--limit", "1"]].concat();
+    assert_eq!(fixture.scia(&limited).ok()["result"], answer["result"]);
 }
 
 #[test]

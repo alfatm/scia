@@ -235,6 +235,37 @@ since in trials the agent found one and wrote a client for it. Neither side was 
   code, not where the build is slow, and not in a language without such checks.
 - Five runs, one model, one repository. The differences in the last two tasks are within what the runs vary among themselves.
 
+### The same tasks after the changes these runs led to
+
+The logs showed where the agents lost steps: a limit refused as too large, a name refused as ambiguous, uses counted by a
+script, lines fetched with `sed`, and the first two steps spent on reading the skill. 30 more runs on the same day, model,
+sources and prompts, with scia at `a1b7570`, at a load average of 20 to 140. "Skill" is as before; "block" is the text of
+`scia skill install` in the project's CLAUDE.md, with no skill and no word about scia in the prompt.
+
+| Task | | Right | Seconds | Tool calls | Input tokens | Cost |
+|---|---|---|---|---|---|---|
+| list the 147 uses | before | 5 of 5 | 65 (50 to 82) | 11 | 284 000 | $0.23 |
+| | skill | 5 of 5 | **30** (29 to 32) | 3 | 83 000 | **$0.08** |
+| | block | 5 of 5 | 33 (30 to 38) | 3 | 86 000 | $0.12 |
+| rename, 28 uses | before | 5 of 5 | 62 (49 to 94) | 7 | 207 000 | $0.16 |
+| | skill | 5 of 5 | 32 (29 to 41) | 5 | 125 000 | $0.07 |
+| | block | 5 of 5 | **29** (27 to 38) | 4 | **103 000** | $0.07 |
+| one more parameter, 50 callers | before | 5 of 5 | 64 (48 to 91) | 10 | 275 000 | $0.19 |
+| | skill | 5 of 5 | 44 (40 to 50) | 7 | 160 000 | $0.12 |
+| | block | 5 of 5 | 44 (39 to 51) | 7 | **154 000** | $0.12 |
+
+- **Input tokens fell by 40 to 70% and the cost by a third to two thirds.** The seconds are not comparable as strictly: the
+  machine was less busy.
+- **The block does as well as the skill, and needs no hint in the prompt.** It saves the step that loads the skill, and is
+  paid for in every session, also in one that never needs scia. The two cost the same but for the first task, where agents
+  with the block looked at the list before they counted.
+- Against the agent without scia, above, the rename is no longer a draw ($0.07 against $0.16), and the new parameter is one
+  now ($0.12 against $0.13). Those runs were not repeated.
+- **The changes were made for these three tasks**, so other tasks will gain less. `refs --count` nearly is the answer to the
+  first one.
+- The runs came before `--count` took a `--limit` beside it (2 of the 30 lost a step there), and before the texts told of
+  `--max-output-bytes`.
+
 ## One search in several projects
 
 Preliminary: 40 warm runs one after another on 2026-12-25, on a machine with a load average of 80, so only the comparison
