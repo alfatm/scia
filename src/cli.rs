@@ -1,6 +1,7 @@
 //! The command line.
 
 // What clap generates for `Command` holds the arguments of all commands at once, and runs once.
+#![allow(unknown_lints, reason = "the stable clippy does not have the next one")]
 #![allow(clippy::large_unopt_stack_frames)]
 
 use std::ffi::OsString;
