@@ -10,11 +10,11 @@ use crate::backend::{Gap, Session, SourceFile, malformed};
 use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
 use crate::output::{Exit, Failure};
+use crate::projects::{Searched, servers_for};
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     from_workspace_symbols, resolve,
 };
-use crate::text::PositionEncoding;
 
 /// How many files one command asks the server about when it searches the workspace.
 pub const MAX_FILES: usize = 20;
@@ -41,12 +41,33 @@ pub struct Search {
     /// The server or the backend held something back.
     pub cut: bool,
     pub gap: Option<Gap>,
-    pub encoding: PositionEncoding,
+    /// How many servers were asked.
+    pub servers: usize,
 }
 
 pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Failure> {
     session.look_for_idle()?;
-    let rust_analyzer = session.server_is_rust_analyzer()?;
+    let (servers, all) = servers_for(session, bare(name))?;
+    let mut search = Search {
+        candidates: Vec::new(),
+        external: 0,
+        cut: !all,
+        gap: None,
+        servers: servers.len(),
+    };
+    for server in &servers {
+        search_server(session, name, server, &mut search)?;
+    }
+    Ok(search)
+}
+
+fn search_server(
+    session: &mut Session,
+    name: &str,
+    server: &Searched,
+    search: &mut Search,
+) -> Result<(), Failure> {
+    let rust_analyzer = server.rust_analyzer;
     // rust-analyzer drops every `#`, so a raw identifier is asked for without its prefix. The `#` at the end makes it
     // return functions even when a type matches.
     let query = if rust_analyzer {
@@ -54,28 +75,32 @@ pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Fai
     } else {
         name.to_owned()
     };
-    let answer = session.query(|backend| backend.workspace_symbols(&query, SEARCH_LIMIT))?;
-    let found = from_workspace_symbols(&answer.result.result).map_err(|error| malformed(&error))?;
-    let cut = answer.result.page.is_some_and(|page| !page.complete)
+    let answer = session.query(|_| server.backend.workspace_symbols(&query, SEARCH_LIMIT))?;
+    let found = from_workspace_symbols(
+        &answer.result.result,
+        answer.result.evidence.position_encoding,
+    )
+    .map_err(|error| malformed(&error))?;
+    search.cut |= answer.result.page.is_some_and(|page| !page.complete)
         || (rust_analyzer && found.len() >= RUST_ANALYZER_LIMIT);
-    let total = found.len();
+    let routes = session.routes()?;
     let mut files: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut candidates = Vec::new();
     for candidate in found {
         let file = files
             .entry(candidate.uri.clone())
             .or_insert_with(|| inside(session, &candidate.uri));
-        if let Some(file) = file {
-            candidates.push((file.clone(), candidate));
+        let Some(file) = file else {
+            search.external += 1;
+            continue;
+        };
+        // The server that answers for the file lists it too, and by the path the file is then read with.
+        let own = routes.server_of(file).is_none_or(|own| own == server.name);
+        if own || !server.own_files {
+            search.candidates.push((file.clone(), candidate));
         }
     }
-    Ok(Search {
-        external: total - candidates.len(),
-        candidates,
-        cut,
-        gap: answer.gap,
-        encoding: answer.result.evidence.position_encoding,
-    })
+    search.gap = search.gap.take().or(answer.gap);
+    Ok(())
 }
 
 /// The file a location names, unless it is outside the workspace, through a symlink included. One that cannot be opened

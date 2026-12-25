@@ -20,6 +20,7 @@ pub mod edit;
 pub mod inspect;
 pub mod navigation;
 pub mod output;
+mod projects;
 pub mod resolve;
 pub mod schema;
 pub mod skill;

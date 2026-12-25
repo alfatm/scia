@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::backend::{Answer, Session, SourceFile, Text};
 use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
+use crate::projects::{self, PROJECTS_NOT_SEARCHED};
 use crate::resolve::{MAX_FILES, Target, inside, resolve_named};
 use crate::symbols::{Precision, Symbol};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
@@ -64,6 +65,41 @@ impl Occurrence {
         })
     }
 
+    /// Lets the server load the projects that may use the name. False when there are too many of them.
+    pub fn show_uses(&self, session: &mut Session) -> Result<bool, Failure> {
+        projects::show_uses(session, &self.file.file, self.name())
+    }
+
+    /// Warns of the files that hold the name in a language the server does not read, but for the known ones.
+    pub fn warn_of_others(
+        &self,
+        session: &mut Session,
+        known: &BTreeSet<String>,
+    ) -> Result<(), Failure> {
+        projects::warn_of_others(session, &self.file.file, self.name(), |file| {
+            known.contains(file)
+        })
+    }
+
+    /// The files of the workspace with a reference to it; none when the server has no such question.
+    pub fn files_that_use(&self, session: &mut Session) -> Result<BTreeSet<String>, Failure> {
+        let answer = self.ask(session, |backend, file, at| {
+            backend.references(file, at, false, PAGE)
+        });
+        let answer = match answer {
+            Err(failure) if failure.code == "capability_unavailable" => return Ok(BTreeSet::new()),
+            answer => answer?,
+        };
+        let spots = spots(session, &answer.result.result)?;
+        let inside = spots.into_iter().filter(|spot| !spot.external);
+        Ok(inside.map(|spot| spot.file).collect())
+    }
+
+    /// The word that is asked about; empty when the position is in none.
+    fn name(&self) -> &str {
+        word_at(&self.file.snapshot, self.at)
+    }
+
     pub fn ask(
         &self,
         session: &mut Session,
@@ -73,6 +109,23 @@ impl Occurrence {
         session.require_same_bytes(&self.file, &answer.result.evidence)?;
         Ok(answer)
     }
+}
+
+/// The word around the position; empty when it stands in none.
+fn word_at(snapshot: &Snapshot, at: SourcePosition) -> &str {
+    let (Ok(line), Ok(column)) = (usize::try_from(at.line), usize::try_from(at.column)) else {
+        return "";
+    };
+    let line = snapshot.text().split('\n').nth(line).unwrap_or_default();
+    let at = line.char_indices().nth(column);
+    let (before, after) = line.split_at(at.map_or(line.len(), |(byte, _)| byte));
+    let other =
+        |character: char| !(character.is_alphanumeric() || character == '_' || character == '$');
+    let start = before.rfind(other).map_or(0, |found| {
+        found + before[found..].chars().next().map_or(0, char::len_utf8)
+    });
+    let end = before.len() + after.find(other).unwrap_or(after.len());
+    &line[start..end]
 }
 
 /// The end of a line is a position too.
@@ -314,7 +367,8 @@ impl Items {
             if self.tried.contains(file) {
                 continue;
             }
-            if self.tried.len() == MAX_FILES {
+            // The Svelte server takes a second for each file.
+            if self.tried.len() == MAX_FILES || !session.has_time() {
                 all = false;
                 break;
             }
@@ -390,7 +444,7 @@ fn columns(
     encoding: PositionEncoding,
 ) -> Option<Range<usize>> {
     let name = snapshot.byte_range(spot.name, encoding)?;
-    let end = snapshot.byte_offset(spot.end, encoding)?;
+    let end = snapshot.end_offset(spot.end, encoding)?;
     let (_, column) = snapshot.scalar_position(name.start)?;
     let (end_line, end_column) = snapshot.scalar_position(end)?;
     item["column"] = json!(u64::from(column) + 1);
@@ -399,12 +453,30 @@ fn columns(
     Some(name)
 }
 
+pub fn implementations(session: &mut Session, place: &PlaceArgs) -> Result<(Value, Meta), Failure> {
+    let place = Occurrence::named(session, place)?;
+    let shown = place.show_uses(session)?;
+    let mut part = places(session, &place, lspctl::Backend::implementation)?;
+    if !shown {
+        part.lacks(PROJECTS_NOT_SEARCHED);
+    }
+    Ok(part.answer(session))
+}
+
 pub fn go_to(
     session: &mut Session,
     place: &PlaceArgs,
-    call: fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
+    call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
 ) -> Result<(Value, Meta), Failure> {
     let place = Occurrence::named(session, place)?;
+    Ok(places(session, &place, call)?.answer(session))
+}
+
+fn places(
+    session: &mut Session,
+    place: &Occurrence,
+    call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
+) -> Result<Part, Failure> {
     let answer = place.ask(session, call)?;
     let spots = spots(session, &answer.result.result)?;
     let mut items = Items::default();
@@ -421,7 +493,7 @@ pub fn go_to(
     let result = json!({"items": items.items});
     let mut part = Part::new(result, Completeness::Unknown, &answer);
     part.take_state(&items);
-    Ok(part.answer(session))
+    Ok(part)
 }
 
 pub fn hover(session: &mut Session, place: &PlaceArgs) -> Result<(Value, Meta), Failure> {
@@ -493,12 +565,17 @@ pub struct Refs {
 }
 
 pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result<Part, Failure> {
+    let shown = place.show_uses(session)?;
     let answer = place.ask(session, |backend, file, at| {
         backend.references(file, at, options.declaration, PAGE)
     })?;
     let mut spots = spots(session, &answer.result.result)?;
     let total = spots.len();
     let whole_page = answer.result.page.is_none_or(|page| page.complete);
+    if whole_page {
+        let known = spots.iter().map(|spot| spot.file.clone()).collect();
+        place.warn_of_others(session, &known)?;
+    }
     spots.truncate(options.limit);
 
     let mut items = Items::default();
@@ -527,7 +604,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         }
     }
 
-    let known = whole_page && answer.gap.is_none();
+    let known = whole_page && shown && answer.gap.is_none();
     let result = json!({"total": known.then_some(total), "items": items.items});
     let mut part = Part::new(result, Completeness::Unknown, &answer);
     part.take_state(&items);
@@ -536,6 +613,9 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
             format!("only the references in the first {MAX_FILES} files name their symbol");
         session.warn("grouping_limited", message);
         part.lacks("grouping_limited");
+    }
+    if !shown {
+        part.lacks(PROJECTS_NOT_SEARCHED);
     }
     if total > options.limit {
         part.truncated = Some("limit");
@@ -675,7 +755,7 @@ pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result
     } else if answer.result.page.is_some_and(|page| !page.complete) {
         part.truncated = Some("server_limit");
     }
-    let rust_analyzer = session.server_is_rust_analyzer()?;
+    let rust_analyzer = session.is_rust_analyzer(&evidence.server)?;
     if rust_analyzer {
         let message = "these are rust-analyzer's own checks; cargo check finds more";
         session.warn("native_diagnostics_only", message.to_owned());
@@ -819,6 +899,22 @@ fn freshness(state: Option<&DiagnosticState>, settled: bool, bytes: Bytes) -> &'
 mod tests {
     use super::*;
     use crate::symbols::SymbolKind;
+
+    #[test]
+    fn the_word_at_a_position_is_the_whole_name() {
+        let snapshot = Snapshot::from_text("\n  я.$make_2(x) ".to_owned());
+        for (column, word) in [
+            (2, "я"),
+            (3, "я"),
+            (4, "$make_2"),
+            (11, "$make_2"),
+            (14, ""),
+            (99, ""),
+        ] {
+            let at = SourcePosition { line: 1, column };
+            assert_eq!(word_at(&snapshot, at), word, "{column}");
+        }
+    }
 
     fn range(numbers: [u32; 4]) -> Value {
         let [line, character, end_line, end_character] = numbers;

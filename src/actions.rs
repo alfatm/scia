@@ -209,7 +209,7 @@ fn offered(session: &mut Session, place: &RangeArgs) -> Result<Offered, Failure>
         // A server need not look at `only`.
         actions.retain(|action| is_of_kind(action["kind"].as_str().unwrap_or_default(), kind));
     }
-    let rust_analyzer = session.server_is_rust_analyzer()?;
+    let rust_analyzer = session.is_rust_analyzer(&answer.result.evidence.server)?;
     Ok(Offered {
         file,
         actions,

@@ -124,6 +124,22 @@ impl Snapshot {
         Some(start + within)
     }
 
+    /// Where a range ends, for reading only: past the end of a line LSP means the end of that line. tsserver ends a file
+    /// it was shown twice there.
+    pub fn end_offset(&self, at: Position, encoding: PositionEncoding) -> Option<usize> {
+        let exact = self.byte_offset(at, encoding);
+        exact.or_else(|| {
+            let line = usize::try_from(at.line).ok()?;
+            let content = self.line_content(line)?;
+            let length = match encoding {
+                PositionEncoding::Utf8 => content.len(),
+                PositionEncoding::Utf16 => content.encode_utf16().count(),
+            };
+            let past = usize::try_from(at.character).ok()? > length;
+            past.then(|| self.line_starts[line] + content.len())
+        })
+    }
+
     /// Half-open byte range; `None` when either end is invalid or start > end.
     pub fn byte_range(&self, range: LspRange, encoding: PositionEncoding) -> Option<Range<usize>> {
         let start = self.byte_offset(range.start, encoding)?;
@@ -248,6 +264,16 @@ mod tests {
             assert_eq!(file.position(3, encoding), None);
             assert_eq!(file.byte_offset(at(1, 0), encoding), Some(4));
         }
+    }
+
+    #[test]
+    fn a_range_may_end_behind_its_line_but_not_inside_a_character() {
+        let file = snapshot("a🦀\r\nb");
+        for (character, end) in [(3, Some(5)), (4, Some(5)), (99, Some(5)), (2, None)] {
+            assert_eq!(file.end_offset(at(0, character), Utf16), end, "{character}");
+        }
+        assert_eq!(file.end_offset(at(1, 2), Utf8), Some(8));
+        assert_eq!(file.end_offset(at(2, 0), Utf8), None);
     }
 
     #[test]

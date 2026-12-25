@@ -206,6 +206,12 @@ impl Source<'_> {
                     name: name.to_owned(),
                 });
             }
+            let selection = if selection == range {
+                // The Svelte server gives the whole definition as the place of its name.
+                word_in(self.snapshot.text(), &range, name).unwrap_or(selection)
+            } else {
+                selection
+            };
             let start = own_start(self.snapshot.text(), range.start, selection.start);
             let range = start..range.end;
             let mut path = ancestors.to_vec();
@@ -265,6 +271,20 @@ impl Source<'_> {
     }
 }
 
+/// Where the word first stands in the range.
+fn word_in(text: &str, range: &Range<usize>, word: &str) -> Option<Range<usize>> {
+    let inside = text.get(range.clone())?;
+    let is_word = |character: char| character.is_alphanumeric() || "_$".contains(character);
+    let mut places = inside.match_indices(word).filter(|(at, _)| {
+        let before = inside[..*at].chars().next_back();
+        let after = inside[at + word.len()..].chars().next();
+        !word.is_empty() && ![before, after].into_iter().flatten().any(is_word)
+    });
+    let (at, _) = places.next()?;
+    let start = range.start + at;
+    Some(start..start + word.len())
+}
+
 /// Where the definition itself starts. rust-analyzer lets it start at a comment that ends the line of the code before
 /// it, `// metres` in `a: u32, // metres`; replacing that would drop the comment and join the lines.
 fn own_start(text: &str, start: usize, name: usize) -> usize {
@@ -304,10 +324,15 @@ pub struct WorkspaceCandidate {
     pub uri: String,
     /// A `WorkspaceSymbol` may carry only a uri.
     pub range: Option<LspRange>,
+    /// Of the range.
+    pub encoding: PositionEncoding,
 }
 
 /// Reads a `workspace/symbol` result: `SymbolInformation[]` or `WorkspaceSymbol[]`; null means none.
-pub fn from_workspace_symbols(result: &Value) -> Result<Vec<WorkspaceCandidate>, SymbolError> {
+pub fn from_workspace_symbols(
+    result: &Value,
+    encoding: PositionEncoding,
+) -> Result<Vec<WorkspaceCandidate>, SymbolError> {
     let candidate = |(index, item): (usize, &Value)| {
         let at = format!("$[{index}]");
         let (uri, range) = location(item, &at)?;
@@ -317,6 +342,7 @@ pub fn from_workspace_symbols(result: &Value) -> Result<Vec<WorkspaceCandidate>,
             kind: kind(item, &at)?,
             uri: uri.to_owned(),
             range,
+            encoding,
         })
     };
     items(result, "$")?
@@ -650,6 +676,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::text::PositionEncoding::Utf8;
 
     const URI: &str = "file:///w/src/lib.rs";
 
@@ -723,6 +750,28 @@ mod tests {
         assert_eq!(symbols[1].detail.as_deref(), Some("fn()"));
         assert_eq!(symbols[1].precision, Precision::Definition);
         assert_eq!((symbols[1].name(), symbols[1].depth()), ("b", 1));
+    }
+
+    #[test]
+    fn a_name_is_looked_for_where_the_server_gives_only_the_definition() {
+        // `[` is where the name is to be found.
+        for marked in [
+            "function [f(of) {}",
+            "$f = 1, [f = 2",
+            "// я\nlet [f = f;",
+            "[f",
+        ] {
+            let at = marked.find('[').unwrap();
+            let text = marked.replace('[', "");
+            assert_eq!(
+                word_in(&text, &(0..text.len()), "f"),
+                Some(at..at + 1),
+                "{marked}"
+            );
+        }
+        assert_eq!(word_in("of", &(0..2), "f"), None);
+        assert_eq!(word_in("f of", &(1..4), "f"), None);
+        assert_eq!(word_in("f", &(0..1), ""), None);
     }
 
     #[test]
@@ -877,10 +926,13 @@ mod tests {
 
     #[test]
     fn a_workspace_symbol_may_have_no_range_but_not_a_broken_one() {
-        let candidates = from_workspace_symbols(&json!([
-            {"name": "f", "kind": 12, "containerName": "m", "location": {"uri": URI}},
-            {"name": "g", "kind": 12, "location": {"uri": URI, "range": span(1, 2)}},
-        ]))
+        let candidates = from_workspace_symbols(
+            &json!([
+                {"name": "f", "kind": 12, "containerName": "m", "location": {"uri": URI}},
+                {"name": "g", "kind": 12, "location": {"uri": URI, "range": span(1, 2)}},
+            ]),
+            Utf8,
+        )
         .unwrap();
         assert_eq!(candidates[0].range, None);
         assert_eq!(candidates[0].container.as_deref(), Some("m"));
@@ -890,7 +942,8 @@ mod tests {
         );
         assert_eq!(
             from_workspace_symbols(
-                &json!([{"name": "f", "kind": 12, "location": {"uri": URI, "range": {}}}])
+                &json!([{"name": "f", "kind": 12, "location": {"uri": URI, "range": {}}}]),
+                Utf8
             ),
             Err(malformed("$[0].location.range.start.line"))
         );

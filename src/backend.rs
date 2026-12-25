@@ -1,16 +1,16 @@
 //! One command's access to the language server: the workspace, each file once, and read-only queries.
 
-use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use lspctl::{DocumentEvidence, Evidence, QueryResult, ServerStatus};
+use lspctl::{DocumentEvidence, Evidence, QueryResult, ServerStatus, SourcePosition};
 use serde_json::{Value, json};
 
 use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
+use crate::projects::{self, Routes};
 use crate::symbols::{Symbol, SymbolError, from_document_symbols};
 use crate::text::{Snapshot, SnapshotError};
 
@@ -38,7 +38,12 @@ pub struct Session {
     server: Option<String>,
     /// The Owner generation that answered last.
     generation: Option<String>,
-    server_is_rust_analyzer: OnceCell<bool>,
+    /// The one that the command line names.
+    chosen: Option<String>,
+    limit: Option<Duration>,
+    routes: Option<Rc<Routes>>,
+    /// By the name of the server.
+    rust_analyzers: BTreeMap<String, bool>,
     /// The Owner generations last seen without work an answer depends on, and whether the server itself said that it is
     /// done; `None` before the first look.
     idle: Option<BTreeMap<String, bool>>,
@@ -147,12 +152,53 @@ impl Session {
             warnings: Vec::new(),
             server: options.server.clone(),
             generation: None,
-            server_is_rust_analyzer: OnceCell::new(),
+            chosen: options.server.clone(),
+            limit,
+            routes: None,
+            rust_analyzers: BTreeMap::new(),
             idle: None,
             timings: Timings::default(),
             report_timings: options.timings,
             opened_at,
         })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The server that the command line names.
+    pub fn chosen_server(&self) -> Option<&str> {
+        self.chosen.as_deref()
+    }
+
+    /// The server that answers questions about the file.
+    pub fn server_for(&self, file: &str, routes: &Routes) -> Option<String> {
+        let server = self.chosen_server().or_else(|| routes.server_of(file));
+        server.map(str::to_owned)
+    }
+
+    /// Which server answers for which files, read once in a command.
+    pub fn routes(&mut self) -> Result<Rc<Routes>, Failure> {
+        if let Some(known) = &self.routes {
+            return Ok(Rc::clone(known));
+        }
+        let setup = self.backend.setup()?;
+        let routes = Rc::new(Routes::new(&setup.servers));
+        Ok(Rc::clone(self.routes.insert(routes)))
+    }
+
+    /// Asks this server, also about files that others answer for.
+    pub fn backend_of(&self, server: &str) -> Result<lspctl::Backend, Failure> {
+        Ok(lspctl::Backend::open(&self.root, Some(server), self.limit)?)
+    }
+
+    /// Opens a file with the server. One that it cannot take is left out: the question it was to help says what is
+    /// missing.
+    pub fn show(&mut self, backend: &lspctl::Backend, file: &str) {
+        // Any question does. The Svelte server answers one for symbols only after a second.
+        let start = SourcePosition { line: 0, column: 0 };
+        let _ = self.call(&|_| backend.hover(Path::new(file), start));
     }
 
     /// The canonical root, as answers and locators name it.
@@ -549,6 +595,8 @@ impl Session {
     pub fn start(&mut self) -> Result<Value, Failure> {
         // The first question of a cold server, because it can only be answered after the index was begun: right after
         // its start a server looks idle.
+        self.look_for_idle()?;
+        projects::show_any(self)?;
         let asked = self.query(|backend| backend.workspace_symbols("scia", 1));
         let unsupported = asked
             .as_ref()
@@ -566,15 +614,17 @@ impl Session {
         Ok(capabilities.result["providers"].take())
     }
 
-    /// Whether the rules measured on rust-analyzer apply to the server that answers workspace queries.
-    pub fn server_is_rust_analyzer(&mut self) -> Result<bool, Failure> {
-        if let Some(known) = self.server_is_rust_analyzer.get() {
+    /// Whether the rules measured on rust-analyzer apply to the server.
+    pub fn is_rust_analyzer(&mut self, server: &str) -> Result<bool, Failure> {
+        if let Some(known) = self.rust_analyzers.get(server) {
             return Ok(*known);
         }
-        let capabilities = self.call(&lspctl::Backend::capabilities)?;
+        let backend = self.backend_of(server)?;
+        let capabilities = self.call(&|_| backend.capabilities())?;
         let name = &capabilities.result["initializeResult"]["serverInfo"]["name"];
         let answer = name == "rust-analyzer";
-        Ok(*self.server_is_rust_analyzer.get_or_init(|| answer))
+        self.rust_analyzers.insert(server.to_owned(), answer);
+        Ok(answer)
     }
 }
 

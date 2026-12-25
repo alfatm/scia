@@ -15,6 +15,7 @@ use crate::backend::{Answer, Gap, Session, SourceFile};
 use crate::cli::{Command, EditArgs, PreviewCommand, ReceiptCommand, TextArgs};
 use crate::delete::delete;
 use crate::delta::Before;
+use crate::navigation::Occurrence;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
 use crate::resolve::{
     Target, inside, parse_selector, range_unknown, resolve_locator, resolve_target,
@@ -43,7 +44,7 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
         } => {
             let target = rename_target(session, names, file.as_deref(), *kind, locator.as_ref())?;
             completeness = Completeness::Unknown;
-            warnings.push(rename_scope(target.symbol.name()));
+            warnings.push(rename_scope(&target));
             rename(session, &target, names.last().map_or("", String::as_str))?
         }
         Command::Act { title, place } => {
@@ -339,9 +340,15 @@ fn rename_target(
     }
 }
 
-fn rename_scope(name: &str) -> Warning {
+fn rename_scope(target: &Target) -> Warning {
+    let missed = if target.file.file.ends_with(".rs") {
+        "code in macro bodies, behind an inactive cfg, in doc links and doctests, in strings, or in a file or target added since it started"
+    } else {
+        "strings, comments, untyped code, or a file of no project"
+    };
+    let name = target.symbol.name();
     let message = format!(
-        "the server renames only what it has loaded: not code in macro bodies, behind an inactive cfg, in doc links and doctests, in strings, or in a file or target added since it started; after the apply check with `rg -w {name}` and the project's build"
+        "the server renames only what it has loaded: not {missed}; after the apply check with `rg -w {name}` and the project's build"
     );
     Warning {
         code: "rename_scope",
@@ -364,6 +371,11 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
     let (line, column) = place.ok_or_else(|| range_unknown(&target.symbol))?;
     let at = SourcePosition { line, column };
     let file = Path::new(&source.file);
+    let occurrence = Occurrence::of(target)?;
+    let shown = occurrence.show_uses(session)?;
+    if !shown {
+        return Err(incomplete("more projects hold its name than are searched"));
+    }
 
     // First, because it waits for the index: before that the server knows nothing to rename.
     let references = session.query(|backend| backend.references(file, at, true, MAX_REFERENCES))?;
@@ -389,6 +401,7 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
             files.insert(file);
         }
     }
+    occurrence.warn_of_others(session, &files)?;
     let mut digests = BTreeMap::new();
     for file in files {
         let digest = if file == source.file {
