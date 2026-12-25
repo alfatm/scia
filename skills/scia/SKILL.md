@@ -27,7 +27,8 @@ scia apply prv_0123456789abcdef0123456789abcdef                       # … and 
 ```
 
 A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level of a file. You need not know its file.
-When several fit, the answer lists them: take one with `--file` or `--kind method`. No setup is needed: the first command
+When several fit, the answer lists them: take one with `--file`, `--kind` or a longer path, as
+the answer says. No setup is needed: the first command
 starts the server and waits for its index.
 
 ## When
@@ -49,8 +50,9 @@ starts the server and waits for its index.
 - One `inspect` answers what `find`, `read` and `refs` answer in three commands.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
 - The lines come with the uses: there is no need to open the files for them, nor to count them with a script.
-- Do not check a list or a rename with `rg`: what may be missing is told in the lines with `!`. `macro_bodies` names the
-  lines in macro bodies that hold the name; without it scia found none. Untold is only code behind an inactive `cfg`.
+- Do not check a list with `rg`: what may be missing is told in the lines with `!`. `macro_bodies` names the lines in macro
+  bodies that may use it. Untold is what the build leaves out or makes: code behind an inactive `cfg`, doctests, `quote!`.
+- The build checks a rename. Look once with `rg -w OLD_NAME`, after the `apply`, for comments, documentation and strings.
 - Look at the preview you were given and apply it; `scia preview show` only repeats it, for a rename with the lines around.
 - After an `apply` run the project's formatter and build once.
 

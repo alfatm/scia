@@ -352,7 +352,7 @@ fn rename_scope(target: &Target) -> Warning {
     };
     let name = target.symbol.name();
     let message = format!(
-        "the server renames only what it has loaded: not {missed}; after the apply check with `rg -w {name}` and the project's build"
+        "the server renames only what it has loaded: not {missed}; after the apply build the project, and look once with `rg -w {name}` for the rest"
     );
     Warning {
         code: "rename_scope",

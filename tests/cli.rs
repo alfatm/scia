@@ -572,6 +572,35 @@ fn a_name_among_more_than_the_server_lists_is_still_found() {
     error.refused(3, "symbol_not_found");
 }
 
+/// A rename takes the only hit for the one that is meant, so none may be left out.
+#[test]
+fn a_second_definition_is_never_overlooked_when_the_server_cuts_its_list() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let mut text = String::from("pub trait Make<T> {\n    fn create();\n}\npub struct Late;\n");
+        text.push_str("impl Late {\n    pub fn create() {}\n}\n");
+        for number in 0..200 {
+            text.push_str(&format!("pub fn create_{number}() {{}}\n"));
+        }
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+        let other = "impl Make<[u8; 32]> for Late {\n    fn create() {}\n}\npub struct Early;\nimpl Early {\n    pub fn create() {}\n}\n";
+        std::fs::write(
+            workspace.join("src/ignored.rs"),
+            format!("use crate::crlf::*;\n{other}"),
+        )
+        .unwrap();
+        std::fs::write(workspace.join(".gitignore"), "ignored.rs\n").unwrap();
+    });
+    let refused = fixture.scia(&["rename", "Late/create", "made"]);
+    let error = refused.refused(3, "ambiguous_symbol");
+    assert_eq!(error["data"]["candidates"].as_array().unwrap().len(), 2);
+
+    // The file belongs to no crate: that no use is known means nothing.
+    let unknown = fixture.scia(&["refs", "Early/create", "--count"]).ok();
+    assert_eq!(unknown["result"]["total"], Value::Null);
+    assert_eq!(unknown["meta"]["completeness"], "partial");
+    assert_eq!(unknown["meta"]["warnings"][0]["code"], "definition_unknown");
+}
+
 #[test]
 fn uses_in_macro_bodies_are_named() {
     let fixture = Fixture::cold_with(|workspace| {

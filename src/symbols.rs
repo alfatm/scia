@@ -498,7 +498,9 @@ impl Selector {
     /// The words of what the symbol stands in, such as its type.
     pub fn container_words(&self) -> impl Iterator<Item = &str> {
         let other = |character: char| !(character.is_alphanumeric() || character == '_');
+        // `extern "C"` is no name.
         let containers = self.segments.iter().rev().skip(1);
+        let containers = containers.filter(|name| !name.starts_with("extern "));
         let words = containers.flat_map(move |name| name.split(other));
         words.filter(|word| !word.is_empty() && *word != "impl")
     }
@@ -522,6 +524,11 @@ impl Selector {
             && ancestors
                 .all(|(segment, name)| segment == name || impl_target(name) == Some(segment))
     }
+}
+
+/// The type of a Rust impl block that implements no trait, by the block's name.
+pub fn own_type(name: &str) -> Option<&str> {
+    impl_target(name).filter(|_| impl_of_trait(name) == Some(false))
 }
 
 /// The implementing type's own name in a Rust impl block's name, `Foo` in `impl<T> fmt::Display for a::Foo<T>`. `None`

@@ -15,7 +15,8 @@ use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
 use crate::projects::{self, PROJECTS_NOT_SEARCHED, is_rust};
 use crate::resolve::{MAX_FILES, Target, inside, resolve_to_read};
-use crate::symbols::{Precision, Symbol, SymbolKind};
+use crate::rust_text::{self, Used};
+use crate::symbols::{Precision, Symbol, SymbolKind, own_type};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
 
 /// The backend's own largest page.
@@ -29,6 +30,7 @@ pub struct Occurrence {
     /// The symbol's path, when a symbol was named and not a position.
     pub path: Option<String>,
     kind: Option<SymbolKind>,
+    own_type: Option<String>,
 }
 
 impl Occurrence {
@@ -49,6 +51,7 @@ impl Occurrence {
             at,
             path: None,
             kind: None,
+            own_type: None,
         })
     }
 
@@ -78,11 +81,13 @@ impl Occurrence {
             .snapshot
             .scalar_position(name)
             .ok_or_else(|| malformed("a symbol's name"))?;
+        let container = target.symbol.path.iter().rev().nth(1);
         Ok(Self {
             file: Rc::clone(&target.file),
             at: SourcePosition { line, column },
             path: Some(target.symbol.qualified()),
             kind: Some(target.symbol.kind),
+            own_type: container.and_then(|name| own_type(name)).map(str::to_owned),
         })
     }
 
@@ -130,16 +135,23 @@ impl Occurrence {
 
     /// Names the lines in macro bodies that may use it: the server looks into none.
     pub fn warn_of_macro_bodies(&self, session: &mut Session) {
-        let name = self.name();
-        if is_rust(&self.file.file) && !name.is_empty() {
-            let members = [
-                SymbolKind::Method,
-                SymbolKind::Field,
-                SymbolKind::EnumMember,
-            ];
-            let member = self.kind.is_some_and(|kind| members.contains(&kind));
-            projects::warn_of_macro_bodies(session, name, member);
+        let used = Used {
+            name: self.name(),
+            kind: self.kind,
+            own_type: self.own_type.as_deref(),
+        };
+        if is_rust(&self.file.file) && !used.name.is_empty() {
+            rust_text::warn_of_macro_bodies(session, &used);
         }
+    }
+
+    /// Whether the server knows nothing of what stands here: then it does not list the definition among the references.
+    fn is_unknown(&self, session: &mut Session) -> Result<bool, Failure> {
+        let answer = self.ask(session, |backend, file, at| {
+            backend.references(file, at, true, PAGE)
+        })?;
+        let listed = spots(session, &answer.result.result)?;
+        Ok(listed.is_empty() && answer.gap.is_none())
     }
 
     /// The word that is asked about; empty when the position is in none.
@@ -644,11 +656,22 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         others: _,
     } = everywhere;
     let total = spots.len();
-    let known = whole_page && unsearched.is_none() && answer.gap.is_none();
+    let unknown = total == 0 && place.is_unknown(session)?;
+    if unknown {
+        let message = format!(
+            "the server knows of no use, but not of the definition either, so there may be some: {} is in no project that it has loaded, the code is switched off, as by `cfg`, or nothing is defined there",
+            place.file.file
+        );
+        session.warn("definition_unknown", message);
+    }
+    let known = !unknown && whole_page && unsearched.is_none() && answer.gap.is_none();
     let known = known.then_some(total);
     let lacks = |mut part: Part, cut: bool| {
         if unsearched.is_some() {
             part.lacks(PROJECTS_NOT_SEARCHED);
+        }
+        if unknown {
+            part.lacks("definition_unknown");
         }
         if cut {
             part.truncated = Some("limit");

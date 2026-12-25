@@ -1,0 +1,561 @@
+//! What the text of the Rust files says where rust-analyzer does not: which files may define a name that its cut list
+//! leaves out, and which lines in macro bodies may use one.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use crate::backend::Session;
+use crate::mentions::is_word;
+use crate::projects::MAX_READ;
+use crate::symbols::{Selector, SymbolKind};
+
+/// How many lines of macro bodies a warning names.
+const MAX_MACRO_LINES: usize = 10;
+
+/// The files that may define what the selector names; `None` when they are too many to read, or not all can be searched.
+/// It never leaves out a file that does define it, because the caller takes a single hit for the only one.
+/// rust-analyzer lists what stands in the text, so the names of what a symbol stands in are there too.
+pub fn files_defining(session: &Session, selector: &Selector) -> Option<Vec<String>> {
+    let name = selector.name();
+    let name = name.strip_prefix("r#").unwrap_or(name);
+    let mut defining = Vec::new();
+    for (file, text) in holding(session, name).ok()? {
+        let code = code(&text);
+        let heads = impl_heads(&code);
+        let held = selector
+            .container_words()
+            .all(|word| may_hold(&code, &heads, word));
+        if held && may_define(&code, name) {
+            defining.push(file);
+        }
+    }
+    (defining.len() <= MAX_READ).then_some(defining)
+}
+
+/// What is asked about, as far as it tells how it may be used.
+pub struct Used<'a> {
+    pub name: &'a str,
+    pub kind: Option<SymbolKind>,
+    /// The type, for what stands in an impl block of the type itself.
+    pub own_type: Option<&'a str>,
+}
+
+/// Warns of the lines in macro bodies that may use the name, where rust-analyzer sees no use: with them the caller needs
+/// no search of its own.
+pub fn warn_of_macro_bodies(session: &mut Session, used: &Used) {
+    let files = match holding(session, used.name) {
+        Ok(files) => files,
+        Err(reason) => {
+            let message = format!("the bodies of macros were not searched for the name: {reason}");
+            return session.warn("text_search_failed", message);
+        }
+    };
+    let mut places = Vec::new();
+    for (file, text) in files {
+        let lines = used.in_macro_bodies(&text);
+        places.extend(lines.into_iter().map(|line| format!("{file}:{line}")));
+    }
+    if places.is_empty() {
+        return;
+    }
+    let more = places.len().saturating_sub(MAX_MACRO_LINES);
+    places.truncate(MAX_MACRO_LINES);
+    let rest = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    let message = format!(
+        "{} also stands in macro bodies, where the server sees no use; look whether it is this one: {}{rest}",
+        used.name,
+        places.join(", ")
+    );
+    session.warn("macro_bodies", message);
+}
+
+/// The Rust files that hold the text, relative to the workspace, with their contents.
+fn holding(session: &Session, text: &str) -> Result<Vec<(String, String)>, String> {
+    let root = session.root();
+    let in_time = || {
+        let late = || "the time ran out; raise --timeout".to_owned();
+        session.has_time().then_some(()).ok_or_else(late)
+    };
+    let mut found = Vec::new();
+    for (path, shown) in sources(root, in_time)? {
+        in_time()?;
+        let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let contents = String::from_utf8_lossy(&bytes);
+        if contents.contains(text) {
+            let file = shown.strip_prefix(root).unwrap_or(&shown);
+            found.push((file.to_string_lossy().into_owned(), contents.into_owned()));
+        }
+    }
+    Ok(found)
+}
+
+/// The Rust files below `root` by their canonical paths, each with a path that leads to it. Links are followed, also out
+/// of the workspace. Hidden directories and cargo's `target` are left out.
+pub fn sources(
+    root: &Path,
+    in_time: impl Fn() -> Result<(), String>,
+) -> Result<BTreeMap<PathBuf, PathBuf>, String> {
+    let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
+    let mut found = BTreeMap::new();
+    let mut seen = BTreeSet::from([root.to_owned()]);
+    let mut directories = vec![root.to_owned()];
+    while let Some(directory) = directories.pop() {
+        in_time()?;
+        let entries = std::fs::read_dir(&directory).map_err(|error| failed(&directory, error))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| failed(&directory, error))?;
+            let path = entry.path();
+            let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
+            let rust = path.extension().is_some_and(|extension| extension == "rs");
+            let canonical = match path.canonicalize() {
+                Ok(canonical) => canonical,
+                // A link to nothing.
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => return Err(failed(&path, error)),
+            };
+            let directory = canonical.is_dir();
+            let built = path.join("CACHEDIR.TAG").is_file();
+            if directory && !hidden && !built {
+                let new = seen.insert(canonical);
+                if new {
+                    directories.push(path);
+                }
+            } else if !directory && rust {
+                found.entry(canonical).or_insert(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The text without its comments and what stands in strings: blanks are there instead, so that every byte keeps its place.
+fn code(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut blanked: Vec<Range<usize>> = Vec::new();
+    let find = |from: usize, end: &str| {
+        let found = bytes[from.min(bytes.len())..]
+            .windows(end.len())
+            .position(|window| window == end.as_bytes());
+        found.map_or(bytes.len(), |found| from + found)
+    };
+    let mut at = 0;
+    while at < bytes.len() {
+        let rest = &bytes[at..];
+        let start = at;
+        if rest.starts_with(b"//") {
+            at = find(at, "\n");
+            blanked.push(start..at);
+        } else if rest.starts_with(b"/*") {
+            at = comment_end(bytes, at);
+            blanked.push(start..at);
+        } else if rest[0] == b'"' {
+            at += 1;
+            while at < bytes.len() && bytes[at] != b'"' {
+                at += if bytes[at] == b'\\' { 2 } else { 1 };
+            }
+            at = at.min(bytes.len());
+            blanked.push(start + 1..at);
+            at += 1;
+        } else if rest.starts_with(b"'\\") {
+            // The escaped character may be a quote itself.
+            at = find(at + 3, "'");
+            blanked.push(start + 1..at);
+            at += 1;
+        } else if rest[0] == b'\'' {
+            // A character, or a lifetime.
+            let character = text[at + 1..].chars().next().map_or(0, char::len_utf8);
+            let quoted = bytes.get(at + 1 + character) == Some(&b'\'');
+            at += 1;
+            if quoted && character > 0 {
+                blanked.push(at..at + character);
+                at += character + 1;
+            }
+        } else if is_word_byte(rest[0]) {
+            let length = rest.iter().take_while(|byte| is_word_byte(**byte)).count();
+            at += length;
+            let hashes = bytes[at..].iter().take_while(|byte| **byte == b'#').count();
+            let raw = [&b"r"[..], b"br", b"cr"].contains(&&rest[..length]);
+            if raw && bytes.get(at + hashes) == Some(&b'"') {
+                let inside = at + hashes + 1;
+                let end = format!("\"{}", "#".repeat(hashes));
+                at = find(inside, &end);
+                blanked.push(inside..at);
+                at = (at + end.len()).min(bytes.len());
+            }
+        } else {
+            at += 1;
+        }
+    }
+    let mut code = String::with_capacity(text.len());
+    let mut done = 0;
+    for blank in blanked {
+        code.push_str(&text[done..blank.start]);
+        let ends = |byte: &u8| if *byte == b'\n' { '\n' } else { ' ' };
+        code.extend(bytes[blank.clone()].iter().map(ends));
+        done = blank.end;
+    }
+    code.push_str(&text[done..]);
+    code
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
+}
+
+/// The end of the block comment that starts at `at`; others may stand in it.
+fn comment_end(bytes: &[u8], at: usize) -> usize {
+    let mut at = at + 2;
+    let mut depth = 1;
+    while depth > 0 && at < bytes.len() {
+        let step = match bytes[at..].get(..2) {
+            Some(b"/*") => {
+                depth += 1;
+                2
+            }
+            Some(b"*/") => {
+                depth -= 1;
+                2
+            }
+            _ => 1,
+        };
+        at += step;
+    }
+    at
+}
+
+/// The places of the word in code, each with what stands before and after it.
+fn places<'a>(code: &'a str, word: &str) -> impl Iterator<Item = (usize, &'a str, &'a str)> {
+    let found = code.match_indices(word);
+    found.filter_map(move |(at, found)| {
+        let (before, after) = (&code[..at], &code[at + found.len()..]);
+        let whole = !before.ends_with(is_word) && !after.starts_with(is_word);
+        whole.then(|| (at, before.strip_suffix("r#").unwrap_or(before), after))
+    })
+}
+
+/// From each `impl` to the brace that opens its block, or to the end of what it stands in when it opens none.
+fn impl_heads(code: &str) -> Vec<Range<usize>> {
+    places(code, "impl")
+        .map(|(at, _, after)| {
+            let mut open = Vec::new();
+            let mut last = ' ';
+            let end = after.char_indices().find(|(_, character)| {
+                let inner = open.last().copied();
+                let ends = match character {
+                    '{' if inner.is_none() => true,
+                    '(' | '[' | '{' => {
+                        open.push(*character);
+                        false
+                    }
+                    '<' if inner != Some('{') => {
+                        open.push('<');
+                        false
+                    }
+                    // Not that of `->`, nor a comparison in `{ N > 1 }`.
+                    '>' if inner == Some('<') && !['-', '='].contains(&last) => {
+                        open.pop();
+                        false
+                    }
+                    ')' | ']' | '}' => open.pop().is_none(),
+                    _ => false,
+                };
+                last = *character;
+                ends
+            });
+            at..end.map_or(code.len(), |(end, _)| code.len() - after.len() + end)
+        })
+        .collect()
+}
+
+/// What stands before the name of an item.
+const DEFINING: [&str; 11] = [
+    "const", "enum", "fn", "macro", "mod", "mut", "static", "struct", "trait", "type", "union",
+];
+
+/// Whether the name that follows is that of an item.
+fn names_an_item(before: &str) -> bool {
+    let before = before.trim_end();
+    if let Some(before) = before.strip_suffix('!') {
+        return last_word(before) == "macro_rules";
+    }
+    DEFINING.contains(&last_word(before))
+}
+
+/// The word that ends the text.
+fn last_word(text: &str) -> &str {
+    let text = text.trim_end();
+    let start = text.trim_end_matches(is_word).len();
+    &text[start..]
+}
+
+/// Whether something may stand in what the word names: an item of that name, or an impl block with the word in its head.
+fn may_hold(code: &str, heads: &[Range<usize>], word: &str) -> bool {
+    places(code, word)
+        .any(|(at, before, _)| heads.iter().any(|head| head.contains(&at)) || names_an_item(before))
+}
+
+/// Whether the code may define an item, a field or a variant of this name. It may say so of code that does not, never the
+/// other way round.
+fn may_define(code: &str, name: &str) -> bool {
+    places(code, name).any(|(_, before, after)| {
+        let (head, next) = (before.trim_end(), after.trim_start());
+        let begins = head.is_empty() || head.ends_with(['{', '(', ',', ']', ')', '}']);
+        let begins = begins || ["pub", "unsafe"].contains(&last_word(head));
+        let goes_on = next.is_empty() || next.starts_with([':', ',', '(', '{', '=', '}']);
+        names_an_item(before) || begins && goes_on && !next.starts_with("::")
+    })
+}
+
+/// The bodies of the macros that the code defines, with their arguments.
+fn macro_bodies(code: &str) -> Vec<Range<usize>> {
+    let by_rules = places(code, "macro_rules").map(|(at, _, after)| (at, after, false));
+    let by_keyword = places(code, "macro").map(|(at, _, after)| (at, after, true));
+    let mut bodies = Vec::new();
+    for (at, after, braces) in by_rules.chain(by_keyword) {
+        let mut depth = 0_usize;
+        let end = after.char_indices().find(|(_, character)| {
+            match character {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                _ => return false,
+            }
+            // `macro m($x) { … }` has its arguments in a pair of their own.
+            depth == 0 && (*character == '}' || !braces)
+        });
+        let end = end.map_or(code.len(), |(end, _)| code.len() - after.len() + end);
+        bodies.push(at..end);
+    }
+    bodies
+}
+
+impl Used<'_> {
+    /// The lines in macro bodies that may use it, with their numbers from 1.
+    fn in_macro_bodies(&self, text: &str) -> BTreeSet<usize> {
+        if !text.contains("macro") {
+            return BTreeSet::new();
+        }
+        let code = code(text);
+        let bodies = macro_bodies(&code);
+        let uses = places(&code, self.name).filter(|(at, before, after)| {
+            bodies.iter().any(|body| body.contains(at)) && self.may_be(before, after)
+        });
+        uses.map(|(at, ..)| code[..at].matches('\n').count() + 1)
+            .collect()
+    }
+
+    /// Whether the name between the two may be the one asked about.
+    fn may_be(&self, before: &str, after: &str) -> bool {
+        let (head, next) = (before.trim_end(), after.trim_start());
+        // `$f`, and the kind of argument in `$x:f`.
+        let argument = head
+            .strip_suffix(':')
+            .is_some_and(|head| head.trim_end().trim_end_matches(is_word).ends_with('$'));
+        if before.ends_with('$') || argument {
+            return false;
+        }
+        let defined = last_word(head) == "fn";
+        let path = head.strip_suffix("::");
+        let reached = head.ends_with('.') || path.is_some_and(|path| self.may_reach(path));
+        match (self.kind, self.own_type) {
+            (Some(SymbolKind::Method), _) | (Some(SymbolKind::Function), Some(_)) => {
+                reached || defined
+            }
+            (Some(SymbolKind::Field), _) => {
+                let named = next.starts_with(':') && !next.starts_with("::");
+                let short = head.ends_with(['{', ',']) && next.starts_with([',', '}']);
+                head.ends_with('.') || named || short
+            }
+            _ => true,
+        }
+    }
+
+    /// Not through the name of another type, as in `Vec::new` when it is the `new` of `Stack`.
+    fn may_reach(&self, path: &str) -> bool {
+        let word = last_word(path);
+        let plain = word.starts_with(char::is_uppercase)
+            && !path.trim_end().trim_end_matches(is_word).ends_with('$');
+        let own = |own: &str| own == word || word == "Self";
+        !plain || self.own_type.is_none_or(own)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn built_and_hidden_sources_are_not_searched() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        for file in [
+            "src/a.rs",
+            "b.rs",
+            "b.txt",
+            ".git/c.rs",
+            "target/debug/d.rs",
+        ] {
+            let file = root.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        // Not even a tag in the root hides the project.
+        for directory in ["target", "."] {
+            std::fs::write(root.join(directory).join("CACHEDIR.TAG"), "").unwrap();
+        }
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::write(elsewhere.path().join("e.rs"), "").unwrap();
+        for (target, link) in [
+            (elsewhere.path(), "linked"),
+            (root, "src/loop"),
+            (Path::new("nowhere"), "dangling.rs"),
+        ] {
+            std::os::unix::fs::symlink(target, root.join(link)).unwrap();
+        }
+        let root = root.canonicalize().unwrap();
+        let found = sources(&root, || Ok(())).unwrap();
+        let expected = ["b.rs", "linked/e.rs", "src/a.rs"].map(|file| root.join(file));
+        let shown: BTreeSet<&PathBuf> = found.values().collect();
+        assert_eq!(shown, expected.iter().collect());
+        let late = || Err("late".to_owned());
+        assert_eq!(sources(&root, late).unwrap_err(), "late");
+    }
+
+    #[test]
+    fn comments_and_strings_are_blank_and_all_else_keeps_its_place() {
+        for (text, expected) in [
+            ("a // fn f\nb", "a        \nb"),
+            ("a /* x /* y */ z */ b", "a                   b"),
+            ("a \"/* \\\" \" b", "a \"      \" b"),
+            ("r#\"a \" b\"# c", "r#\"     \"# c"),
+            ("br\"\\\" c", "br\" \" c"),
+            ("'\"' f::<'a>('\\'', 'я')", "' ' f::<'a>('  ', '  ')"),
+            ("fn r#type() {}", "fn r#type() {}"),
+            ("a /* b", "a     "),
+            ("a \"b", "a \" "),
+        ] {
+            assert_eq!(code(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_definition_is_told_from_a_use() {
+        for text in [
+            "pub(crate) async fn f() {}",
+            "fn\n    f<T>() {}",
+            "fn /* a */ f() {}",
+            "fn // a\n f() {}",
+            "impl A {fn f() {}}",
+            "pub trait f {}",
+            "static mut f: u8 = 0;",
+            "macro_rules! f { () => {} }",
+            "macro_rules ! f { () => {} }",
+            "mod r#f;",
+            "struct A {\n    /// Its size\n    f: u8,\n}",
+            "struct A { a: u8, pub(in a::b) f: u8 }",
+            "struct A { pub f : u8, }",
+            "struct A { unsafe f: u8 }",
+            "struct A { #[x] f: u8 }",
+            "enum E { f }",
+            "enum E { A, f(u8), B }",
+            "enum E {\r\n    A, // one\r\n    f = 2,\r\n}",
+            "enum E { /* one */ f { a: u8 } }",
+        ] {
+            assert!(may_define(&code(text), "f"), "{text}");
+        }
+        for text in [
+            "a.f();",
+            "a::f(b);",
+            "use a::f;",
+            "let a = f(b);",
+            "return f;",
+            "fn off() {}",
+            "// fn f",
+            "\"fn f\"",
+            "f::a();",
+            "if !f {}",
+        ] {
+            assert!(!may_define(&code(text), "f"), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_a_symbol_may_stand_in_is_told_from_a_mention() {
+        let holds = |text: &str| {
+            let code = code(text);
+            may_hold(&code, &impl_heads(&code), "A")
+        };
+        for text in [
+            "struct A;",
+            "pub mod r#A {}",
+            "impl<T> A<T> {\n}",
+            "impl<\n    T,\n> B for a::A<T> {\n}",
+            "impl B<{ 1 }> for A {}",
+            "impl B<{\n    N > 1\n}> for A {}",
+            "impl B<[u8; 32]> for A {}",
+            "impl<const N: usize> B<fn([u8; N]) -> C<u8>> for A {}",
+            "impl B /* ; { */ for A {}",
+            "unsafe impl !Send for A {}",
+            "fn f(b: impl B) {}\nimpl A {}",
+        ] {
+            assert!(holds(text), "{text}");
+        }
+        for text in [
+            "use a::A;",
+            "impl B {\n    fn f(a: A) {}\n}",
+            "impl B for C {}\nlet a = A;",
+            "fn f(b: impl B) -> A {}",
+        ] {
+            assert!(!holds(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_use_in_a_macro_body_is_told_from_other_words() {
+        let source = "\
+x.f();
+macro_rules! one { ($x:expr) => { $x.f() } } // one
+x.f();
+#[macro_export] macro_rules! two { ($x:expr) => { $x.f() };
+($f:expr, $g:f) => {{
+    // x.f()
+    impl A for B { fn f() {} }
+    $f.g(f);
+    $x
+        . f();
+    A::f($x.off());
+};};
+    (f: $f:expr) => { C { f: $f } };
+    () => { C { f } }
+}
+x.f();
+pub macro three($x:expr) { $x.f() }
+macro_rules! four(($x:expr) => ($x.f()));
+x.f(); C { f: 1 };
+";
+        let lines = |kind, own_type| -> Vec<usize> {
+            let used = Used {
+                name: "f",
+                kind: Some(kind),
+                own_type,
+            };
+            used.in_macro_bodies(source).into_iter().collect()
+        };
+        assert_eq!(lines(SymbolKind::Method, None), [2, 4, 7, 10, 11, 17, 18]);
+        assert_eq!(
+            lines(SymbolKind::Function, Some("Other")),
+            [2, 4, 7, 10, 17, 18]
+        );
+        assert_eq!(lines(SymbolKind::Field, None), [2, 4, 10, 13, 14, 17, 18]);
+        assert_eq!(
+            lines(SymbolKind::Function, None),
+            [2, 4, 7, 8, 10, 11, 13, 14, 17, 18]
+        );
+    }
+}

@@ -11,9 +11,9 @@ use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
 use crate::output::{Exit, Failure};
 use crate::projects::{
-    PROJECTS_NOT_SEARCHED, Places, Servers, is_imported, places_to_look_in, rust_files_defining,
-    servers_for,
+    PROJECTS_NOT_SEARCHED, Places, Servers, is_imported, places_to_look_in, servers_for,
 };
+use crate::rust_text;
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     from_workspace_symbols, impl_of_trait, resolve,
@@ -200,7 +200,7 @@ impl Asked<'_> {
     fn defined(&self, session: &mut Session) -> Option<Vec<WorkspaceCandidate>> {
         let selector = self.selector?;
         let mut found = Vec::new();
-        for file in rust_files_defining(session, selector)? {
+        for file in rust_text::files_defining(session, selector)? {
             let file = session.file(&file).ok()?;
             let named = file.symbols.iter().any(|symbol| selector.matches(symbol));
             if named {

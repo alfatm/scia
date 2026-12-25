@@ -4,10 +4,8 @@
 //! things too, and of a file that two crates share it answers for one of them. So only what its own text shows to be out
 //! of reach is deleted, a search of all sources has to find its name nowhere else, and every doubt is a refusal.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io::ErrorKind;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lspctl::ExpectedTarget;
 use serde_json::{Value, json};
@@ -19,6 +17,7 @@ use crate::mentions::{Mentions, SHOWN, is_word};
 use crate::navigation::{self, Occurrence, Refs};
 use crate::output::{Exit, Failure, Warning};
 use crate::resolve::{Target, range_unknown, resolve_named};
+use crate::rust_text::sources;
 use crate::symbols::{Precision, Symbol, SymbolKind};
 
 /// The attributes that make nothing else use what they stand on.
@@ -366,45 +365,6 @@ fn nowhere_mentioned(session: &Session, target: &Target) -> Result<(), Failure> 
     Err(mentions.refusal(message))
 }
 
-/// The Rust files below `root` by their canonical paths, each with a path that leads to it. Links are followed, also out
-/// of the workspace. Hidden directories and cargo's `target` are left out.
-fn sources(
-    root: &Path,
-    in_time: impl Fn() -> Result<(), String>,
-) -> Result<BTreeMap<PathBuf, PathBuf>, String> {
-    let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
-    let mut found = BTreeMap::new();
-    let mut seen = BTreeSet::from([root.to_owned()]);
-    let mut directories = vec![root.to_owned()];
-    while let Some(directory) = directories.pop() {
-        in_time()?;
-        let entries = std::fs::read_dir(&directory).map_err(|error| failed(&directory, error))?;
-        for entry in entries {
-            let entry = entry.map_err(|error| failed(&directory, error))?;
-            let path = entry.path();
-            let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
-            let rust = path.extension().is_some_and(|extension| extension == "rs");
-            let canonical = match path.canonicalize() {
-                Ok(canonical) => canonical,
-                // A link to nothing.
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                Err(error) => return Err(failed(&path, error)),
-            };
-            let directory = canonical.is_dir();
-            let built = path.join("CACHEDIR.TAG").is_file();
-            if directory && !hidden && !built {
-                let new = seen.insert(canonical);
-                if new {
-                    directories.push(path);
-                }
-            } else if !directory && rust {
-                found.entry(canonical).or_insert(path);
-            }
-        }
-    }
-    Ok(found)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,43 +436,5 @@ mod tests {
         for shared in ["a; [f]\n", "[f] // about a\n", "[f] }\n"] {
             assert_eq!(without(shared), Err("shared_line"), "{shared:?}");
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn built_and_hidden_sources_are_not_searched() {
-        let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path();
-        for file in [
-            "src/a.rs",
-            "b.rs",
-            "b.txt",
-            ".git/c.rs",
-            "target/debug/d.rs",
-        ] {
-            let file = root.join(file);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, "").unwrap();
-        }
-        // Not even a tag in the root hides the project.
-        for directory in ["target", "."] {
-            std::fs::write(root.join(directory).join("CACHEDIR.TAG"), "").unwrap();
-        }
-        let elsewhere = tempfile::tempdir().unwrap();
-        std::fs::write(elsewhere.path().join("e.rs"), "").unwrap();
-        for (target, link) in [
-            (elsewhere.path(), "linked"),
-            (root, "src/loop"),
-            (Path::new("nowhere"), "dangling.rs"),
-        ] {
-            std::os::unix::fs::symlink(target, root.join(link)).unwrap();
-        }
-        let root = root.canonicalize().unwrap();
-        let found = sources(&root, || Ok(())).unwrap();
-        let expected = ["b.rs", "linked/e.rs", "src/a.rs"].map(|file| root.join(file));
-        let shown: BTreeSet<&PathBuf> = found.values().collect();
-        assert_eq!(shown, expected.iter().collect());
-        let late = || Err("late".to_owned());
-        assert_eq!(sources(&root, late).unwrap_err(), "late");
     }
 }
