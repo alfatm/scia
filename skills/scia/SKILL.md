@@ -51,7 +51,8 @@ starts the server and waits for its index.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
 - The lines come with the uses: there is no need to open the files for them, nor to count them with a script.
 - Do not check a list with `rg`: what may be missing is told in the lines with `!`. `macro_bodies` names the lines in macro
-  bodies that may use it. Untold is what the build leaves out or makes: code behind an inactive `cfg`, doctests, `quote!`.
+  bodies that may use it. Untold is what the build leaves out or makes: code behind an inactive `cfg`, doctests, `quote!`;
+  and in a macro body a type that another file gives another name.
 - The build checks a rename. Look once with `rg -w OLD_NAME`, after the `apply`, for comments, documentation and strings.
 - Look at the preview you were given and apply it; `scia preview show` only repeats it, for a rename with the lines around.
 - After an `apply` run the project's formatter and build once.

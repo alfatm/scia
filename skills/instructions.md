@@ -22,7 +22,8 @@ scia apply prv_…                                               # writes the pr
   `scia doctor --start --format compact` and do what it says.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
 - Do not check a list with `rg`: what may be missing is told in the lines with `!`, such as the lines in macro bodies that
-  may use the name. Untold is what the build leaves out or makes: code behind an inactive `cfg`, doctests, `quote!`.
+  may use the name. Untold is what the build leaves out or makes: code behind an inactive `cfg`, doctests, `quote!`;
+  and in a macro body a type that another file gives another name.
 - To change a signature, edit the definition and let the compiler list the calls to change: the build has the last word.
 - After an `apply` run the project's formatter and build; after a rename look once with `rg -w OLD_NAME` for comments and
   strings. Exit code 6: files may have been written, so do not repeat it,
