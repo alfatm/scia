@@ -32,7 +32,7 @@ run in turn, each first in every other pair, against one Owner and one language 
 |---|---|---|
 | One equal backend call, scia against lspctl: p95 at most 10 ms more | `outline` against `document-symbols`: 0.2 to 0.7 ms **less**; p95 of the paired differences 0.5 to 0.7 ms more | met |
 | An answer from 1000 symbols: p95 at most 5 ms | 1.4 to 2.5 ms as JSON, 1.0 to 2.0 ms compact | met |
-| An answer from 1000 references: p95 at most 5 ms | locations 2.8 to 3.7 ms, not proven; grouped with source 5.0 to 5.7 ms, see [below](#an-answer-from-1000-references) | **missed** |
+| An answer from 1000 references: p95 at most 5 ms | locations 2.8 to 3.7 ms, not proven; grouped with source 5.0 to 5.7 ms, see [below](#an-answer-from-1000-references) | **missed**; the owner accepted up to 6 ms for the grouped form |
 | Exact lookup in 10 000 symbols: p95 at most 1 ms | 0.08 to 0.16 ms for `Type/method`, 0.04 ms for a unique name | met |
 | Peak memory of scia, small answer: at most 24 MiB | 8.4 to 10.7 MiB for `find`, `read` and `refs` | met |
 | Peak memory of scia, bounded `inspect`: at most 64 MiB | 8.9 to 10.7 MiB with 20 references, 19 MiB with 1000 | met |
@@ -64,6 +64,10 @@ for a core.
 - On the wall a user meets more: `refs --limit 1000` took 23 to 32 ms (median of the pairs) longer than
   `lspctl references`. It asks for the symbols of the file as well, a call of about 21 ms here. The p95 is 60 to 116 ms
   apart, because some answers of the server, for either program, take about 65 ms longer than the others.
+
+**Accepted on 2026-12-25:** the budget of the grouped form is 6 ms. It matters only at `--limit 1000`, twenty times the
+default, and a millisecond is lost in the 20 ms and more that the server takes for such an answer. What it costs: nobody
+has profiled the rest, so a further growth would start from an unknown place.
 
 ## Where the time goes
 
@@ -201,6 +205,9 @@ Medians; the range is the fastest and the slowest of the five.
   with `grep`, `sed` and ordinary edits: all four were right, in 15 to 19 seconds. They are too few to rank, but nothing here
   shows that a semantic tool pays off on tasks of this size.
 - Five runs of three small tasks, one model and one crate are a first indication, not a statistic.
+- **The MVP rests on these three tasks**, as the owner decided on 2026-12-25. The specification also names the navigation of
+  traits, insertions, the refusal of a stale edit and a repair after a diagnostic; nothing here speaks for them, nor for the
+  memory and processor use of the agents.
 
 ## Agents with scia and without, on a large workspace
 

@@ -80,9 +80,10 @@ Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at
 | Required fixtures; writes only by the backend, with recovery; unsupported and blocked made plain | yes, but for the gaps in the table above |
 | Worktree isolation, trust, limits, warm reuse | yes: T12 to T15 and the measurements |
 | Cancellation | a time limit ends every command but `apply`. A signal to scia itself is tested for `apply` only |
-| Budgets checked | measured; **one is missed**, the building of an answer from 1000 references, and those that compare with Serena are met over all runs but not in each task ([performance.md](performance.md#agents-with-scia-lspctl-and-serena)) |
+| Budgets checked | measured; **one is missed**, the building of an answer from 1000 references, which the owner accepted, and those that compare with Serena are met over all runs but not in each task ([performance.md](performance.md#agents-with-scia-lspctl-and-serena)) |
 | `backend-contract.md`, `reuse-leta.md`, skills | present; the contract names the pinned commit |
-| Compatibility matrix | **missing** as a document. The contract has the pin, the server version and what the server cannot do; platforms other than Linux are in neither |
+| Compatibility matrix | [compatibility.md](compatibility.md) |
+| A status for every requirement, and a proof for what is built | [requirements.md](requirements.md) |
 | Licences, notices, licence audit, checksum | yes: the release script writes them, and refuses a crate with a licence it does not know |
 | Offline start with server and dependencies installed | commands here ran with cargo offline; the packed binary of an earlier commit found, read and edited in a network namespace with nothing but a loopback |
 | Nothing pushed or published without the owner | the owner allowed the push of the two branches |

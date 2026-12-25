@@ -1,0 +1,68 @@
+# Compatibility
+
+What scia 0.0.1 was tried with, and what nobody has tried. The state on 2026-12-25. "Not tried" is no "does not work",
+but nothing here vouches for it.
+
+## Platforms
+
+| Platform | State |
+|---|---|
+| Linux x86_64, glibc | tested: Ubuntu 26.04 in CI, CachyOS by hand and in the measurements. The release archive is built for it only, and needs `libgcc_s` and glibc |
+| Linux on other architectures, musl | not tried |
+| macOS, Windows | not tried with scia. The CI of the original lspctl covers them, that of the fork has not run |
+| A sandbox without a network | works, as long as the loopback interface is up: the client and the Owner talk over it. With it down, every query ends in `timeout`, which does not name the reason |
+| A workspace on a tmpfs | works, but rust-analyzer may miss changes to files that scia never opened ([acceptance](acceptance.md#files-changed-behind-the-servers-back)) |
+
+## Toolchains
+
+| Component | State |
+|---|---|
+| Building scia | stable in CI (1.101.0) and nightly 1.102.0 (2026-12-04). `rust-version` says 1.89, which no run checks |
+| lspctl | only the commit that `Cargo.toml` pins. An Owner of another build is refused with `backend_unavailable`, and never stopped |
+| A standalone `lspctl` beside scia | not needed. Its Owners are of another build, so one of them on the same workspace has to be stopped first |
+
+## Language servers
+
+| Server | State |
+|---|---|
+| rust-analyzer | tested: that of stable 1.101.0 in CI, 1.102.0-nightly (2026-12-04 and 2026-12-05) by hand. What it cannot do is in the [backend contract](backend-contract.md#measured) |
+| typescript-language-server, svelteserver | **not tried**: not installed where the tests ran |
+| Any other server that lspctl can start | not tried |
+
+What each command needs of a server; `scia doctor --start` lists the commands a server supports. Without it the command is
+refused with `capability_unavailable`, or marked `unsupported` as a part of `inspect`.
+
+| Command | Capabilities |
+|---|---|
+| `find` | workspace symbols; with `--file`, document symbols |
+| `outline`, `read`, `replace`, `insert` | document symbols with ranges. A server that gives only locations is good for `find`, and refused for the rest |
+| `refs` | document symbols, references |
+| `calls` | document symbols, call hierarchy |
+| `definition`, `declaration`, `type-definition`, `implementations`, `hover` | document symbols and the capability of that name |
+| `diagnostics` | pull diagnostics, or those the server publishes. `--all` needs workspace diagnostics, which rust-analyzer lacks |
+| `rename` | document symbols, references, rename |
+
+## Agents
+
+| Client | State |
+|---|---|
+| Claude Code 2.1.346 | tested with the skill, also two at once in two worktrees |
+| OpenCode | tested the same way, one run |
+| T3 Code | tested with an agent in a worktree of its own; it needs no change |
+| Pi and other clients | no skill target; the command line is the same |
+| MCP clients without a shell | not supported |
+
+## Serena
+
+Level A of the [specification](scia-spec.md), the same work by other commands, holds for finding, reading, references,
+definitions, implementations, hover, diagnostics, replacing, inserting and renaming in Rust. Levels B and C, its tool
+names and its answers, are not claimed.
+
+## Contract
+
+| Subject | Promise |
+|---|---|
+| JSON answers | `schemaVersion` 1, described by `scia schema`; every test checks its answers against it |
+| Compact answers | for reading, without a promise of format |
+| Exit codes | 0, 2, 3, 4, 5, 6, 8, listed by `scia schema` |
+| Before the first release | any of this may change, and state of an earlier build is not converted |
