@@ -109,6 +109,69 @@ Pinned Leta 0.13.0; source paths/functions, provenance и ограничения
 | L06 | S07 | Compact output, known/unknown total, no silent truncation |
 | L07–L11 | Later | Hierarchies, graph, file moves, server profiles — только при необходимости |
 
+### 5.2. CodeScout reuse (дополнительные regression cases)
+
+Задание, источник (CodeScout 0.15.0, commit `f7695708`, MIT) и acceptance — [интеграция CodeScout](scia-codescout-integration.md). Этапы, к которым привязаны C01–C07, завершены, поэтому сначала недостающий тест; код меняется только при воспроизведённом gap. Не gate для M0–M5. Итог по каждой задаче — в `docs/reuse-codescout.md`.
+
+Состояние на 25.12.2026 определено по именам тестов и [acceptance](acceptance.md); при выполнении задачи его проверить.
+
+| Check | Task | Уже есть в тестах | Проверить и при отсутствии добавить |
+|---|---|---|---|
+| C01 | S02 | Одинаковые имена, trait/inherent impl, ambiguity | Generic impl; устойчивость к порядку ответов LSP |
+| C02 | S02/S03, F02 | Location-only, Unicode/CRLF/EOF, stale locator, restart Owner | Отказ `read`/`replace`/`insert` для location-only символа через CLI (gap T02) |
+| C03 | S03 | Порядок ранжирования, фильтр kind, файлы вне workspace | Перестановка входа, limit до enrichment, timeout/unsupported ≠ пустой список |
+| C04 | S04 | Точные refs, группировка, cap 20 файлов | Счётчики на 100+ refs в одном файле: одно чтение, ≤1 documentSymbol |
+| C05 | S07 | Лимиты и честная truncation, single resolve в inspect | Части inspect `unsupported`/`stale`/`unavailable` (gap T15) |
+| C06 | F03, S05/S06 | Точные байты вокруг правки, multi-file rename, stale/foreign preview, прерванный apply | Generic/trait impl, соседние definitions, пересекающиеся edits, просроченный preview (gap T10), успешный rollback (gap T11) |
+| C07 | F02/F04, S01 | 1/4/8 клиентов, один Owner, отдельные worktrees | A меняет файл, B видит изменение; внешняя правка неоткрытого файла (gap T18: на tmpfs она теряется без предупреждения) |
+| C08/C09 | После MVP | — | Deferred: полнота references, call graph; нужны отдельное решение и согласование CLI |
+
+Выполнено 25.12.2026: C01–C07 закрыты тестами, найдены и исправлены три дефекта (C01, C05); таблица выше — состояние до работ, итог — в [reuse-codescout.md](reuse-codescout.md). C08/C09 deferred.
+
+### 5.3. Упрощение архитектуры (A01–A05)
+
+Задание и acceptance — [упрощение архитектуры](scia-architecture-simplification.md). Этапы завершены, поэтому массового рефакторинга нет: если код уже минимален, отсутствие diff — правильный результат. Не gate для M0–M5; CLI, scope и гарантии безопасности не меняются.
+
+Состояние на 25.12.2026 по коду SCIA и форка (`b357e43`):
+
+| Check | Task | Состояние | Осталось |
+|---|---|---|---|
+| A01 | F00/S01 | Один конкретный `Backend`, своих traits/DI/forwarding в SCIA нет, subprocess и stdout JSON нет | Library API форка собирает именованные CLI-опции (`--file`, `--line`) для общего dispatch, то есть синтетические argv. Оценить замену типами; если diff форка вырастет — оставить и записать причину |
+| A02 | F00/F02, S02/S03 | Второй синхронизации, persistent evidence и глобального snapshot нет; bytes сверяются с digest backend | Дубли: SHA-256 дважды в SCIA и ещё раз в форке; свой `PositionEncoding`; пересчёт UTF-16 в обе стороны. Сначала убрать дубли внутри SCIA, затем решить, отдаёт ли форк общие helpers |
+| A03 | F03, S05/S06 | Rename идёт через native операцию backend с expected targets; replace/insert — через один preview entrypoint с тем же guard | Ожидается already-covered; подтвердить T06/T07/T09–T12 |
+| A04 | F01/S04 | Navigation-команды — именованные методы поверх одного общего query; raw наружу не выдан | Ожидается already-covered; подтвердить T04 |
+| A05 | S02–S07 | Общие нормализация, resolver и snapshot; inspect делает один resolve | Ожидается already-covered; недостающие тесты — C01–C05 |
+
+Итог 25.12.2026 (таблица выше — состояние до работ):
+
+| Check | Статус | Что сделано |
+|---|---|---|
+| A01 | already-covered, замена опций типами — skipped | Публичный API типизирован, повторного разбора командной строки нет; причина — в [контракте](backend-contract.md#decisions). Diff форка: 0 |
+| A02 | simplified | В SCIA один digest и один `PositionEncoding` (тип форка), без преобразования между ними. Общие helpers форка не открыты: причина там же |
+| A03 | already-covered | Rename и replace/insert идут через `preview_edit`/`rename` форка с одним guard; T06/T07/T09–T12 |
+| A04 | already-covered | T04; лишних обработчиков нет |
+| A05 | already-covered | Один нормализатор и один resolver; число запросов и чтений проверяют тесты C03–C05 |
+
+Замеры до и после: [performance.md](performance.md#after-the-fixes-and-the-simplification-of-2026-12-25). Вызовы, байты и память не изменились; p95 на загруженной машине не перепроверен.
+
+### 5.4. Несколько проектов и worktrees (MP-F/MP-S/MP-P)
+
+Задание и acceptance — [multi-project](scia-multi-project.md). MP-F01–04 и MP-S01–04 относятся к завершённым этапам: сначала недостающий regression test, код — только при воспроизведённом gap. MP-P01–04 — P1 после MVP, не gate; новый CLI (`find` с повторным `--workspace`) требует отдельного согласования.
+
+Состояние на 25.12.2026 по коду, именам тестов и [acceptance](acceptance.md); при выполнении проверить:
+
+| Check | Уже есть | Проверить и при отсутствии добавить |
+|---|---|---|
+| MP-T01 · MP-F01/MP-S01 | Корень из вложенной папки и worktree; symlink даёт тот же корень (вручную); нет workspace → ошибка | Тест на symlink alias. Явный `--workspace` на подпапку берётся как корень без поиска `.git`: зафиксировать контрактом или предупреждением |
+| MP-T02 · MP-F02/MP-F04 | 1/4/8 клиентов, одновременный холодный старт, один Owner | Ожидается already-covered |
+| MP-T03 · MP-F02/MP-S02 | Разные worktrees получают разных Owners | Одинаковый символ в двух репозиториях и в worktree с другим содержимым: каждый ответ из своих файлов; другой config → другой Owner |
+| MP-T04 · MP-F02/F03, MP-S03 | Чужой preview, stale locator, symlink наружу | Locator другого workspace; rename с целью вне workspace |
+| MP-T05 · MP-F04 | Отказ и остановка одного Owner, idle shutdown | Падение одного Owner при активном запросе в другом; удалённый или перемещённый workspace |
+| MP-T06 · MP-S04/MP-F04 | Прогоны Claude Code в worktree, без lspctl в PATH | Два агента в двух worktrees одновременно; прогон внутри T3 Code |
+| MP-T07/T08 · MP-P01–04 | Повторный `--workspace` отклоняется до запроса | Deferred: P1 |
+
+Поиск корня остаётся в SCIA: library форка принимает только готовый путь, поэтому второго discovery нет. Выполнено 25.12.2026: MP-T01–T06 закрыты, исправлены два дефекта (SCIA и форк); таблица выше — состояние до работ, итог — в [acceptance](acceptance.md#several-projects-and-worktrees). Не проверены OpenCode в двух worktrees и прогон внутри T3 Code. MP-T07/T08 deferred.
+
 ## 6. Milestones
 
 | Milestone | Работы / gate |

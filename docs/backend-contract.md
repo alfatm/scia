@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `b357e430655d63c9c9161a6ad1938d8296e30aeb` (lspctl 0.1.5, as a library).
+Pinned revision: `d88ad2e4b41226ec652b0c9b8e6f2c11c78ebd6d` (lspctl 0.1.5, as a library).
 
 ## Relied on, not checked
 
@@ -51,9 +51,16 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 ## The state before a question
 
 An index finished between a question and its answer leaves `Evidence.progress` empty, although the answer was computed
-without that index. So scia also needs to know that the server was idle before it asked. The evidence of the last
-`documentSymbol` answer tells that for free. Only a command whose first question is `workspace/symbol` reads
-`sessions()` for it: one more round trip, which `meta.timings.backendCalls` counts.
+without that index. So scia also needs to know that the server was idle before it asked. A command whose answer depends on
+the index reads `sessions()` for it before its first call: one more round trip, which `meta.timings.backendCalls` counts.
+
+Idle once is not enough for a server that has just started: rust-analyzer pauses for up to 130 ms between the stages of
+loading a workspace, and what it answers then lacks everything, without a sign of it. A server that was not idle at that
+first look has to stay idle for half a second. The price is that half second on a cold or busy server, and in `outline`
+of a file without symbols; the alternative was an empty `refs` that reads as "no uses".
+
+Open: a command that takes its first look in such a pause of a server that another command has just started is still
+fooled. `sessions()` does not tell how long an Owner has been idle.
 
 ## Positions in files the server read by itself
 
@@ -65,6 +72,12 @@ A file that was never opened and changes, or is new, reaches the server only by 
 sends no file notifications (its decision 0003). On a tmpfs such as `/tmp` rust-analyzer does not watch `src/`, and its
 answers then miss the change without a sign of it. Scia cannot notice that either; `outline FILE` opens the file, which
 keeps it fresh from then on.
+
+## A workspace that was moved
+
+An Owner belongs to a directory, not only to its path: a project put where another one was before gets an Owner of its
+own. The Owner of the directory that was moved away stays until its idle time is over, and until then `sessions()` of
+the new project lists both.
 
 ## An Owner of another build
 
@@ -78,6 +91,10 @@ could also start an Owner, so `scia doctor` finds this problem with `--start` on
 | Exit codes differ from lspctl's | an agent decides by them what to do next: 3 is "name the symbol better", so blocked configuration and trust move to 5, and start failures and timeouts to 4. lspctl's own category and code stay in `error.backend` |
 | `capability_unavailable` keeps the backend's name | `inspect` gives the code as the reason of an `unsupported` part |
 | `refs`, `definition` and the like are never `complete`, and neither is `rename` | a server knows the code it has loaded, not every use there is |
+| The backend's `invalid_source_position` is `source_changed`, exit code 5 | scia sends only places it has just read in the file, so one that does not exist is gone because the file changed, and no mistake of the caller's |
+| A refusal is cut to `--max-output-bytes` too, in the middle of its longest messages, but for those of `recovery` | it may quote a server's message of any length; the words that settle an interrupted apply must reach the caller whole |
+| The library keeps the backend's own `ParsedInvocation` below its typed methods | it is a list of named values, not a command line that is parsed again, and configuration, trust, queries and mutations all take it. Types of its own would change them all, or add a second way in, and the fork would drift further from upstream for no caller's gain |
+| scia converts positions and hashes text itself, a few lines each | the backend's own are private, and look for the line from the start of the text for every position, where scia keeps an index of the lines; the digests are compared in every edit, so a difference refuses and never writes |
 | A backend `retry` of `unsafe` becomes `never` | scia's callers get three values, and an unsafe retry is not one to make unattended |
 | Backend `data` over 4 KiB loses the copies of the edit and the record, then the ends of its lists, then everything; `omittedBytes` counts what is gone | some failures carry the server's whole answer, but the files a refusal names must reach the caller |
 | An answer that names a preview or a receipt is never refused for its size | the refusal would hide a write that has happened |

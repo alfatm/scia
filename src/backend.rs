@@ -13,10 +13,14 @@ use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
 use crate::resolve::still_indexing;
 use crate::symbols::{Symbol, SymbolError, from_document_symbols};
-use crate::text::{PositionEncoding, Snapshot, SnapshotError};
+use crate::text::{Snapshot, SnapshotError};
 
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const POLL: Duration = Duration::from_millis(50);
+
+/// How many polls in a row have to show a server idle. While it loads a workspace rust-analyzer pauses for up to 130 ms
+/// between two stages, and an answer given then lacks everything.
+const SETTLED_POLLS: usize = 10;
 
 /// Kept back from the time limit when waiting for the index, for the answer itself.
 const RESERVE: Duration = Duration::from_secs(1);
@@ -31,9 +35,11 @@ pub struct Session {
     warnings: Vec<Warning>,
     /// The name of the server that answered last.
     server: Option<String>,
+    /// The Owner generation that answered last.
+    generation: Option<String>,
     server_is_rust_analyzer: OnceCell<bool>,
-    /// The Owner generations last seen without work an answer depends on.
-    idle: BTreeSet<String>,
+    /// The Owner generations last seen without work an answer depends on; `None` before the first look.
+    idle: Option<BTreeSet<String>>,
     timings: Timings,
     report_timings: bool,
     opened_at: Instant,
@@ -89,8 +95,9 @@ impl Session {
             files: BTreeMap::new(),
             warnings: Vec::new(),
             server: options.server.clone(),
+            generation: None,
             server_is_rust_analyzer: OnceCell::new(),
-            idle: BTreeSet::new(),
+            idle: None,
             timings: Timings::default(),
             report_timings: options.timings,
             opened_at,
@@ -287,7 +294,7 @@ impl Session {
         let mut answer = self.call(&ask)?;
         // rust-analyzer finds no symbols in any file while it loads the workspace, also when it loads it again.
         let mut idle_polls = 0;
-        while has_no_symbols(&answer) && idle_polls < 2 {
+        while has_no_symbols(&answer) && idle_polls < SETTLED_POLLS {
             if Instant::now() + RESERVE >= self.deadline {
                 return Err(still_indexing());
             }
@@ -301,11 +308,8 @@ impl Session {
             answer = self.call(&ask)?;
         }
         let evidence = answer.evidence;
-        if is_idle(&evidence.progress) {
-            self.idle.insert(evidence.owner_generation.clone());
-        } else {
-            self.idle.remove(&evidence.owner_generation);
-        }
+        // That it is idle now proves nothing: this call may have started it, and it may only pause.
+        self.stayed_idle(&evidence);
         let document = self.shown(&evidence, file).ok_or_else(|| {
             let message = format!("the backend gave no evidence for {file}");
             Failure::new("malformed_server_result", Exit::Internal, message)
@@ -317,7 +321,7 @@ impl Session {
             Err(error) => return Err(unsupported_file(file, &error)),
         };
         let uri = document.uri.clone();
-        let encoding = encoding(&evidence);
+        let encoding = evidence.position_encoding;
         let symbols = from_document_symbols(&answer.result, &uri, &snapshot, encoding)
             .map_err(|error| malformed(&error))?;
         Ok(Some(SourceFile {
@@ -336,8 +340,11 @@ impl Session {
     ) -> Result<Answer, Failure> {
         // The evidence tells the progress at the moment of the answer. An index finished between the question and that
         // moment answered an incomplete question, so the state before the question counts too.
-        if self.idle.is_empty() {
-            self.idle = self.idle_generations()?;
+        self.look_for_idle()?;
+        let busy = self.generation.clone().filter(|known| !self.is_idle(known));
+        if let Some(generation) = busy {
+            // When the time runs out here, it does so again below, where the answer gets its warning.
+            self.wait_for_index(&generation)?;
         }
         let mut result = self.call(&call)?;
         let mut indexed = self.stayed_idle(&result.evidence);
@@ -364,12 +371,28 @@ impl Session {
         })
     }
 
+    /// Looks which Owners are idle, once in a command: one that is not seen here has to settle. A command that depends on
+    /// the index looks before its first call, because that may start the server, and a server that has just started pauses.
+    pub fn look_for_idle(&mut self) -> Result<(), Failure> {
+        if self.idle.is_none() {
+            self.idle = Some(self.idle_generations()?);
+        }
+        Ok(())
+    }
+
+    fn is_idle(&self, generation: &str) -> bool {
+        let idle = self.idle.as_ref();
+        idle.is_some_and(|idle| idle.contains(generation))
+    }
+
     /// Whether the Owner was idle both before the question and when it answered.
     fn stayed_idle(&mut self, evidence: &Evidence) -> bool {
-        if !is_idle(&evidence.progress) {
-            self.idle.remove(&evidence.owner_generation);
+        if let Some(idle) = &mut self.idle
+            && !is_idle(&evidence.progress)
+        {
+            idle.remove(&evidence.owner_generation);
         }
-        self.idle.contains(&evidence.owner_generation)
+        self.is_idle(&evidence.owner_generation)
     }
 
     /// One call that makes a preview, writes, or reads the backend's records. It is never repeated: `call` can run only
@@ -388,8 +411,7 @@ impl Session {
             .map_err(|error| unsupported_file(file, &error))
     }
 
-    /// Returns once two polls in a row show the generation idle, since a server pauses between the stages of its
-    /// indexing; false when the time runs out first.
+    /// Returns once the generation has stayed idle for `SETTLED_POLLS`; false when the time runs out first.
     fn wait_for_index(&mut self, generation: &str) -> Result<bool, Failure> {
         let started = Instant::now();
         let settled = self.poll_until_idle(generation);
@@ -401,13 +423,14 @@ impl Session {
         let mut idle_polls = 0;
         while Instant::now() + RESERVE < self.deadline {
             std::thread::sleep(POLL);
-            self.idle = self.idle_generations()?;
-            idle_polls = if self.idle.contains(generation) {
+            let idle = self.idle_generations()?;
+            idle_polls = if idle.contains(generation) {
                 idle_polls + 1
             } else {
                 0
             };
-            if idle_polls == 2 {
+            self.idle = Some(idle);
+            if idle_polls == SETTLED_POLLS {
                 return Ok(true);
             }
         }
@@ -454,6 +477,7 @@ impl Session {
             Failure { retry, ..failure }
         })?;
         self.server = Some(answer.evidence.server.clone());
+        self.generation = Some(answer.evidence.owner_generation.clone());
         Ok(answer)
     }
 
@@ -531,13 +555,6 @@ fn is_transient(answer: &Result<QueryResult, lspctl::Failure>) -> bool {
 fn unsupported_file(file: &str, error: &SnapshotError) -> Failure {
     let message = format!("{file}: {error}");
     Failure::new("unsupported_file", Exit::Unavailable, message)
-}
-
-pub fn encoding(evidence: &Evidence) -> PositionEncoding {
-    match evidence.position_encoding {
-        lspctl::PositionEncoding::Utf8 => PositionEncoding::Utf8,
-        lspctl::PositionEncoding::Utf16 => PositionEncoding::Utf16,
-    }
 }
 
 pub fn malformed(error: &SymbolError) -> Failure {
@@ -676,7 +693,7 @@ mod tests {
         let idle = evidence(vec![], vec![]);
         let busy = evidence(vec![], vec![json!({"token": "rustAnalyzer/Indexing"})]);
         assert!(!session.stayed_idle(&idle));
-        session.idle.insert("gen_1".to_owned());
+        session.idle = Some(BTreeSet::from(["gen_1".to_owned()]));
         assert!(session.stayed_idle(&idle));
         assert!(!session.stayed_idle(&busy));
         // The index was finished between this question and its answer.

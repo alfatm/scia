@@ -10,7 +10,7 @@ use std::path::Path;
 use lspctl::{Evidence, ExpectedTarget, SourcePosition};
 use serde_json::{Value, json};
 
-use crate::backend::{Answer, Session, SourceFile, encoding};
+use crate::backend::{Answer, Session, SourceFile};
 use crate::cli::{Command, EditArgs, PreviewCommand, ReceiptCommand, TextArgs};
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
 use crate::resolve::{
@@ -279,8 +279,10 @@ fn with_line_ends(input: &str, line_end: &str) -> String {
 
 fn range_edit(file: &SourceFile, range: Range<usize>, new_text: String) -> Value {
     // A place that does not exist becomes null, which the backend refuses.
-    let position =
-        |byte| -> Option<Position> { file.snapshot.position(byte, encoding(&file.evidence)) };
+    let position = |byte| -> Option<Position> {
+        file.snapshot
+            .position(byte, file.evidence.position_encoding)
+    };
     json!({"documentChanges": [{
         "textDocument": {"uri": file.uri, "version": null},
         "edits": [{
@@ -425,7 +427,7 @@ fn prepare(session: &mut Session, target: &Target, at: SourcePosition) -> Result
     } else {
         let range = result.get("range").unwrap_or(result);
         let range: Option<LspRange> = serde_json::from_value(range.clone()).ok();
-        let encoding = encoding(&answer.result.evidence);
+        let encoding = answer.result.evidence.position_encoding;
         range.and_then(|range| source.snapshot.byte_range(range, encoding))
             == Some(symbol.selection.clone())
     };

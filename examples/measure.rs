@@ -31,7 +31,7 @@ mod linux {
     use std::sync::Barrier;
     use std::time::Instant;
 
-    use lspctl::{Evidence, PositionEncoding as BackendEncoding, SourcePosition};
+    use lspctl::{Evidence, SourcePosition};
     use scia::backend::{Session, SourceFile};
     use scia::cli::{Parsed, parse};
     use scia::commands::symbol_item;
@@ -1047,7 +1047,7 @@ mod linux {
             server: "rust".to_owned(),
             session_identity: String::new(),
             owner_generation: String::new(),
-            position_encoding: BackendEncoding::Utf8,
+            position_encoding: PositionEncoding::Utf8,
             documents: Vec::new(),
             progress: Vec::new(),
             refresh_failures: Vec::new(),

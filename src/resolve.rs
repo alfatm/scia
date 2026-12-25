@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
-use crate::backend::{Session, SourceFile, encoding, malformed};
+use crate::backend::{Session, SourceFile, malformed};
 use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
 use crate::output::{Exit, Failure};
@@ -45,6 +45,7 @@ pub struct Search {
 }
 
 pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Failure> {
+    session.look_for_idle()?;
     let rust_analyzer = session.server_is_rust_analyzer()?;
     // rust-analyzer drops every `#`, so a raw identifier is asked for without its prefix. The `#` at the end makes it
     // return functions even when a type matches.
@@ -73,7 +74,7 @@ pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Fai
         candidates,
         cut,
         indexed: answer.indexed,
-        encoding: encoding(&answer.result.evidence),
+        encoding: answer.result.evidence.position_encoding,
     })
 }
 
