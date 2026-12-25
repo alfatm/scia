@@ -277,10 +277,11 @@ impl Report {
 }
 
 /// The lists in the data of a refusal, each with the field that says it was cut.
-const FAILURE_LISTS: [(&str, &str); 3] = [
+const FAILURE_LISTS: [(&str, &str); 4] = [
     ("candidates", "candidatesTruncated"),
     ("uses", "usesTruncated"),
     ("mentions", "mentionsTruncated"),
+    ("files", "filesTruncated"),
 ];
 
 /// A server words its errors itself, at any length. The message of a pending recovery stays whole even over the limit:
@@ -1025,6 +1026,9 @@ fn failure_compact(failure: &Failure) -> String {
     for candidate in failure.data["candidates"].as_array().into_iter().flatten() {
         line(&mut text, &symbol_line(candidate, &Value::Null));
     }
+    for file in failure.data["files"].as_array().into_iter().flatten() {
+        line(&mut text, file.as_str().unwrap_or_default());
+    }
     for list in ["uses", "mentions"] {
         for item in failure.data[list].as_array().into_iter().flatten() {
             line(&mut text, &location_line(item));
@@ -1357,7 +1361,11 @@ mod tests {
     fn the_lists_of_a_failure_are_cut_too() {
         let mut failure = Failure::new("ambiguous_symbol", Exit::Resolution, "m");
         for (list, truncated) in FAILURE_LISTS {
-            failure.data = json!({list: items(100)["items"], truncated: false});
+            let mut entries = items(100)["items"].clone();
+            if list == "files" {
+                entries = json!(vec!["src/a.rs"; 200]);
+            }
+            failure.data = json!({list: entries, truncated: false});
             for format in [Format::Json, Format::Compact] {
                 let report = Report::failure(Some("read"), None, &failure, format, 1024);
                 assert!(report.text.len() <= 1024 && report.text.len() > 900);

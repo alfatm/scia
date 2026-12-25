@@ -4,6 +4,8 @@
 //! things too, and of a file that two crates share it answers for one of them. So only what its own text shows to be out
 //! of reach is deleted, a search of all sources has to find its name nowhere else, and every doubt is a refusal.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -171,11 +173,12 @@ fn out_of_reach(target: &Target) -> Option<String> {
         return Some("it holds other items, and these can matter without a use".to_owned());
     }
     let after_name = &file.snapshot.text()[symbol.selection.end..symbol.range.end];
-    let its_type = after_name.trim_start().strip_prefix(':');
-    if symbol.kind == SymbolKind::Constant
-        && its_type.is_some_and(|its_type| its_type.trim_start().starts_with("()"))
-    {
-        return Some("a constant without a value is there for the check in it".to_owned());
+    let its_type = after_name.split('=').next().unwrap_or_default();
+    let its_type: String = its_type.split_whitespace().collect();
+    if symbol.kind == SymbolKind::Constant && its_type.contains("()") {
+        return Some(
+            "its type holds `()`, so it may be there for the check in its value".to_owned(),
+        );
     }
     let ancestors: Vec<&Symbol> = file.symbols.iter().filter(around).collect();
     if ancestors.len() != symbol.depth() {
@@ -344,16 +347,18 @@ fn nowhere_mentioned(session: &Session, target: &Target) -> Result<(), Failure> 
     let name = name.strip_prefix("r#").unwrap_or(name);
     let mut total = 0;
     let mut shown = Vec::new();
-    for path in sources(root).map_err(unread)? {
-        let in_time = session.has_time();
-        if !in_time {
-            return Err(unread("the time ran out; raise --timeout".to_owned()));
-        }
+    let own_path = root.join(&target.file.file);
+    let in_time = || {
+        let late = || "the time ran out; raise --timeout".to_owned();
+        session.has_time().then_some(()).ok_or_else(late)
+    };
+    for (path, shown_path) in sources(root, in_time).map_err(unread)? {
+        in_time().map_err(unread)?;
         let bytes =
             std::fs::read(&path).map_err(|error| unread(format!("{}: {error}", path.display())))?;
         let text = String::from_utf8_lossy(&bytes);
-        let file = session.relative(&path)?;
-        let own = (file == target.file.file).then_some(&target.symbol.range);
+        let file = shown_path.strip_prefix(root).unwrap_or(&shown_path);
+        let own = (path == own_path).then_some(&target.symbol.range);
         let lines = mentions(&text, name, own);
         total += lines.len();
         let room = SHOWN - shown.len();
@@ -375,30 +380,42 @@ fn nowhere_mentioned(session: &Session, target: &Target) -> Result<(), Failure> 
     })
 }
 
-/// The Rust files below `root` in the order of their paths, without those in hidden directories and in cargo's `target`.
-fn sources(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut found = Vec::new();
+/// The Rust files below `root` by their canonical paths, each with a path that leads to it. Links are followed, also out
+/// of the workspace. Hidden directories and cargo's `target` are left out.
+fn sources(
+    root: &Path,
+    in_time: impl Fn() -> Result<(), String>,
+) -> Result<BTreeMap<PathBuf, PathBuf>, String> {
+    let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
+    let mut found = BTreeMap::new();
+    let mut seen = BTreeSet::from([root.to_owned()]);
     let mut directories = vec![root.to_owned()];
     while let Some(directory) = directories.pop() {
-        let failed = |error: std::io::Error| format!("{}: {error}", directory.display());
-        let built = directory.join("CACHEDIR.TAG").is_file();
-        if built {
-            continue;
-        }
-        for entry in std::fs::read_dir(&directory).map_err(failed)? {
-            let entry = entry.map_err(failed)?;
-            let kind = entry.file_type().map_err(failed)?;
+        in_time()?;
+        let entries = std::fs::read_dir(&directory).map_err(|error| failed(&directory, error))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| failed(&directory, error))?;
             let path = entry.path();
             let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
-            if kind.is_dir() && !hidden {
-                directories.push(path);
-            } else if kind.is_file() && path.extension().is_some_and(|extension| extension == "rs")
-            {
-                found.push(path);
+            let rust = path.extension().is_some_and(|extension| extension == "rs");
+            let canonical = match path.canonicalize() {
+                Ok(canonical) => canonical,
+                // A link to nothing.
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => return Err(failed(&path, error)),
+            };
+            let directory = canonical.is_dir();
+            let built = path.join("CACHEDIR.TAG").is_file();
+            if directory && !hidden && !built {
+                let new = seen.insert(canonical);
+                if new {
+                    directories.push(path);
+                }
+            } else if !directory && rust {
+                found.entry(canonical).or_insert(path);
             }
         }
     }
-    found.sort();
     Ok(found)
 }
 
@@ -512,6 +529,7 @@ mod tests {
         assert_eq!(numbers(None), [1, 2, 5, 6]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn built_and_hidden_sources_are_not_searched() {
         let temporary = tempfile::tempdir().unwrap();
@@ -527,8 +545,25 @@ mod tests {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, "").unwrap();
         }
-        std::fs::write(root.join("target/CACHEDIR.TAG"), "").unwrap();
-        let expected = ["b.rs", "src/a.rs"].map(|file| root.join(file));
-        assert_eq!(sources(root).unwrap(), expected);
+        // Not even a tag in the root hides the project.
+        for directory in ["target", "."] {
+            std::fs::write(root.join(directory).join("CACHEDIR.TAG"), "").unwrap();
+        }
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::write(elsewhere.path().join("e.rs"), "").unwrap();
+        for (target, link) in [
+            (elsewhere.path(), "linked"),
+            (root, "src/loop"),
+            (Path::new("nowhere"), "dangling.rs"),
+        ] {
+            std::os::unix::fs::symlink(target, root.join(link)).unwrap();
+        }
+        let root = root.canonicalize().unwrap();
+        let found = sources(&root, || Ok(())).unwrap();
+        let expected = ["b.rs", "linked/e.rs", "src/a.rs"].map(|file| root.join(file));
+        let shown: BTreeSet<&PathBuf> = found.values().collect();
+        assert_eq!(shown, expected.iter().collect());
+        let late = || Err("late".to_owned());
+        assert_eq!(sources(&root, late).unwrap_err(), "late");
     }
 }

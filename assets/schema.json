@@ -75,6 +75,7 @@
                   "description": "the lines of the workspace's Rust files that hold the name"
                 },
                 "mentionsTruncated": {"type": "boolean"},
+                "filesTruncated": {"type": "boolean"},
                 "reason": {"type": "string"},
                 "mismatch": {"type": "string"},
                 "delivery": {"type": "string"},

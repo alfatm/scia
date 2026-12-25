@@ -3,6 +3,7 @@
 //! The list and the choice are two commands, and the server keeps nothing between them, so an action is chosen by its
 //! title from a new list. Only its edit is used, and only in the file it was asked about.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::Path;
@@ -28,22 +29,45 @@ struct Offered {
     answer: Answer,
     /// Whether the server was told what it found wrong in the range.
     diagnosed: bool,
+    rust_analyzer: bool,
+}
+
+const RUNS_A_COMMAND: &str = "it runs a command of the server's own";
+
+/// rust-analyzer computes its own edits only when they are resolved. The compiler's it keeps from the last
+/// `cargo check` as they were, and lspctl tells it of no save that would start another.
+const FROM_CARGO_CHECK: &str =
+    "it comes from an earlier cargo check, and the file may have changed since";
+
+impl Offered {
+    fn is_cut(&self) -> bool {
+        let page = self.answer.result.page;
+        page.is_some_and(|page| !page.complete)
+    }
+
+    /// Why an action cannot be done, as far as the list tells.
+    fn unavailable<'a>(&self, action: &'a Value) -> Option<&'a str> {
+        if let Some(reason) = disabled(action) {
+            return Some(reason);
+        }
+        // An LSP `Command` stands in the list like an action.
+        if action["command"].is_string() {
+            return Some(RUNS_A_COMMAND);
+        }
+        (self.rust_analyzer && !action["edit"].is_null()).then_some(FROM_CARGO_CHECK)
+    }
 }
 
 pub fn list(session: &mut Session, place: &RangeArgs) -> Result<Part, Failure> {
     let offered = offered(session, place)?;
+    let shown = |action| shown(action, offered.unavailable(action));
     let items: Vec<Value> = offered.actions.iter().map(shown).collect();
     let result = json!({"file": offered.file.file, "items": items});
     let mut part = Part::new(result, Completeness::Complete, &offered.answer);
     if !offered.diagnosed {
         part.lacks("diagnostics_unknown");
     }
-    if offered
-        .answer
-        .result
-        .page
-        .is_some_and(|page| !page.complete)
-    {
+    if offered.is_cut() {
         part.truncated = Some("server_limit");
     }
     Ok(part)
@@ -54,19 +78,32 @@ pub fn choose(
     session: &mut Session,
     title: &str,
     place: &RangeArgs,
-) -> Result<(Value, Option<Warning>), Failure> {
+) -> Result<(Value, Vec<Warning>), Failure> {
     let offered = offered(session, place)?;
     if let Some(gap) = &offered.answer.gap {
         return Err(gap.refusal());
     }
-    let named = |action: &&Value| action["title"] == title;
+    if offered.is_cut() {
+        let message =
+            "the server offers too many actions to tell them apart; narrow them with --kind";
+        return Err(Failure::new("ambiguous_action", Exit::Resolution, message));
+    }
+    // The compact form shows a title of several lines as one.
+    let wanted = one_line(title);
+    let named = |action: &&Value| {
+        let title = action["title"].as_str().map(one_line);
+        title.as_ref() == Some(&wanted)
+    };
     let chosen: Vec<&Value> = offered.actions.iter().filter(named).collect();
     let action = match chosen[..] {
         [action] => action,
         [] => {
-            let message = format!(
+            let mut message = format!(
                 "the server offers no {title:?} there; `scia actions` with the same place lists what it offers"
             );
+            if !offered.diagnosed {
+                message.push_str("; its diagnostics could not be read, and fixes may be missing");
+            }
             return Err(Failure::new("action_not_found", Exit::Resolution, message));
         }
         _ => {
@@ -77,11 +114,8 @@ pub fn choose(
             return Err(Failure::new("ambiguous_action", Exit::Resolution, message));
         }
     };
-    if let Some(reason) = disabled(action) {
-        return Err(refused(title, &format!("the server says: {reason}")));
-    }
-    if is_command(action) {
-        return Err(refused(title, "it runs a command of the server's own"));
+    if let Some(reason) = offered.unavailable(action) {
+        return Err(refused(title, reason));
     }
 
     let file = &offered.file;
@@ -94,11 +128,14 @@ pub fn choose(
     } else {
         (action, &offered.answer.result.evidence)
     };
+    if let Some(reason) = disabled(action) {
+        return Err(refused(title, reason));
+    }
     let edit = &action["edit"];
     let runs = !action["command"].is_null();
     if edit.is_null() {
         let reason = if runs {
-            "it runs a command of the server's own"
+            RUNS_A_COMMAND
         } else {
             "the server gives no edit for it"
         };
@@ -116,19 +153,37 @@ pub fn choose(
             ..refused(title, reason)
         });
     }
+    if file.snapshot.text().starts_with('\u{feff}') && begins_the_file(edit) {
+        let reason = "the file begins with a byte order mark, and the edit would go before it";
+        return Err(refused(title, reason));
+    }
     let expected = [ExpectedTarget {
         path: file.file.clone().into(),
         digest: file.snapshot.digest().to_owned(),
     }];
     let preview = session.once(|backend| backend.preview_edit(edit, evidence, &expected));
     let result = created(session, preview.map_err(advised)?.as_ref())?;
-    let warning = runs.then(|| Warning {
-        code: "command_not_run",
-        message:
-            "the server would also run a command of its own after this edit, which scia does not do"
-                .to_owned(),
-    });
-    Ok((result, warning))
+    let mut warnings = Vec::new();
+    if runs {
+        let message = "the server would also run a command of its own after this edit, which scia does not do";
+        warnings.push(Warning {
+            code: "command_not_run",
+            message: message.to_owned(),
+        });
+    }
+    let annotations = edit["changeAnnotations"].as_object().into_iter().flatten();
+    let doubtful: Vec<&str> = annotations
+        .filter(|(_, annotation)| annotation["needsConfirmation"] == true)
+        .map(|(_, annotation)| annotation["label"].as_str().unwrap_or("no reason given"))
+        .collect();
+    if !doubtful.is_empty() {
+        let doubtful = doubtful.join("; ");
+        warnings.push(Warning {
+            code: "needs_confirmation",
+            message: format!("the server asks for a look at this edit first: {doubtful}"),
+        });
+    }
+    Ok((result, warnings))
 }
 
 fn offered(session: &mut Session, place: &RangeArgs) -> Result<Offered, Failure> {
@@ -154,19 +209,38 @@ fn offered(session: &mut Session, place: &RangeArgs) -> Result<Offered, Failure>
         // A server need not look at `only`.
         actions.retain(|action| is_of_kind(action["kind"].as_str().unwrap_or_default(), kind));
     }
+    let rust_analyzer = session.server_is_rust_analyzer()?;
     Ok(Offered {
         file,
         actions,
         answer,
         diagnosed,
+        rust_analyzer,
     })
+}
+
+/// Where the text begins, also inside an earlier match: `1 + 1` stands in `1 + 1 + 1` twice.
+fn places(source: &str, text: &str) -> Vec<usize> {
+    let starts = source.char_indices().map(|(at, _)| at);
+    starts
+        .filter(|at| source[*at..].starts_with(text))
+        .collect()
+}
+
+fn one_line(title: &str) -> String {
+    title.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The bytes the caller means.
 fn range(file: &SourceFile, place: &RangeArgs) -> Result<Range<usize>, Failure> {
     let source = file.snapshot.text();
     if let Some(text) = &place.text {
-        let places: Vec<usize> = source.match_indices(text).map(|(at, _)| at).collect();
+        let text = if source.contains("\r\n") {
+            Cow::Owned(text.replace("\r\n", "\n").replace('\n', "\r\n"))
+        } else {
+            Cow::Borrowed(text.as_str())
+        };
+        let places = places(source, &text);
         return match places[..] {
             [at] => Ok(at..at + text.len()),
             [] => {
@@ -218,13 +292,16 @@ fn range(file: &SourceFile, place: &RangeArgs) -> Result<Range<usize>, Failure> 
 fn positions(file: &SourceFile, range: &Range<usize>) -> Result<Range<SourcePosition>, Failure> {
     let position = |byte| -> Result<SourcePosition, Failure> {
         let place = file.snapshot.scalar_position(byte);
-        let (line, column) = place.ok_or_else(|| malformed("a position"))?;
+        let (line, column) = place.ok_or_else(|| {
+            let message = "the place begins or ends inside a line end";
+            Failure::new("invalid_position", Exit::Input, message)
+        })?;
         Ok(SourcePosition { line, column })
     };
     Ok(position(range.start)?..position(range.end)?)
 }
 
-fn shown(action: &Value) -> Value {
+fn shown(action: &Value, unavailable: Option<&str>) -> Value {
     let mut item = json!({"title": action["title"]});
     if action["kind"].is_string() {
         item["kind"] = action["kind"].clone();
@@ -232,11 +309,8 @@ fn shown(action: &Value) -> Value {
     if action["isPreferred"] == true {
         item["preferred"] = json!(true);
     }
-    let reason = disabled(action);
-    let refusal =
-        reason.or_else(|| is_command(action).then_some("it runs a command of the server's own"));
-    if let Some(refusal) = refusal {
-        item["unavailable"] = json!(refusal);
+    if let Some(reason) = unavailable {
+        item["unavailable"] = json!(reason);
     }
     item
 }
@@ -246,11 +320,6 @@ fn disabled(action: &Value) -> Option<&str> {
         .get("disabled")
         .filter(|disabled| !disabled.is_null())?;
     Some(disabled["reason"].as_str().unwrap_or("it is disabled"))
-}
-
-/// An LSP `Command`, which stands in the list like an action and has nothing to resolve.
-fn is_command(action: &Value) -> bool {
-    action["command"].is_string()
 }
 
 /// Kinds are paths: `refactor` holds `refactor.extract`.
@@ -270,6 +339,19 @@ fn touched(edit: &Value) -> Result<BTreeSet<&str>, Failure> {
         }
     }
     Ok(files)
+}
+
+fn begins_the_file(edit: &Value) -> bool {
+    let changes = edit["changes"].as_object().into_iter().flatten();
+    let changes = changes.map(|(_, edits)| edits);
+    let documents = edit["documentChanges"].as_array().into_iter().flatten();
+    let mut edits = documents
+        .map(|document| &document["edits"])
+        .chain(changes)
+        .filter_map(Value::as_array)
+        .flatten();
+    let start = json!({"line": 0, "character": 0});
+    edits.any(|edit| edit["range"]["start"] == start)
 }
 
 fn refused(title: &str, reason: &str) -> Failure {
@@ -297,6 +379,13 @@ mod tests {
         ] {
             assert_eq!(is_of_kind(kind, wanted), expected, "{kind} {wanted}");
         }
+    }
+
+    #[test]
+    fn matches_that_overlap_are_two_places() {
+        assert_eq!(places("1 + 1 + 1", "1 + 1"), [0, 4]);
+        assert_eq!(places("я🦀я", "🦀"), [2]);
+        assert_eq!(places("a", "ab"), [0; 0]);
     }
 
     #[test]

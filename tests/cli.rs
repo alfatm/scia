@@ -1484,7 +1484,8 @@ impl Pair {
 trait Shape {
     fn area(&self);
 }
-const SIZE: () = assert!(true);
+const SIZE: ( ) = assert!(true);
+const LENGTH: [(); 0] = [(); 1 - 1];
 fn nests() {
     #[unsafe(no_mangle)]
     extern \"C\" fn plugin() {}
@@ -1540,7 +1541,8 @@ pub(crate) fn shared() {}
         ("Shape/area", own, "Shape needs it"),
         ("holder", own, "it holds other items"),
         ("nests", own, "it holds other items"),
-        ("SIZE", own, "a constant without a value"),
+        ("SIZE", own, "its type holds `()`"),
+        ("LENGTH", own, "its type holds `()`"),
         ("inner", own, "only functions"),
     ] {
         let error = delete(symbol, file).refused(5, "delete_refused");
@@ -1629,6 +1631,33 @@ fn an_offer_of_the_server_becomes_a_preview() {
     let inlined = fixture.text(own);
     assert!(inlined.contains("    sum() + words.len()\n"), "{inlined}");
     fixture.cargo("check");
+}
+
+#[test]
+fn a_fix_from_an_earlier_cargo_check_is_not_done() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let lib = workspace.join("src/lib.rs");
+        let text = std::fs::read_to_string(&lib).unwrap();
+        let own = "pub fn own() -> u32 {\n    let mut kept = 1;\n    kept\n}\n";
+        std::fs::write(lib, format!("{text}{own}")).unwrap();
+    });
+    let place = ["--file", "src/lib.rs", "--text", "mut kept"];
+    let list = [&["actions", "--kind", "quickfix"], &place[..]].concat();
+    // The server runs the check in the background when it starts.
+    let started = std::time::Instant::now();
+    let mut checked = Vec::new();
+    while checked.is_empty() && started.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let listed = fixture.scia(&list).ok();
+        let items = listed["result"]["items"].as_array().unwrap();
+        let late = items.iter().filter(|item| !item["unavailable"].is_null());
+        checked = late.cloned().collect();
+    }
+    let title = checked[0]["title"].as_str().unwrap();
+    let act = [&["act", title], &place[..]].concat();
+    let error = fixture.scia(&act).refused(5, "action_refused");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("earlier cargo check"), "{message}");
 }
 
 #[test]

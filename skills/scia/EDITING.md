@@ -54,7 +54,7 @@ right above it.
 - `still_used`: `uses` lists where, also in tests. Change those first, or leave the code.
 - `still_mentioned`: the server knows of no use, but the name stands on the lines under `mentions`. It does not see macro
   bodies, code behind an inactive `cfg`, names in strings such as `#[serde(default = "name")]`, and every use of a file
-  that two crates share, such as `tests/common/mod.rs`. Look at each line (`mentionsTruncated`: `rg -w NAME` has the
+  that two crates share, such as `tests/common/mod.rs`. Hidden directories and files other than `.rs` are not searched. Look at each line (`mentionsTruncated`: `rg -w NAME` has the
   rest). Only when none means this definition, run it again with `--mentions-checked`.
 - `delete_refused`: something out of sight may use it, and the message says what. When you know that nothing does, use an
   ordinary edit.
@@ -75,7 +75,9 @@ missing import, a `match` with missing arms, an extraction or an inlining; type 
 - The place is `--text`, code that stands in the file once, for an extraction; or `--position`, for a fix the `line` and
   `column` of its diagnostic, for an inlining the name.
 - The server picks new names itself, such as `fun_name`: rename afterwards.
-- `action_refused`: it changes other files, or runs a command inside the server. Use an ordinary edit.
+- `action_refused`: it changes other files, runs a command inside the server, or is a fix from an earlier `cargo check`
+  (`unavailable` in the list says so before). Use an ordinary edit.
+- `needs_confirmation`: the server itself doubts the edit. Read the diff twice.
 
 ## Look, then apply
 

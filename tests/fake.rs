@@ -1130,6 +1130,8 @@ fn an_action_is_done_only_when_all_it_does_is_shown() {
         .as_array_mut()
         .unwrap()
         .push(json!({"kind": "create", "uri": fake.uri("src/new.rs")}));
+    let mut asks = edit(LIB);
+    asks["changeAnnotations"] = json!({"1": {"label": "sure?", "needsConfirmation": true}});
     let command = json!({"title": "c", "command": "server.does"});
     let offers = json!([
         {"title": "ready", "kind": "quickfix", "isPreferred": true, "edit": edit(LIB)},
@@ -1137,6 +1139,7 @@ fn an_action_is_done_only_when_all_it_does_is_shown() {
         {"title": "twice", "kind": "refactor"},
         {"title": "twice", "kind": "refactor.extract"},
         {"title": "off", "disabled": {"reason": "not here"}},
+        {"title": "two\nlines \n", "edit": asks},
         {"title": "both", "edit": both},
         {"title": "creates", "edit": creates},
         {"title": "more", "edit": edit(LIB), "command": command},
@@ -1157,6 +1160,7 @@ fn an_action_is_done_only_when_all_it_does_is_shown() {
             {"title": "twice", "kind": "refactor"},
             {"title": "twice", "kind": "refactor.extract"},
             {"title": "off", "unavailable": "not here"},
+            {"title": "two\nlines \n"},
             {"title": "both"},
             {"title": "creates"},
             {"title": "more"},
@@ -1193,6 +1197,8 @@ fn an_action_is_done_only_when_all_it_does_is_shown() {
 
     let previewed = act("more").ok();
     assert_eq!(previewed["meta"]["warnings"][0]["code"], "command_not_run");
+    let asking = act("two lines").ok();
+    assert_eq!(asking["meta"]["warnings"][0]["code"], "needs_confirmation");
     for title in ["ready", "later"] {
         let preview = act(title).ok();
         assert_eq!(
@@ -1214,9 +1220,49 @@ fn an_action_is_done_only_when_all_it_does_is_shown() {
     let listed = fake.scia(&[&["actions"], &place[..]].concat()).ok();
     assert_eq!(listed["meta"]["completeness"], "partial");
 
-    answers[RESOLVE] = json!({"result": {"title": "later", "command": command}});
+    let error = act("missing").refused(3, "action_not_found");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("fixes may be missing"), "{message}");
+
+    for resolved in [
+        json!({"title": "later", "command": command}),
+        json!({"title": "later", "edit": edit(LIB), "disabled": {"reason": "no more"}}),
+    ] {
+        answers[RESOLVE] = json!({"result": resolved});
+        fake.answers(&answers);
+        act("later").refused(5, "action_refused");
+    }
+
+    // The second of the two may be on the page that was not given.
+    let many: Vec<Value> = (0..1001)
+        .map(|at| json!({"title": at.to_string(), "edit": edit(LIB)}))
+        .collect();
+    answers[ACTIONS] = json!({"result": many});
     fake.answers(&answers);
-    act("later").refused(5, "action_refused");
+    act("7").refused(3, "ambiguous_action");
+}
+
+#[test]
+fn an_action_keeps_the_start_and_the_line_ends_of_a_file() {
+    let text = "\u{feff}fn itself() {\r\n    itself();\r\n}\r\n";
+    let mut fake = Fake::new(&[(LIB, text)]);
+    fake.capabilities["codeActionProvider"] = json!(true);
+    let edit = |line: u32| {
+        let start = json!({"line": line, "character": 0});
+        let edit = json!({"range": {"start": start, "end": start}, "newText": "// new\r\n"});
+        json!({"changes": {fake.uri(LIB): [edit]}})
+    };
+    fake.answers(&json!({
+        DIAGNOSTICS: reported(&[]),
+        ACTIONS: {"result": [
+            {"title": "first", "edit": edit(0)},
+            {"title": "second", "edit": edit(1)},
+        ]},
+    }));
+    let act = |title: &str, text: &str| fake.scia(&["act", title, "--file", LIB, "--text", text]);
+    act("first", "itself();\n}").refused(5, "action_refused");
+    act("second", "itself();\n}").ok();
+    act("second", "}\r").refused(2, "invalid_position");
 }
 
 /// Text of which JSON escapes nearly every character, and that is several bytes to one character elsewhere.
