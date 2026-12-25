@@ -156,8 +156,11 @@ impl Occurrence {
             vec![(self.file.file.clone(), self.at.line)]
         } else {
             let answer = self.ask(session, lspctl::Backend::definition)?;
-            let found = spots(session, &answer.result.result)?.into_iter();
-            found
+            let found = spots(session, &answer.result.result)?;
+            // A field in the short form is a variable too, and only the uses of one are listed.
+            let found = if found.len() == 1 { found } else { Vec::new() };
+            let places = found.into_iter();
+            places
                 .map(|spot| (spot.file, spot.name.start.line))
                 .collect()
         };

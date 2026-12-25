@@ -650,6 +650,8 @@ impl Pipe {
     #[cfg(not(unix))]
     fn open(&self) {}
 }
+macro_rules! count { () => { 0 }; ($h:tt $($t:tt)*) => { 1 + count!($($t)*) }; }
+fn counted() -> usize { count!(a b) }
 ";
         std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
         let near = "pub use crate::service::UserService as Near;\n";
@@ -697,6 +699,16 @@ impl Pipe {
         told.ends_with("src/crlf.rs:36  fn open(&self) {}"),
         "{told}"
     );
+
+    // The declaration of a module is no use, although the server names its file as the definition.
+    let module = ["refs", "--file", "src/crlf.rs", "--position", "4:12"];
+    let module = fixture.scia(&module).ok();
+    let warnings = module["meta"]["warnings"].to_string();
+    assert!(!warnings.contains("mod service"), "{warnings}");
+
+    // In its own definition.
+    let count = ["rename", "count", "cnt", "--file", "src/crlf.rs"];
+    fixture.scia(&count).refused(5, "still_mentioned");
 
     // Whatever it knows is no doubt.
     let known = fixture.scia(&["refs", "Repository/load"]).ok();

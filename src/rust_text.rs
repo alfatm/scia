@@ -50,7 +50,7 @@ pub struct Candidate {
     pub text: String,
     /// It stands in a macro, an example, or a file with a `cfg`, where the server may know nothing.
     pub doubtful: bool,
-    /// It names a function that is defined there.
+    /// It names an item that is defined there.
     pub defines: bool,
 }
 
@@ -99,13 +99,14 @@ fn in_lines(file: &str, text: &str, places: &[(usize, bool)]) -> Vec<Candidate> 
         while let Some((at, doubtful)) = places.next_if(|(at, _)| *at < end) {
             column += text[read..*at].chars().count();
             read = *at;
+            let before = &text[..*at];
             found.push(Candidate {
                 file: file.to_owned(),
                 line: number,
                 column: u32::try_from(column).unwrap_or(u32::MAX),
                 text: line.trim().chars().take(MAX_LINE_CHARACTERS).collect(),
                 doubtful: *doubtful,
-                defines: last_word(&text[..*at]) == "fn",
+                defines: names_an_item(before.strip_suffix("r#").unwrap_or(before)),
             });
         }
         start = end;
@@ -116,21 +117,26 @@ fn in_lines(file: &str, text: &str, places: &[(usize, bool)]) -> Vec<Candidate> 
 /// Two names of one type: `A` and `B` in `use a::A as B` and in `type B = a::A<C>`.
 fn renamed_types(text: &str) -> Vec<(&str, &str)> {
     let first = |text| words(text).next();
-    let imported = text.match_indices(" as ").filter_map(|(at, found)| {
-        let (before, after) = (last_word(&text[..at]), &text[at + found.len()..]);
-        Some((before, first(after)?))
-    });
-    let aliased = text.match_indices("type ").filter_map(|(at, found)| {
-        let statement = text[at + found.len()..].split([';', '{', '}']).next()?;
-        let (name, path) = statement.split_once('=')?;
-        let path = path.split('<').next()?;
-        Some((first(name)?, last_word(path)))
-    });
+    let in_import = |character| is_word(character) || " \r\n\t:{},#".contains(character);
+    let mut renamed = Vec::new();
+    for statement in text.split(';') {
+        let import = statement.rsplit_once("use ").map(|(_, import)| import);
+        // Not the prose of a comment before `<A as B>::new()`.
+        let import = import.filter(|import| import.chars().all(in_import));
+        for renaming in import.into_iter().flat_map(|import| import.split(',')) {
+            let names = renaming.split_once(" as ");
+            renamed.extend(names.and_then(|(name, other)| Some((last_word(name), first(other)?))));
+        }
+        for part in statement.split(['{', '}']) {
+            let alias = part.rsplit_once("type ").map(|(_, alias)| alias);
+            let alias = alias.and_then(|alias| alias.split_once('='));
+            let path = alias.and_then(|(name, path)| Some((first(name)?, path.split('<').next()?)));
+            renamed.extend(path.map(|(name, path)| (name, last_word(path))));
+        }
+    }
     let is_type = |name: &str| name.starts_with(char::is_uppercase);
-    let renamed = imported.chain(aliased);
+    renamed.retain(|(one, other)| is_type(one) && is_type(other));
     renamed
-        .filter(|(one, other)| is_type(one) && is_type(other))
-        .collect()
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -742,8 +748,12 @@ mod tests {
                 &[("Pile", "Stack")],
             ),
             (
-                "use a::Stack;\nfn f(b: Stack) -> B { type_of(b) as u32 }",
+                "use a::Stack;\n// use it\nfn f() -> u8 { <Stack as Default>::default() }",
                 &[],
+            ),
+            (
+                "fn f() { use a::{b::C as D,\n  E as F}; }",
+                &[("C", "D"), ("E", "F")],
             ),
             ("use a::Stack as _;", &[]),
         ] {

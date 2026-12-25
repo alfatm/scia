@@ -65,13 +65,12 @@ impl Unresolved {
             }
         };
         let is_listed: BTreeSet<_> = listed.spots.iter().map(at_spot).collect();
-        places.retain(|place| {
-            let defines = listed
-                .defined
-                .iter()
-                .any(|(file, line)| (file, *line) == (&place.file, place.line));
-            place.at() != itself && !defines && !is_listed.contains(&place.place())
-        });
+        places.retain(|place| place.at() != itself && !is_listed.contains(&place.place()));
+
+        let is_defined = |file: &str, line: u32| {
+            let mut defined = listed.defined.iter();
+            defined.any(|(defined, at)| (defined.as_str(), *at) == (file, line))
+        };
 
         // What the server leaves out: where it does not know the name, and where it does and has not listed it, as in a
         // file that belongs to two crates.
@@ -82,19 +81,15 @@ impl Unresolved {
             let mut out = Vec::new();
             for (index, answer) in wanted.iter().zip(answers) {
                 let found = spots(session, &answer)?;
-                let same = found.iter().any(|spot| {
-                    let place = (&spot.file, spot.name.start.line);
-                    listed
-                        .defined
-                        .iter()
-                        .any(|(file, line)| (file, *line) == place)
-                });
                 let place = &places[*index];
-                let on_line = is_listed.range((&*place.file, place.line, 0)..);
+                let on_line = is_listed.range((&*place.file, place.line, 0)..).next();
                 let on_line = on_line
-                    .take(1)
-                    .any(|(file, line, _)| (*file, *line) == (&place.file, place.line));
-                let unlisted = same && listed.whole && !place.defines && !on_line;
+                    .is_some_and(|(file, line, _)| (*file, *line) == (&place.file, place.line));
+                let shown = on_line || place.defines || is_defined(&place.file, place.line);
+                let same = found
+                    .iter()
+                    .any(|spot| is_defined(&spot.file, spot.name.start.line));
+                let unlisted = same && listed.whole && !shown;
                 if found.is_empty() || unlisted {
                     out.push(*index);
                 }
