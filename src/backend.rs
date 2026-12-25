@@ -1,26 +1,27 @@
 //! One command's access to the language server: the workspace, each file once, and read-only queries.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use lspctl::{DocumentEvidence, Evidence, QueryResult};
+use lspctl::{DocumentEvidence, Evidence, QueryResult, ServerStatus};
 use serde_json::{Value, json};
 
 use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
-use crate::resolve::still_indexing;
 use crate::symbols::{Symbol, SymbolError, from_document_symbols};
 use crate::text::{Snapshot, SnapshotError};
 
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const POLL: Duration = Duration::from_millis(50);
 
-/// How many polls in a row have to show a server idle. While it loads a workspace rust-analyzer pauses for up to 130 ms
-/// between two stages, and an answer given then lacks everything.
+/// How many polls in a row have to show a server idle that does not itself say when it is done: one may pause between two
+/// stages of loading a workspace, and an answer given then lacks everything.
 const SETTLED_POLLS: usize = 10;
+
+const PARTLY_LOADED_CHARACTERS: usize = 200;
 
 /// Kept back from the time limit when waiting for the index, for the answer itself.
 const RESERVE: Duration = Duration::from_secs(1);
@@ -38,8 +39,9 @@ pub struct Session {
     /// The Owner generation that answered last.
     generation: Option<String>,
     server_is_rust_analyzer: OnceCell<bool>,
-    /// The Owner generations last seen without work an answer depends on; `None` before the first look.
-    idle: Option<BTreeSet<String>>,
+    /// The Owner generations last seen without work an answer depends on, and whether the server itself said that it is
+    /// done; `None` before the first look.
+    idle: Option<BTreeMap<String, bool>>,
     timings: Timings,
     report_timings: bool,
     opened_at: Instant,
@@ -72,10 +74,59 @@ pub struct Text {
     pub stale: bool,
 }
 
+/// Why a server answers "nothing" about what exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gap {
+    Indexing,
+    /// With the server's own words.
+    NotLoaded(String),
+}
+
+impl Gap {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Indexing => "server_indexing",
+            Self::NotLoaded(_) => "project_not_loaded",
+        }
+    }
+
+    /// The refusal of a command that would otherwise say that there is nothing.
+    pub fn refusal(&self) -> Failure {
+        let (retry, message) = match self {
+            Self::Indexing => (
+                "safe",
+                "the language server is still indexing and has not found the symbol yet; retry, or raise --timeout".to_owned(),
+            ),
+            Self::NotLoaded(told) => ("after_change", not_loaded(told)),
+        };
+        Failure {
+            retry,
+            ..Failure::new(self.code(), Exit::Unavailable, message)
+        }
+    }
+
+    fn warning(&self) -> String {
+        match self {
+            Self::Indexing => {
+                "the language server is still indexing; results may be missing".to_owned()
+            }
+            Self::NotLoaded(told) => not_loaded(told),
+        }
+    }
+}
+
+fn not_loaded(told: &str) -> String {
+    format!(
+        "the language server could not load the project and knows little or nothing of it: {told} {NOT_LOADED_FIX}"
+    )
+}
+
+pub const NOT_LOADED_FIX: &str = "Make the project's own tool work in this directory and environment, for Rust `cargo metadata`, then run `scia backend session stop --workspace .` and ask again";
+
 pub struct Answer {
     pub result: QueryResult,
-    /// False when the server was still indexing: what the answer lacks may exist.
-    pub indexed: bool,
+    /// Why the server may not know all of the project: what the answer lacks may exist.
+    pub gap: Option<Gap>,
     /// False when the server lost open files it could not read again.
     pub refreshed: bool,
 }
@@ -112,10 +163,12 @@ impl Session {
     /// The `meta` of an answer; one the server gave without its whole index or all its files is never better than
     /// partial.
     pub fn meta(&self, completeness: Completeness) -> Meta {
-        let lacking = self
-            .warnings
-            .iter()
-            .any(|warning| matches!(warning.code, "server_indexing" | "refresh_incomplete"));
+        let lacking = self.warnings.iter().any(|warning| {
+            matches!(
+                warning.code,
+                "server_indexing" | "project_not_loaded" | "refresh_incomplete"
+            )
+        });
         let timings = self.report_timings.then(|| {
             json!({
                 "backendCalls": self.timings.backend_calls,
@@ -296,15 +349,11 @@ impl Session {
         let mut idle_polls = 0;
         while has_no_symbols(&answer) && idle_polls < SETTLED_POLLS {
             if Instant::now() + RESERVE >= self.deadline {
-                return Err(still_indexing());
+                return Err(Gap::Indexing.refusal());
             }
             std::thread::sleep(POLL);
             let idle = self.idle_generations()?;
-            idle_polls = if idle.contains(&answer.evidence.owner_generation) {
-                idle_polls + 1
-            } else {
-                0
-            };
+            idle_polls = settled_polls(&idle, &answer.evidence.owner_generation, idle_polls);
             answer = self.call(&ask)?;
         }
         let evidence = answer.evidence;
@@ -348,14 +397,25 @@ impl Session {
         }
         let mut result = self.call(&call)?;
         let mut indexed = self.stayed_idle(&result.evidence);
+        let mut gap = None;
         while !indexed {
             let settled = self.wait_for_index(&result.evidence.owner_generation)?;
             if !settled {
-                self.warn_indexing();
+                gap = Some(Gap::Indexing);
                 break;
             }
             result = self.call(&call)?;
             indexed = self.stayed_idle(&result.evidence);
+        }
+        let gap = failed_to_load(result.evidence.server_status.as_ref()).or(gap);
+        if let Some(gap) = &gap {
+            self.warn(gap.code(), gap.warning());
+        }
+        if let Some(told) = partly_loaded(result.evidence.server_status.as_ref()) {
+            // In every answer, so only its beginning; `doctor` has the rest.
+            let told: String = told.chars().take(PARTLY_LOADED_CHARACTERS).collect();
+            let message = format!("results may be missing, the language server says: {told}");
+            self.warn("project_partly_loaded", message);
         }
         let lost = result.evidence.refresh_failures.len();
         if lost > 0 {
@@ -366,7 +426,7 @@ impl Session {
         }
         Ok(Answer {
             result,
-            indexed,
+            gap,
             refreshed: lost == 0,
         })
     }
@@ -382,13 +442,13 @@ impl Session {
 
     fn is_idle(&self, generation: &str) -> bool {
         let idle = self.idle.as_ref();
-        idle.is_some_and(|idle| idle.contains(generation))
+        idle.is_some_and(|idle| idle.contains_key(generation))
     }
 
     /// Whether the Owner was idle both before the question and when it answered.
     fn stayed_idle(&mut self, evidence: &Evidence) -> bool {
         if let Some(idle) = &mut self.idle
-            && !is_idle(&evidence.progress)
+            && !is_done(&evidence.progress, quiescent(evidence))
         {
             idle.remove(&evidence.owner_generation);
         }
@@ -424,13 +484,9 @@ impl Session {
         while Instant::now() + RESERVE < self.deadline {
             std::thread::sleep(POLL);
             let idle = self.idle_generations()?;
-            idle_polls = if idle.contains(generation) {
-                idle_polls + 1
-            } else {
-                0
-            };
+            idle_polls = settled_polls(&idle, generation, idle_polls);
             self.idle = Some(idle);
-            if idle_polls == SETTLED_POLLS {
+            if idle_polls >= SETTLED_POLLS {
                 return Ok(true);
             }
         }
@@ -439,20 +495,18 @@ impl Session {
 
     /// The Owner generations of this workspace that run no work an answer depends on. One the backend does not list
     /// counts as busy: it leaves out an Owner that is slow to reply.
-    fn idle_generations(&mut self) -> Result<BTreeSet<String>, Failure> {
+    fn idle_generations(&mut self) -> Result<BTreeMap<String, bool>, Failure> {
         self.timings.backend_calls += 1;
         let sessions = self.backend.sessions()?;
         Ok(sessions
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|session| {
-                session["progress"]
-                    .as_array()
-                    .is_some_and(|progress| is_idle(progress))
+            .filter(|session| session_is_done(session))
+            .filter_map(|session| {
+                let generation = session["ownerGeneration"].as_str()?.to_owned();
+                Some((generation, session["serverStatus"]["quiescent"] == true))
             })
-            .filter_map(|session| session["ownerGeneration"].as_str())
-            .map(str::to_owned)
             .collect())
     }
 
@@ -496,15 +550,10 @@ impl Session {
         if unsupported {
             let settled = self.wait_for_index(&capabilities.evidence.owner_generation)?;
             if !settled {
-                self.warn_indexing();
+                self.warn(Gap::Indexing.code(), Gap::Indexing.warning());
             }
         }
         Ok(capabilities.result["providers"].take())
-    }
-
-    fn warn_indexing(&mut self) {
-        let message = "the language server is still indexing; results may be missing";
-        self.warn("server_indexing", message.to_owned());
     }
 
     /// Whether the rules measured on rust-analyzer apply to the server that answers workspace queries.
@@ -523,13 +572,48 @@ fn has_no_symbols(answer: &QueryResult) -> bool {
     answer.result.as_array().is_none_or(Vec::is_empty)
 }
 
+/// How many polls in a row have now shown the generation idle; enough of them when the server itself says that it is done.
+fn settled_polls(idle: &BTreeMap<String, bool>, generation: &str, before: usize) -> usize {
+    match idle.get(generation) {
+        None => 0,
+        Some(false) => before + 1,
+        Some(true) => SETTLED_POLLS,
+    }
+}
+
+fn quiescent(evidence: &Evidence) -> Option<bool> {
+    let status = evidence.server_status.as_ref();
+    status.map(|status| status.quiescent)
+}
+
+/// What the server complains of although it loaded the project, such as dependencies or macros it cannot see into.
+pub fn partly_loaded(status: Option<&ServerStatus>) -> Option<&str> {
+    let status = status.filter(|status| status.health == "warning")?;
+    Some(status.message.as_deref().unwrap_or_default())
+}
+
+pub fn failed_to_load(status: Option<&ServerStatus>) -> Option<Gap> {
+    let status = status.filter(|status| status.health == "error")?;
+    Some(Gap::NotLoaded(status.message.clone().unwrap_or_default()))
+}
+
+/// Whether a session as the backend lists it runs no work an answer depends on. One that is initializing has not begun.
+pub fn session_is_done(session: &Value) -> bool {
+    let progress = session["progress"].as_array();
+    session["state"] != "initializing"
+        && progress.is_some_and(|progress| {
+            is_done(progress, session["serverStatus"]["quiescent"].as_bool())
+        })
+}
+
 /// `cargo check` runs under progress too, but no answer waits for it.
-pub fn is_idle(progress: &[Value]) -> bool {
-    progress.iter().all(|work| {
-        work["token"]
-            .as_str()
-            .is_some_and(|token| token.starts_with("rust-analyzer/flycheck/"))
-    })
+fn is_done(progress: &[Value], quiescent: Option<bool>) -> bool {
+    quiescent != Some(false)
+        && progress.iter().all(|work| {
+            work["token"]
+                .as_str()
+                .is_some_and(|token| token.starts_with("rust-analyzer/flycheck/"))
+        })
 }
 
 fn milliseconds(duration: Duration) -> u64 {
@@ -644,13 +728,14 @@ mod tests {
         let progress = |tokens: &[&str]| -> Vec<Value> {
             tokens.iter().map(|token| json!({"token": token})).collect()
         };
-        assert!(is_idle(&progress(&[])));
-        assert!(is_idle(&progress(&["rust-analyzer/flycheck/0"])));
-        assert!(!is_idle(&progress(&[
+        let done = |progress: &[Value]| is_done(progress, None);
+        assert!(done(&progress(&[])));
+        assert!(done(&progress(&["rust-analyzer/flycheck/0"])));
+        assert!(!done(&progress(&[
             "rust-analyzer/flycheck/0",
             "rustAnalyzer/Indexing"
         ])));
-        assert!(!is_idle(&[json!({"token": 7})]));
+        assert!(!done(&[json!({"token": 7})]));
     }
 
     #[test]
@@ -682,6 +767,7 @@ mod tests {
             position_encoding: lspctl::PositionEncoding::Utf8,
             documents,
             progress,
+            server_status: None,
             refresh_failures: vec![],
         }
     }
@@ -693,11 +779,21 @@ mod tests {
         let idle = evidence(vec![], vec![]);
         let busy = evidence(vec![], vec![json!({"token": "rustAnalyzer/Indexing"})]);
         assert!(!session.stayed_idle(&idle));
-        session.idle = Some(BTreeSet::from(["gen_1".to_owned()]));
+        session.idle = Some(BTreeMap::from([("gen_1".to_owned(), false)]));
         assert!(session.stayed_idle(&idle));
         assert!(!session.stayed_idle(&busy));
         // The index was finished between this question and its answer.
         assert!(!session.stayed_idle(&idle));
+
+        // It runs no work, but says itself that it is not done.
+        session.idle = Some(BTreeMap::from([("gen_1".to_owned(), true)]));
+        let mut pausing = idle;
+        pausing.server_status = Some(ServerStatus {
+            health: "ok".to_owned(),
+            quiescent: false,
+            message: None,
+        });
+        assert!(!session.stayed_idle(&pausing));
     }
 
     #[test]

@@ -1050,6 +1050,7 @@ mod linux {
             position_encoding: PositionEncoding::Utf8,
             documents: Vec::new(),
             progress: Vec::new(),
+            server_status: None,
             refresh_failures: Vec::new(),
         }
     }

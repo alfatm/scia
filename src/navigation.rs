@@ -99,8 +99,8 @@ pub struct Part {
 
 impl Part {
     fn new(result: Value, completeness: Completeness, answer: &Answer) -> Self {
-        let lacking = if !answer.indexed {
-            Some("server_indexing")
+        let lacking = if let Some(gap) = &answer.gap {
+            Some(gap.code())
         } else if !answer.refreshed {
             Some("refresh_incomplete")
         } else {
@@ -485,7 +485,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         }
     }
 
-    let known = whole_page && answer.indexed;
+    let known = whole_page && answer.gap.is_none();
     let result = json!({"total": known.then_some(total), "items": items.items});
     let mut part = Part::new(result, Completeness::Unknown, &answer);
     part.take_state(&items);
@@ -586,7 +586,7 @@ pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result
     let freshness = if items.stale {
         "stale"
     } else {
-        freshness(state, answer.indexed && answer.refreshed, bytes)
+        freshness(state, answer.gap.is_none() && answer.refreshed, bytes)
     };
     let result = json!({
         "freshness": freshness,

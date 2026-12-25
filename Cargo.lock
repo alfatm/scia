@@ -754,7 +754,7 @@ dependencies = [
 [[package]]
 name = "lspctl"
 version = "0.1.5"
-source = "git+https://github.com/alfatm/lspctl?rev=d88ad2e4b41226ec652b0c9b8e6f2c11c78ebd6d#d88ad2e4b41226ec652b0c9b8e6f2c11c78ebd6d"
+source = "git+https://github.com/alfatm/lspctl?rev=cc8a23c6569661848835a65ba20cc017ca52a236#cc8a23c6569661848835a65ba20cc017ca52a236"
 dependencies = [
  "async-lsp",
  "atomic-write-file",

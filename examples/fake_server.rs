@@ -5,8 +5,9 @@
 //! `{"capabilities": {…}, "answers": {"METHOD": ANSWER, "METHOD URI": ANSWER}}`, where the key with the document's URI
 //! goes first and ANSWER is `{"result": …}`, `{"error": …}`, `{"silent": "until_cancelled"}` as the protocol wants it of
 //! a slow server, or `{"silent": "forever"}`. With `"write": {"file": …, "text": …}` the file is written before the
-//! answer is sent. A method without an answer gets null. Each request is appended to the log as one line,
-//! `{"method": …, "params": …}`.
+//! answer is sent, and with `"status": …` the server first tells its own state, as rust-analyzer does; that of
+//! `initialized` right after its start. A method without an answer gets null. Each request is appended to the log as one
+//! line, `{"method": …, "params": …}`.
 
 use std::error::Error;
 use std::fs::OpenOptions;
@@ -37,6 +38,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         // Notifications need no answer.
         let Some(id) = message.get("id") else {
+            if method == "initialized" {
+                let script: Value = serde_json::from_slice(&std::fs::read(script)?)?;
+                tell_status(&mut output, &script["answers"][method])?;
+            }
             continue;
         };
         let mut log = OpenOptions::new().append(true).create(true).open(log)?;
@@ -48,6 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let text = answer["write"]["text"].as_str().unwrap_or_default();
             std::fs::write(file, text)?;
         }
+        tell_status(&mut output, &answer)?;
         if answer["silent"] == "until_cancelled" {
             cancellable.push(id.clone());
         }
@@ -63,6 +69,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         send(&mut output, &reply)?;
     }
     Ok(())
+}
+
+fn tell_status(output: &mut impl Write, answer: &Value) -> std::io::Result<()> {
+    let status = &answer["status"];
+    if status.is_null() {
+        return Ok(());
+    }
+    let method = "experimental/serverStatus";
+    send(
+        output,
+        &json!({"jsonrpc": "2.0", "method": method, "params": status}),
+    )
 }
 
 fn send(output: &mut impl Write, message: &Value) -> std::io::Result<()> {

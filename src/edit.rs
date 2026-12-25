@@ -10,7 +10,7 @@ use std::path::Path;
 use lspctl::{Evidence, ExpectedTarget, SourcePosition};
 use serde_json::{Value, json};
 
-use crate::backend::{Answer, Session, SourceFile};
+use crate::backend::{Answer, Gap, Session, SourceFile};
 use crate::cli::{Command, EditArgs, PreviewCommand, ReceiptCommand, TextArgs};
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
 use crate::resolve::{
@@ -465,13 +465,17 @@ fn backend_code(failure: &Failure) -> Option<&str> {
 /// Refuses an answer that may lack a place the rename would have to change.
 fn complete(answer: &Answer) -> Result<(), Failure> {
     let result = &answer.result;
-    if !answer.indexed {
-        return Err(Failure {
-            retry: "safe",
-            ..incomplete(
-                "the language server is still indexing; retry, or raise --timeout; when it never ends, restart it with `scia backend session stop --workspace PATH`",
-            )
-        });
+    match &answer.gap {
+        None => {}
+        Some(Gap::Indexing) => {
+            return Err(Failure {
+                retry: "safe",
+                ..incomplete(
+                    "the language server is still indexing; retry, or raise --timeout; when it never ends, restart it with `scia backend session stop --workspace PATH`",
+                )
+            });
+        }
+        Some(gap) => return Err(gap.refusal()),
     }
     if result.page.is_some_and(|page| !page.complete) {
         return Err(incomplete(&format!(

@@ -1,6 +1,6 @@
 # Acceptance of the MVP
 
-The state on 2026-12-25, with lspctl `d88ad2e`, against sections 7.1 and 8 of the
+The state on 2026-12-25, with lspctl `cc8a23c`, against sections 7.1 and 8 of the
 [MVP plan](scia-mvp-plan.md).
 
 The tests named here were read, to see that they exist and prove what is claimed; **they were not run one by one for this document**, but scia's whole suite is green at this commit and lspctl's at its own.
@@ -30,7 +30,7 @@ of the backend.
 | T13 | a dead or silent Owner, oversized messages, scia as its own Owner | `a_command_that_writes_nothing_ends_at_its_time_limit`, `backend_failures_keep_their_class`; every test in `tests/cli.rs` runs without `lspctl` in `PATH`; lspctl: `killed_owner_ends_the_request_it_holds_with_uncertain_delivery`, `invalid_answers_end_a_dispatched_request_with_uncertain_delivery`, `oversized_answer_fails_its_query_and_keeps_the_owner`, `unregistered_program_starts_no_owner` | scia's own time limit is tested with a record that blocks, not with an Owner that hangs |
 | T14 | 1, 4 and 8 clients, one or several worktrees | `clients_that_start_together_share_one_owner`, `a_git_worktree_is_its_own_workspace`; lspctl: `clients_arriving_together_are_all_answered_by_one_owner`, `cold_worktrees_are_answered_by_their_own_owners`, `client_that_is_not_admitted_waits_until_its_deadline`; measured: 1300 warm commands of 1, 4 and 8 clients and 400 in four worktrees, three times, with no failure ([performance.md](performance.md#several-clients)) | none |
 | T15 | `inspect`: one resolution, partial and unsupported parts, limits | `inspect_answers_everything_with_one_resolution`, `inspect_gives_up_references_then_diagnostics_then_source`, `grouping_stops_at_twenty_files_and_says_so`, `each_part_of_inspect_fails_alone`, `many_references_in_one_file_cost_no_more_than_one`, `no_answer_is_longer_than_its_limit`, `no_refusal_is_longer_than_its_limit` | none |
-| T16 | a real agent in a worktree, from find to the project's checks | not a test, but trials on a clone of lspctl. Claude Code in a git worktree, on commit `ff2b7e2`: `doctor`, `find`, `inspect`, `rename` of one of several functions of the same name, `replace`, two applies, `cargo check` green, the diff read by hand and right; 10 turns, 32 s. On an earlier build Claude Code and OpenCode each did a rename and an insertion | the later 45 runs are in [performance.md](performance.md#agents-with-scia-lspctl-and-serena); two agents at once in two worktrees are [there](performance.md#two-agents-at-once-in-two-worktrees) too; no agent worked with it inside T3 Code |
+| T16 | a real agent in a worktree, from find to the project's checks | not a test, but trials on a clone of lspctl. Claude Code in a git worktree, on commit `ff2b7e2`: `doctor`, `find`, `inspect`, `rename` of one of several functions of the same name, `replace`, two applies, `cargo check` green, the diff read by hand and right; 10 turns, 32 s. On an earlier build Claude Code and OpenCode each did a rename and an insertion | the later 45 runs are in [performance.md](performance.md#agents-with-scia-lspctl-and-serena); two agents at once in two worktrees are [there](performance.md#two-agents-at-once-in-two-worktrees) too. Inside T3 Code, an agent in a worktree of its own: `inspect`, `rename` with a use inside `json!`, `replace`, two applies, `cargo check` green. The first try there failed and showed that a project that is not loaded was called ready, which is fixed |
 | T17 | the pin, and an Owner of another build | `version_needs_no_workspace_and_backend_takes_only_its_groups` (the binary's backend is the pinned commit), `an_owner_of_another_build_is_to_be_stopped`; lspctl: `owner_of_another_build_is_refused_until_it_is_restarted` | the refusal is not run through scia |
 | T18 | another git commit, new and deleted files, a restarted Owner | `a_locator_is_stale_after_an_edit`, `a_preview_does_not_outlive_its_files_or_its_server` (the locator works again on the same bytes, the preview does not); by hand: after `git checkout` of a branch that changed the file, its locator is `stale_locator`, and works again back on the first branch | **a new or changed file that scia never opened can stay unknown to the server, without a warning** (below); `a_write_to_a_file_nobody_opened_is_found_or_not_ruled_out` pins what is promised: such an answer never claims to be complete |
 
@@ -60,11 +60,11 @@ MP-T01 to MP-T06 of the [task](scia-multi-project.md); the tests are in `tests/p
 |---|---|---|
 | MP-T01 | `every_way_to_a_root_is_one_workspace`, `a_git_worktree_is_its_own_workspace` | nothing |
 | MP-T02 | `clients_that_start_together_share_one_owner` | nothing |
-| MP-T03, MP-T06 | `projects_asked_at_once_answer_from_their_own_files`; two Claude Code agents at once | **a defect**: a command on a server that had just started could answer "nothing found" without a warning. Fixed, but for [one case](backend-contract.md#the-state-before-a-question) |
+| MP-T03, MP-T06 | `projects_asked_at_once_answer_from_their_own_files`; two Claude Code agents at once | **a defect**: a command on a server that had just started could answer "nothing found" without a warning. Fixed: [the server itself says when it is done](backend-contract.md#the-state-before-a-question) |
 | MP-T04 | `a_locator_of_another_project_is_refused`, `a_rename_never_leaves_a_workspace_inside_a_larger_one`, `a_preview_is_refused_after_a_checkout_in_its_worktree` | nothing |
 | MP-T05 | `an_owner_that_is_killed_takes_no_other_project_with_it`, `a_workspace_that_was_moved_or_deleted_is_not_found` | **a defect** in lspctl: a project put at the path of a moved one was answered from the files of the old. Fixed in the fork |
 
-OpenCode was not run in two worktrees at once.
+Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at-once-in-two-worktrees).
 
 ## Definition of done
 
@@ -96,5 +96,6 @@ OpenCode was not run in two worktrees at once.
 | Each worktree, and each different environment, has an Owner and a language server of its own, of 0.7 to 1.5 GiB here | keep the environment the same; stop sessions that are done |
 | A name without `--file` costs three more round trips, 6 to 8 ms | give `--file` when it is known |
 | `--workspace DIR` takes `DIR` as the root, although its repository begins further up: another Owner and server, uses outside are `external`, and a rename that reaches them is refused | leave the option out to work on the whole repository |
+| `project_not_loaded`: the server could not load the project, for example in a new worktree whose tool configuration is not trusted | make `cargo metadata` work there, then `scia backend session stop --workspace .` |
 | Files over 8 MiB, and those that are not UTF-8, are refused | an ordinary edit |
 | An interrupted `apply` blocks every later one in the workspace | `scia recovery status` names the commands; the choice is the user's |

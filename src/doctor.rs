@@ -4,10 +4,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use lspctl::ServerSetup;
+use lspctl::{ServerSetup, ServerStatus};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::backend::{Session, current_directory, is_idle, text_of, workspace_root};
+use crate::backend::{
+    Gap, NOT_LOADED_FIX, Session, current_directory, failed_to_load, partly_loaded,
+    session_is_done, text_of, workspace_root,
+};
 use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta};
 use crate::schema;
@@ -124,6 +128,26 @@ pub fn examine(
         ));
     }
 
+    let listed = backend.sessions()?;
+    for session in listed.as_array().into_iter().flatten() {
+        let status = ServerStatus::deserialize(&session["serverStatus"]).ok();
+        let name = session["server"].as_str().unwrap_or_default();
+        if let Some(told) = partly_loaded(status.as_ref()) {
+            let message = format!("{name} may not know all of the project: {told}");
+            problems.push(Problem::new(
+                "project_partly_loaded",
+                message,
+                NOT_LOADED_FIX,
+            ));
+        }
+        let Some(Gap::NotLoaded(told)) = failed_to_load(status.as_ref()) else {
+            continue;
+        };
+        startable &= chosen.is_none_or(|chosen| chosen.name != name);
+        let message = format!("{name} could not load the project: {told}");
+        problems.push(Problem::new("project_not_loaded", message, NOT_LOADED_FIX));
+    }
+
     let problems: Vec<Value> = problems
         .iter()
         .map(
@@ -154,7 +178,7 @@ pub fn examine(
             "project": {"path": files.project, "exists": files.project.exists()},
         },
         "servers": servers,
-        "sessions": sessions(&backend.sessions()?),
+        "sessions": sessions(&listed),
         "recoveryRequired": recovery_required,
     });
     if let Some(capabilities) = capabilities {
@@ -429,13 +453,12 @@ fn start_problem(failure: &Failure, server: &str, workspace: &str) -> Problem {
 
 fn sessions(listed: &Value) -> Vec<Value> {
     let shown = |session: &Value| {
-        let progress = session["progress"].as_array();
         let text = |name: &str| session[name].as_str().unwrap_or("unknown").to_owned();
         json!({
             "server": text("server"),
             "ownerGeneration": text("ownerGeneration"),
             "state": text("state"),
-            "indexing": progress.is_some_and(|progress| !is_idle(progress)),
+            "indexing": session["progress"].is_array() && !session_is_done(session),
         })
     };
     listed.as_array().into_iter().flatten().map(shown).collect()

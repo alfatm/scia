@@ -18,6 +18,7 @@ scia insert --before --locator "$LOCATOR" --from-file more.rs
 - Your text gets the line ends of the file, and one line end at its end is dropped, as is a BOM. The indentation
   of the first line may be there or not. Indent the other lines yourself.
 - `insert` adds no blank line: begin the text with one for `--after`, end it with one for `--before`.
+  Doc comments and attributes belong to the definition, so `--before` puts the text above them.
 - `shared_line`: other code, such as a comma, stands on the same line. Replace the enclosing definition instead,
   or use an ordinary edit when there is none.
 - `definition_range_unknown`: the server gives only the place of the name. Use an ordinary edit.
@@ -31,7 +32,7 @@ scia rename Repository/load fetch --file src/service.rs
 ```
 
 It changes every use the server knows, in all files at once, and that is never proven to be all of them
-(`completeness` is `unknown`, warning `rename_scope`). What stays: code in macro bodies and behind an inactive `cfg`,
+(`completeness` is `unknown`, warning `rename_scope`). What stays: code in the bodies of `macro_rules!` (the arguments of a macro call are covered) and behind an inactive `cfg`,
 doc links and doctests, comments and strings, and any file or target added since the server started. After the apply look
 for the old name with `rg -w OLD_NAME`, and build. To rename a method of a trait, name the trait's method and not one
 implementation.

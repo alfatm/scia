@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `d88ad2e4b41226ec652b0c9b8e6f2c11c78ebd6d` (lspctl 0.1.5, as a library).
+Pinned revision: `cc8a23c6569661848835a65ba20cc017ca52a236` (lspctl 0.1.5, as a library).
 
 ## Relied on, not checked
 
@@ -54,13 +54,22 @@ An index finished between a question and its answer leaves `Evidence.progress` e
 without that index. So scia also needs to know that the server was idle before it asked. A command whose answer depends on
 the index reads `sessions()` for it before its first call: one more round trip, which `meta.timings.backendCalls` counts.
 
-Idle once is not enough for a server that has just started: rust-analyzer pauses for up to 130 ms between the stages of
-loading a workspace, and what it answers then lacks everything, without a sign of it. A server that was not idle at that
-first look has to stay idle for half a second. The price is that half second on a cold or busy server, and in `outline`
-of a file without symbols; the alternative was an empty `refs` that reads as "no uses".
+Progress alone does not tell that a server is idle: rust-analyzer pauses for up to 130 ms between the stages of loading a
+workspace, and what it answers then lacks everything, without a sign of it. It says itself when it is done
+(`Evidence.server_status`, `quiescent`), and that is what counts. A server that never says so has to stay idle for half
+a second when it was not idle at that first look.
 
-Open: a command that takes its first look in such a pause of a server that another command has just started is still
-fooled. `sessions()` does not tell how long an Owner has been idle.
+## A project the server could not load
+
+A server whose `cargo` does not run, for example because mise does not trust the directory of a new worktree, starts,
+ends its work, and answers every question with an empty list and success. Its `health` tells it:
+
+| `health` | scia |
+|---|---|
+| `error` | `project_not_loaded`: refuses where the answer would be that a symbol does not exist, and every rename; an empty list of references is `partial` with the warning; `doctor` is not `ready` |
+| `warning` | `project_partly_loaded`: a warning with the server's words. It is no refusal, because it may be as harmless as a `cargo check` that does not start, or cost the uses inside macros |
+
+A server that sends no status can still fail in silence.
 
 ## Positions in files the server read by itself
 
