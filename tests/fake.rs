@@ -85,6 +85,11 @@ impl Fake {
         format!("file://{}/{file}", self.path("workspace").display())
     }
 
+    /// The key of the answer for one file.
+    fn symbols_of(&self, file: &str) -> String {
+        format!("{DOCUMENT_SYMBOLS} {}", self.uri(file))
+    }
+
     /// `request_timeout` is the backend's, for a server that never answers.
     fn configure(&self, request_timeout: &str) {
         // Cargo builds the examples for `cargo test`, but not for `cargo test --test fake`.
@@ -136,6 +141,23 @@ impl Fake {
         let _ = scia.stdin.take().unwrap().write_all(input.as_bytes());
         let output = scia.wait_with_output().unwrap();
         Ran { output }
+    }
+
+    /// The requests since the last call, without those of the server's start: the method, and the file if there is one.
+    fn asked(&self) -> Vec<(String, String)> {
+        let log = std::fs::read_to_string(self.path("log")).unwrap_or_default();
+        std::fs::write(self.path("log"), "").unwrap();
+        let root = self.uri("");
+        log.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .map(|request: Value| {
+                let uri = request["params"]["textDocument"]["uri"].as_str();
+                let file = uri.and_then(|uri| uri.strip_prefix(&root));
+                let method = request["method"].as_str().unwrap().to_owned();
+                (method, file.unwrap_or_default().to_owned())
+            })
+            .filter(|(method, _)| method != "initialize")
+            .collect()
     }
 
     fn text(&self, file: &str) -> String {
@@ -196,10 +218,46 @@ fn range(text: &str, snippet: &str) -> Value {
     json!({"start": at(start), "end": at(start + snippet.len())})
 }
 
+/// A `DocumentSymbol` for a definition that holds its name for the first time where the name stands.
+#[track_caller]
+fn symbol(text: &str, name: &str, kind: u32, definition: &str, children: Value) -> Value {
+    let mut selection = range(text, definition);
+    let before = &definition[..definition.find(name).unwrap_or(0)];
+    assert!(!before.contains('\n'));
+    let start = selection["start"]["character"].as_u64().unwrap() + before.len() as u64;
+    selection["start"]["character"] = json!(start);
+    selection["end"] = selection["start"].clone();
+    selection["end"]["character"] = json!(start + name.len() as u64);
+    json!({
+        "name": name,
+        "kind": kind,
+        "range": range(text, definition),
+        "selectionRange": selection,
+        "children": children,
+    })
+}
+
+const MODULE: u32 = 2;
+const METHOD: u32 = 6;
 const FUNCTION: u32 = 12;
+const OBJECT: u32 = 19;
+const STRUCT: u32 = 23;
 
 fn digest(text: &str) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(text)))
+}
+
+/// Every order of the list that starts elsewhere, and the reverse of each.
+fn orders(items: &[Value]) -> Vec<Vec<Value>> {
+    let mut orders = Vec::new();
+    for start in 0..items.len() {
+        let mut order = items.to_vec();
+        order.rotate_left(start);
+        orders.push(order.clone());
+        order.reverse();
+        orders.push(order);
+    }
+    orders
 }
 
 const LIB: &str = "src/lib.rs";
@@ -323,5 +381,169 @@ fn a_range_that_is_not_in_the_file_refuses_the_whole_command() {
         let answer = fake.scia(&["find", "alpha"]).ok();
         finds_a_location_only(&answer);
         assert_eq!(answer["meta"]["warnings"][0]["code"], "file_not_read");
+    }
+}
+
+const STACK: &str = "\
+pub struct Stack<T>(Vec<T>);
+impl<T> Stack<T> {
+    pub fn push(&mut self, item: T) {}
+    pub fn pop(&mut self) {}
+}
+impl<T> Run for Stack<T> {
+    fn push(&mut self) {}
+}
+mod inner {
+    pub fn push() {}
+}
+twins!(push);
+";
+
+/// The symbols of `STACK`, as a server gives them that puts what a macro makes where the macro is called.
+fn stack_symbols() -> Vec<Value> {
+    let block = |head: &str| {
+        let start = STACK.find(head).unwrap();
+        &STACK[start..start + STACK[start..].find("\n}\n").unwrap() + 2]
+    };
+    let of = |name, kind, definition, children| symbol(STACK, name, kind, definition, children);
+    let method = |name, definition| of(name, METHOD, definition, json!([]));
+    let twin = |kind| of("push", kind, "twins!(push);", json!([]));
+    vec![
+        of("Stack", STRUCT, "pub struct Stack<T>(Vec<T>);", json!([])),
+        of(
+            "impl<T> Stack<T>",
+            OBJECT,
+            block("impl<T> Stack"),
+            json!([
+                method("push", "pub fn push(&mut self, item: T) {}"),
+                method("pop", "pub fn pop(&mut self) {}"),
+            ]),
+        ),
+        of(
+            "impl<T> Run for Stack<T>",
+            OBJECT,
+            block("impl<T> Run"),
+            json!([method("push", "fn push(&mut self) {}")]),
+        ),
+        of(
+            "inner",
+            MODULE,
+            block("mod inner"),
+            json!([of("push", FUNCTION, "pub fn push() {}", json!([]))]),
+        ),
+        twin(FUNCTION),
+        twin(STRUCT),
+    ]
+}
+
+/// `path kind file:startLine` of each item.
+fn places(items: &Value) -> Vec<String> {
+    let place = |item: &Value| {
+        let field = |name: &str| item[name].as_str().unwrap().to_owned();
+        let line = &item["startLine"];
+        format!(
+            "{} {} {}:{line}",
+            field("path"),
+            field("kind"),
+            field("file")
+        )
+    };
+    items.as_array().unwrap().iter().map(place).collect()
+}
+
+#[test]
+fn the_order_of_the_servers_answers_changes_nothing() {
+    let fake = Fake::new(&[(LIB, STACK), ("src/other.rs", "fn push_all() {}\n")]);
+    let symbols = stack_symbols();
+    let other = symbol(
+        "fn push_all() {}\n",
+        "push_all",
+        FUNCTION,
+        "fn push_all() {}",
+        json!([]),
+    );
+    let hint = |file: &str, symbol: &Value, container: &str| {
+        json!({
+            "name": symbol["name"],
+            "kind": symbol["kind"],
+            "containerName": container,
+            "location": {"uri": fake.uri(file), "range": symbol["selectionRange"]},
+        })
+    };
+    let hints = [
+        hint(LIB, &symbols[1]["children"][0], "Stack"),
+        hint(LIB, &symbols[2]["children"][0], "Stack"),
+        hint(LIB, &symbols[3]["children"][0], "inner"),
+        hint(LIB, &symbols[4], ""),
+        hint(LIB, &symbols[5], ""),
+        hint("src/other.rs", &other, ""),
+    ];
+    // So neither list has orders that are not tried.
+    assert_eq!(symbols.len(), hints.len());
+    for (hints, symbols) in orders(&hints).into_iter().zip(orders(&symbols)) {
+        fake.answers(&json!({
+            WORKSPACE_SYMBOLS: {"result": hints},
+            fake.symbols_of(LIB): {"result": symbols},
+            fake.symbols_of("src/other.rs"): {"result": [other]},
+        }));
+        let of_type = [
+            "impl<T> Stack<T>/push method src/lib.rs:3",
+            "impl<T> Run for Stack<T>/push method src/lib.rs:7",
+        ];
+        let all = [
+            of_type[0],
+            of_type[1],
+            "inner/push function src/lib.rs:10",
+            "push function src/lib.rs:12",
+            "push struct src/lib.rs:12",
+        ];
+        let found = |arguments: &[&str]| {
+            let answer = fake.scia(&[&["find"], arguments].concat()).ok();
+            places(&answer["result"]["items"])
+        };
+        assert_eq!(found(&["push", "--file", LIB]), all);
+        assert_eq!(found(&["Stack/push"]), of_type);
+        // The two at the same place cannot be told apart, so they are hints only.
+        let in_workspace = [&all[..], &["push_all function src/other.rs:1"]].concat();
+        assert_eq!(found(&["push"]), in_workspace);
+
+        let refused = |selector: &str| {
+            let refused = fake.scia(&["read", selector]);
+            let error = refused.refused(3, "ambiguous_symbol");
+            places(&error["data"]["candidates"])
+        };
+        assert_eq!(refused("push"), all);
+        assert_eq!(refused("Stack/push"), of_type);
+        for (selector, source) in [
+            ("inner/push", "pub fn push() {}"),
+            ("impl<T> Run for Stack<T>/push", "fn push(&mut self) {}"),
+        ] {
+            let read = fake.scia(&["read", selector]).ok();
+            assert_eq!(read["result"]["source"], source);
+        }
+        let read = fake.scia(&["read", "Stack/pop", "--file", LIB]).ok();
+        assert_eq!(read["result"]["path"], "impl<T> Stack<T>/pop");
+    }
+}
+
+#[test]
+fn two_symbols_of_one_name_without_ranges_stay_two() {
+    let fake = Fake::new(&[(LIB, "")]);
+    let hints = ["A", "B"].map(|container| {
+        json!({"name": "make", "kind": METHOD, "containerName": container, "location": {"uri": fake.uri(LIB)}})
+    });
+    // The second one twice, as a file that belongs to two crates is listed.
+    let hints = [&hints[..], &hints[1..]].concat();
+    for hints in orders(&hints) {
+        // The file has a symbol, or the server would be asked again until it is idle.
+        let other = json!({"name": "other", "kind": MODULE, "range": range("", ""), "selectionRange": range("", "")});
+        fake.answers(&json!({
+            WORKSPACE_SYMBOLS: {"result": hints},
+            DOCUMENT_SYMBOLS: {"result": [other]},
+        }));
+        let answer = fake.scia(&["find", "make"]).ok();
+        let items = answer["result"]["items"].as_array().unwrap();
+        let paths: Vec<&Value> = items.iter().map(|item| &item["path"]).collect();
+        assert_eq!(paths, ["A/make", "B/make"]);
     }
 }
