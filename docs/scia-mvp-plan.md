@@ -109,6 +109,25 @@ Pinned Leta 0.13.0; source paths/functions, provenance и ограничения
 | L06 | S07 | Compact output, known/unknown total, no silent truncation |
 | L07–L11 | Later | Hierarchies, graph, file moves, server profiles — только при необходимости |
 
+### 5.2. CodeScout reuse (дополнительные regression cases)
+
+Задание, источник (CodeScout 0.15.0, commit `f7695708`, MIT) и acceptance — [интеграция CodeScout](scia-codescout-integration.md). Этапы, к которым привязаны C01–C07, завершены, поэтому сначала недостающий тест; код меняется только при воспроизведённом gap. Не gate для M0–M5. Итог по каждой задаче — в `docs/reuse-codescout.md`.
+
+Состояние на 25.12.2026 определено по именам тестов и [acceptance](acceptance.md); при выполнении задачи его проверить.
+
+| Check | Task | Уже есть в тестах | Проверить и при отсутствии добавить |
+|---|---|---|---|
+| C01 | S02 | Одинаковые имена, trait/inherent impl, ambiguity | Generic impl; устойчивость к порядку ответов LSP |
+| C02 | S02/S03, F02 | Location-only, Unicode/CRLF/EOF, stale locator, restart Owner | Отказ `read`/`replace`/`insert` для location-only символа через CLI (gap T02) |
+| C03 | S03 | Порядок ранжирования, фильтр kind, файлы вне workspace | Перестановка входа, limit до enrichment, timeout/unsupported ≠ пустой список |
+| C04 | S04 | Точные refs, группировка, cap 20 файлов | Счётчики на 100+ refs в одном файле: одно чтение, ≤1 documentSymbol |
+| C05 | S07 | Лимиты и честная truncation, single resolve в inspect | Части inspect `unsupported`/`stale`/`unavailable` (gap T15) |
+| C06 | F03, S05/S06 | Точные байты вокруг правки, multi-file rename, stale/foreign preview, прерванный apply | Generic/trait impl, соседние definitions, пересекающиеся edits, просроченный preview (gap T10), успешный rollback (gap T11) |
+| C07 | F02/F04, S01 | 1/4/8 клиентов, один Owner, отдельные worktrees | A меняет файл, B видит изменение; внешняя правка неоткрытого файла (gap T18: на tmpfs она теряется без предупреждения) |
+| C08/C09 | После MVP | — | Deferred: полнота references, call graph; нужны отдельное решение и согласование CLI |
+
+Порядок: C07 и C02 (риск неверного ответа или правки), затем C06, C05, C04, C03, C01.
+
 ## 6. Milestones
 
 | Milestone | Работы / gate |
