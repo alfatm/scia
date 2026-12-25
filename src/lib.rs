@@ -28,4 +28,5 @@ pub mod schema;
 pub mod skill;
 pub mod symbols;
 pub mod text;
+mod unresolved;
 pub mod workspaces;

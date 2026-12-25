@@ -15,9 +15,10 @@ use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
 use crate::projects::{self, PROJECTS_NOT_SEARCHED, is_rust};
 use crate::resolve::{MAX_FILES, Target, inside, resolve_to_read};
-use crate::rust_text::{self, Used};
+use crate::rust_text::Used;
 use crate::symbols::{Precision, Symbol, SymbolKind, own_type};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
+use crate::unresolved::Unresolved;
 
 /// The backend's own largest page.
 pub const PAGE: usize = 1000;
@@ -133,16 +134,18 @@ impl Occurrence {
         Ok(everywhere)
     }
 
-    /// Names the lines in macro bodies that may use it: the server looks into none.
-    pub fn warn_of_macro_bodies(&self, session: &mut Session) {
+    /// The lines that may use it and are not among the known places, because the server does not know what they mean.
+    pub fn unresolved(&self, session: &mut Session, known: &[Spot]) -> Unresolved {
         let used = Used {
             name: self.name(),
             kind: self.kind,
             own_type: self.own_type.as_deref(),
         };
-        if is_rust(&self.file.file) && !used.name.is_empty() {
-            rust_text::warn_of_macro_bodies(session, &used);
+        if !is_rust(&self.file.file) || used.name.is_empty() {
+            return Unresolved::default();
         }
+        let itself = (self.file.file.as_str(), self.at);
+        Unresolved::of(session, &used, itself, known)
     }
 
     /// Whether the server knows nothing of what stands here: then it does not list the definition among the references.
@@ -155,7 +158,7 @@ impl Occurrence {
     }
 
     /// The word that is asked about; empty when the position is in none.
-    fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         word_at(&self.file.snapshot, self.at)
     }
 
@@ -652,7 +655,8 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     let everywhere = place.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, options.declaration, PAGE)
     })?;
-    place.warn_of_macro_bodies(session);
+    let unresolved = place.unresolved(session, &everywhere.spots);
+    unresolved.warn(session, place.name());
     let whole_page = everywhere.whole_page();
     let Everywhere {
         answer,

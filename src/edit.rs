@@ -24,6 +24,7 @@ use crate::resolve::{
 };
 use crate::symbols::{Precision, SourceLocator, SymbolKind};
 use crate::text::{LspRange, Position, Snapshot, SnapshotError};
+use crate::unresolved::Unresolved;
 
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 
@@ -386,7 +387,7 @@ fn rename(
     let references = occurrence.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, true, MAX_REFERENCES)
     })?;
-    occurrence.warn_of_macro_bodies(session);
+    let unresolved = occurrence.unresolved(session, &references.spots);
     if let Some(unsearched) = &references.unsearched {
         return Err(incomplete(unsearched));
     }
@@ -406,8 +407,10 @@ fn rename(
         complete(implementations)?;
     }
 
-    if !checked {
-        not_mentioned(session, target, &others)?;
+    if checked {
+        unresolved.warn(session, occurrence.name());
+    } else {
+        not_mentioned(session, target, &others, &unresolved)?;
     }
 
     let mut files = BTreeSet::from([source.file.clone()]);
@@ -449,9 +452,18 @@ fn rename(
     created(session, preview.as_ref())
 }
 
-/// Refuses when a file that the server does not look into holds the name: the rename would leave a use there as it is.
-fn not_mentioned(session: &Session, target: &Target, others: &[String]) -> Result<(), Failure> {
+/// Refuses when the name stands where the server does not look, or does not know what it means: the rename would leave a
+/// use there as it is.
+fn not_mentioned(
+    session: &mut Session,
+    target: &Target,
+    others: &[String],
+    unresolved: &Unresolved,
+) -> Result<(), Failure> {
     let mut mentions = Mentions::default();
+    for line in &unresolved.lines {
+        mentions.add_line(&line.file, line.number as usize, &line.text);
+    }
     for file in others {
         let bytes = std::fs::read(Path::new(session.workspace()).join(file));
         let bytes = bytes.map_err(|error| incomplete(&format!("{file}: {error}")))?;
@@ -459,10 +471,12 @@ fn not_mentioned(session: &Session, target: &Target, others: &[String]) -> Resul
         mentions.add(file, &text, target.symbol.name(), None);
     }
     if mentions.total == 0 {
+        // Only what was not searched is left to be told.
+        unresolved.warn(session, target.symbol.name());
         return Ok(());
     }
     let mut message = format!(
-        "the server does not look into every file where {} stands, and the rename would leave {} lines there as they are; look at `mentions`, and run the same command again with --mentions-checked when none of them is a use, or to change those that are by hand after the apply",
+        "the server does not know what {} is on {} lines, and the rename would leave them as they are; look at each, run the same command again with --mentions-checked, and after the apply change those that are uses by hand",
         target.symbol.name(),
         mentions.total
     );

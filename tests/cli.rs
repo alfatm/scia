@@ -607,21 +607,71 @@ fn a_second_definition_is_never_overlooked_when_the_server_cuts_its_list() {
     assert_eq!(unknown["meta"]["warnings"][0]["code"], "definition_unknown");
 }
 
+/// The server knows nothing of code behind an inactive `cfg`, in a macro's body, in an example of the documentation and
+/// in a file of no crate: it leaves these uses out and does not say so.
 #[test]
-fn uses_in_macro_bodies_are_named() {
+fn uses_that_the_server_does_not_know_are_named() {
     let fixture = Fixture::cold_with(|workspace| {
-        let text = "macro_rules! made {\n    ($service:expr) => {\n        $service.create(\"\")\n    };\n}\npub(crate) use made;\n";
-        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
-    });
-    let named = |arguments: &[&str]| -> bool {
-        let answer = fixture.scia(arguments).ok();
-        let warnings = answer["meta"]["warnings"].as_array().unwrap();
-        let macros = warnings.iter().find(|one| one["code"] == "macro_bodies");
-        macros.is_some_and(|one| one["message"].as_str().unwrap().contains("src/crlf.rs:3"))
+        let text = "\
+//! ```
+//! service.create(\"example\");
+//! ```
+use crate::service::UserService;
+#[cfg(any())]
+fn off(service: &UserService) {
+    service.create(\"off\");
+}
+macro_rules! made {
+    ($service:expr) => {
+        $service.create(\"macro\")
     };
-    assert!(named(&["refs", "UserService/create"]));
-    assert!(named(&["rename", "UserService/create", "enrol"]));
-    assert!(!named(&["refs", "Repository/load"]));
+}
+pub(crate) use made;
+pub struct Other;
+impl Other {
+    pub fn create(&self) {}
+    pub fn twice(&self) {
+        self.create();
+    }
+}
+";
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+        let loose = "fn loose(service: &UserService) { service.create(\"loose\"); }\n";
+        std::fs::write(workspace.join("src/loose.rs"), loose).unwrap();
+    });
+    let expected = [
+        "src/crlf.rs:2  //! service.create(\"example\");",
+        "src/crlf.rs:7  service.create(\"off\");",
+        "src/crlf.rs:11  $service.create(\"macro\")",
+        "src/loose.rs:1  fn loose(service: &UserService) { service.create(\"loose\"); }",
+    ];
+    for command in [
+        &["refs", "UserService/create"][..],
+        &["calls", "UserService/create"],
+        &[
+            "rename",
+            "UserService/create",
+            "enrol",
+            "--mentions-checked",
+        ],
+    ] {
+        let answer = fixture.scia(command).ok();
+        let warnings = answer["meta"]["warnings"].as_array().unwrap();
+        let told = warnings.iter().find(|one| one["code"] == "unresolved_uses");
+        let told = told.unwrap()["message"].as_str().unwrap();
+        let mut lines: Vec<&str> = told.lines().skip(1).collect();
+        lines.sort_unstable();
+        let mut expected = expected.to_vec();
+        expected.sort_unstable();
+        assert_eq!(lines, expected, "{command:?}");
+    }
+    let refused = fixture.scia(&["rename", "UserService/create", "enrol"]);
+    let error = refused.refused(5, "still_mentioned");
+    assert_eq!(error["data"]["total"], expected.len());
+
+    // Whatever it knows is no doubt.
+    let known = fixture.scia(&["refs", "Repository/load"]).ok();
+    assert_eq!(known["meta"]["warnings"], json!([]));
 }
 
 #[test]
@@ -1217,10 +1267,11 @@ fn inspect_answers_everything_with_one_resolution() {
         "--timings",
     ];
     let in_file = [&parts[..], &["--file", "src/service.rs"]].concat();
-    // Whether the server is idle, one file, the references, the diagnostics, and the capabilities.
+    // Whether the server is idle, one file, the references, what stands at another `create`, the diagnostics, and the
+    // capabilities.
     let answer = fixture.scia(&in_file).ok();
     let calls = |answer: &Value| answer["meta"]["timings"]["backendCalls"].as_u64().unwrap();
-    assert!(calls(&answer) <= 5, "{answer}");
+    assert!(calls(&answer) <= 6, "{answer}");
     let result = &answer["result"];
     assert_eq!(result["target"]["path"], "impl UserService/create");
     assert_eq!(result["target"]["locator"]["file"], "src/service.rs");
@@ -1238,7 +1289,7 @@ fn inspect_answers_everything_with_one_resolution() {
 
     // Also the workspace symbols.
     let searched = fixture.scia(&parts).ok();
-    assert!(calls(&searched) <= 6, "{searched}");
+    assert!(calls(&searched) <= 7, "{searched}");
     assert_eq!(&searched["result"], result);
 
     let bare = fixture.scia(&["inspect", "UserService/create"]).ok();

@@ -783,8 +783,13 @@ fn success_compact(success: &Success) -> String {
 fn meta_lines(text: &mut String, meta: &Value) {
     for warning in meta["warnings"].as_array().into_iter().flatten() {
         let field = |name: &str| warning[name].as_str().unwrap_or_default();
-        let warning = format!("! warning {}: {}", field("code"), field("message"));
-        line(text, &warning);
+        // One about places has a line for each.
+        let mut lines = field("message").lines();
+        let first = lines.next().unwrap_or_default();
+        line(text, &format!("! warning {}: {first}", field("code")));
+        for more in lines {
+            line(text, &format!("!   {more}"));
+        }
     }
     if meta["completeness"] == "partial" {
         line(text, "! partial");

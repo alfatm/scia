@@ -19,14 +19,18 @@ pub struct Mentions {
 impl Mentions {
     /// Adds the lines of a file that hold the name outside `definition`.
     pub fn add(&mut self, file: &str, text: &str, name: &str, definition: Option<&Range<usize>>) {
-        let lines = mentions(text, name, definition);
-        self.total += lines.len();
-        let room = SHOWN - self.shown.len();
-        self.shown
-            .extend(lines.into_iter().take(room).map(|(line, text)| {
-                let text: String = text.trim().chars().take(MAX_LINE_CHARACTERS).collect();
-                json!({"file": file, "line": line, "text": text})
-            }));
+        for (line, text) in mentions(text, name, definition) {
+            self.add_line(file, line, text);
+        }
+    }
+
+    pub fn add_line(&mut self, file: &str, line: usize, text: &str) {
+        self.total += 1;
+        if self.shown.len() < SHOWN {
+            let text: String = text.trim().chars().take(MAX_LINE_CHARACTERS).collect();
+            self.shown
+                .push(json!({"file": file, "line": line, "text": text}));
+        }
     }
 
     pub fn refusal(self, message: String) -> Failure {

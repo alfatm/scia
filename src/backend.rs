@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use lspctl::{DocumentEvidence, Evidence, QueryResult, ServerStatus, SourcePosition};
@@ -25,6 +26,9 @@ const PARTLY_LOADED_CHARACTERS: usize = 200;
 
 /// Kept back from the time limit when waiting for the index, for the answer itself.
 const RESERVE: Duration = Duration::from_secs(1);
+
+/// How many questions are asked at a time where there are many.
+const WORKERS: usize = 8;
 
 pub struct Session {
     backend: lspctl::Backend,
@@ -50,6 +54,11 @@ pub struct Session {
     timings: Timings,
     report_timings: bool,
     opened_at: Instant,
+}
+
+/// Whether an answer names a place.
+fn holds_any(locations: &Value) -> bool {
+    !locations.is_null() && locations.as_array().is_none_or(|found| !found.is_empty())
 }
 
 /// What a command cost. Calls count every round trip to the backend, repeated ones and status reads too.
@@ -242,10 +251,16 @@ impl Session {
         }
     }
 
-    /// A warning with the same code is replaced.
+    /// A warning with the same code is replaced where it stands.
     pub fn warn(&mut self, code: &'static str, message: String) {
-        self.warnings.retain(|warning| warning.code != code);
-        self.warnings.push(Warning { code, message });
+        let same = self
+            .warnings
+            .iter_mut()
+            .find(|warning| warning.code == code);
+        match same {
+            Some(warning) => warning.message = message,
+            None => self.warnings.push(Warning { code, message }),
+        }
     }
 
     /// The workspace-relative path of a FILE or DIR argument.
@@ -486,6 +501,40 @@ impl Session {
             gap,
             refreshed: lost == 0,
         })
+    }
+
+    /// Whether the server knows what stands at each place, in the order of the places; shorter when the time ran out. For
+    /// many small questions after one of `query`, which has waited for the index.
+    pub fn know(&mut self, places: &[(&str, SourcePosition)]) -> Vec<bool> {
+        let (next, until) = (AtomicUsize::new(0), self.deadline - RESERVE);
+        let backend = &self.backend;
+        let ask = || {
+            let mut known = Vec::new();
+            while Instant::now() < until {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some((file, at)) = places.get(index) else {
+                    break;
+                };
+                let mut answer = backend.definition(Path::new(file), *at);
+                while is_transient(&answer) && Instant::now() + POLL < until {
+                    std::thread::sleep(POLL);
+                    answer = backend.definition(Path::new(file), *at);
+                }
+                known.push((index, answer.is_ok_and(|answer| holds_any(&answer.result))));
+            }
+            known
+        };
+        let mut known: Vec<(usize, bool)> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..WORKERS).map(|_| scope.spawn(ask)).collect();
+            let answers = workers.into_iter().filter_map(|worker| worker.join().ok());
+            answers.flatten().collect()
+        });
+        self.timings.backend_calls += known.len();
+        known.sort_unstable();
+        // Up to the first that is missing.
+        let in_order = known.into_iter().enumerate();
+        let in_order = in_order.take_while(|(index, (asked, _))| index == asked);
+        in_order.map(|(_, (_, known))| known).collect()
     }
 
     /// Whether there is time for another question, with some kept back for the answer itself.

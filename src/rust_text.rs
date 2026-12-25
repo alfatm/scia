@@ -1,5 +1,5 @@
 //! What the text of the Rust files says where rust-analyzer does not: which files may define a name that its cut list
-//! leaves out, and which lines in macro bodies may use one.
+//! leaves out, and which places may use one.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
@@ -11,9 +11,6 @@ use crate::mentions::is_word;
 use crate::projects::MAX_READ;
 use crate::symbols::{Selector, SymbolKind};
 
-/// How many lines of macro bodies a warning names.
-const MAX_MACRO_LINES: usize = 10;
-
 /// The files that may define what the selector names; `None` when they are too many to read, or not all can be searched.
 /// It never leaves out a file that does define it, because the caller takes a single hit for the only one. Only hidden
 /// directories and what cargo has built are not looked into: other checkouts of the project stand there.
@@ -23,7 +20,7 @@ pub fn files_defining(session: &Session, selector: &Selector) -> Option<Vec<Stri
     let name = name.strip_prefix("r#").unwrap_or(name);
     let containers: Vec<String> = selector.containers().flat_map(words_of).collect();
     let mut defining = Vec::new();
-    for (file, text) in holding(session, name).ok()? {
+    for (file, text) in reading(session, |text| text.contains(name)).ok()? {
         let code = code(&text);
         let heads = impl_heads(&code);
         let held = containers.iter().all(|word| may_hold(&code, &heads, word));
@@ -42,41 +39,76 @@ pub struct Used<'a> {
     pub own_type: Option<&'a str>,
 }
 
-/// Warns of the lines in macro bodies that may use the name, where rust-analyzer sees no use: with them the caller needs
-/// no search of its own.
-pub fn warn_of_macro_bodies(session: &mut Session, used: &Used) {
-    let files = match holding(session, used.name) {
-        Ok(files) => files,
-        Err(reason) => {
-            let message = format!("the bodies of macros were not searched for the name: {reason}");
-            return session.warn("text_search_failed", message);
-        }
-    };
-    let mut places = Vec::new();
-    for (file, text) in files {
-        let lines = used.in_macro_bodies(&text);
-        places.extend(lines.into_iter().map(|line| format!("{file}:{line}")));
-    }
-    if places.is_empty() {
-        return;
-    }
-    let more = places.len().saturating_sub(MAX_MACRO_LINES);
-    places.truncate(MAX_MACRO_LINES);
-    let rest = if more > 0 {
-        format!(" and {more} more")
-    } else {
-        String::new()
-    };
-    let message = format!(
-        "{} also stands in macro bodies, where the server sees no use; look whether it is this one: {}{rest}",
-        used.name,
-        places.join(", ")
-    );
-    session.warn("macro_bodies", message);
+/// A place that may use what is asked about.
+pub struct Candidate {
+    pub file: String,
+    /// From 0, as the column, which counts characters.
+    pub line: u32,
+    pub column: u32,
+    /// The line, without the blanks around it.
+    pub text: String,
+    /// It stands where the server may know nothing although it has loaded the file.
+    pub unsure: bool,
 }
 
-/// The Rust files that hold the text, relative to the workspace, with their contents.
-fn holding(session: &Session, text: &str) -> Result<Vec<(String, String)>, String> {
+/// The places in all Rust files that may use it by their text, those in files with the name of its type first.
+pub fn candidates(session: &Session, used: &Used) -> Result<Vec<Candidate>, String> {
+    let own_type = used.own_type;
+    let holds =
+        |text: &str| text.contains(used.name) || own_type.is_some_and(|own| text.contains(own));
+    let files = reading(session, holds)?;
+    let mut types: BTreeSet<&str> = own_type.into_iter().collect();
+    if let Some(own) = own_type {
+        types.extend(files.iter().flat_map(|(_, text)| other_names(text, own)));
+    }
+    let mut candidates = Vec::new();
+    for (file, text) in &files {
+        let about_type = types.iter().any(|name| text.contains(name));
+        let places = used.places_in(text, &types).into_iter();
+        candidates.extend(places.map(|place| (!about_type, candidate(file, text, place))));
+    }
+    candidates.sort_by_key(|(last, _)| *last);
+    Ok(candidates.into_iter().map(|(_, found)| found).collect())
+}
+
+fn candidate(file: &str, text: &str, (at, unsure): (usize, bool)) -> Candidate {
+    let start = text[..at].rfind('\n').map_or(0, |end| end + 1);
+    let whole = text[start..].lines().next().unwrap_or_default();
+    let number = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+    Candidate {
+        file: file.to_owned(),
+        line: number(text[..start].matches('\n').count()),
+        column: number(text[start..at].chars().count()),
+        text: whole.trim().to_owned(),
+        unsure,
+    }
+}
+
+/// What else the text calls the type: `B` in `use a::A as B` and in `type B = a::A`.
+fn other_names<'a>(text: &'a str, own: &str) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    for (_, before, after) in places(text, own) {
+        let first = |text: &'a str| text.trim_start().split(|next| !is_word(next)).next();
+        let renamed = after.trim_start().strip_prefix("as ").and_then(first);
+        let line = before
+            .rsplit(['\n', ';', '{', '}'])
+            .next()
+            .unwrap_or_default();
+        let aliased = line
+            .rsplit_once("type ")
+            .filter(|(_, rest)| rest.contains('='));
+        let aliased = aliased.and_then(|(_, rest)| first(rest));
+        names.extend(renamed.into_iter().chain(aliased));
+    }
+    names.retain(|name| !name.is_empty() && *name != "_");
+    names
+}
+
+/// The Rust files whose contents are wanted, relative to the workspace, with these contents.
+fn reading(
+    session: &Session,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<(String, String)>, String> {
     let root = session.root();
     let in_time = || {
         let late = || "the time ran out; raise --timeout".to_owned();
@@ -87,7 +119,7 @@ fn holding(session: &Session, text: &str) -> Result<Vec<(String, String)>, Strin
         in_time()?;
         let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         let contents = String::from_utf8_lossy(&bytes);
-        if contents.contains(text) {
+        if wanted(&contents) {
             let file = shown.strip_prefix(root).unwrap_or(&shown);
             found.push((file.to_string_lossy().into_owned(), contents.into_owned()));
         }
@@ -321,47 +353,119 @@ fn may_define(code: &str, name: &str) -> bool {
     })
 }
 
-/// The bodies of the macros that the code defines, with their arguments.
-fn macro_bodies(code: &str) -> Vec<Range<usize>> {
-    let by_rules = places(code, "macro_rules").map(|(_, _, after)| (after, false));
-    let by_keyword = places(code, "macro").map(|(_, _, after)| (after, true));
-    let mut bodies = Vec::new();
-    for (after, braces) in by_rules.chain(by_keyword) {
-        let start = after.find(['(', '[', '{']).unwrap_or(after.len());
-        let start = code.len() - after.len() + start;
-        let mut depth = 0_usize;
-        let end = after.char_indices().find(|(_, character)| {
-            match character {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth = depth.saturating_sub(1),
-                _ => return false,
-            }
-            // `macro m($x) { … }` has its arguments in a pair of their own.
-            depth == 0 && (*character == '}' || !braces)
-        });
-        let end = end.map_or(code.len(), |(end, _)| code.len() - after.len() + end);
-        bodies.push(start..end);
+/// Definitions and calls of macros, with their arguments.
+fn macros(code: &str) -> Vec<Range<usize>> {
+    let calls = code.match_indices('!').filter_map(|(at, _)| {
+        let after = &code[at + 1..];
+        // `macro_rules! name {`.
+        let named = after.trim_start().trim_start_matches(is_word).trim_start();
+        let called = code[..at].trim_end().ends_with(is_word) && named.starts_with(['(', '[', '{']);
+        called.then(|| at..at + 1 + group_end(after))
+    });
+    let by_keyword = places(code, "macro").map(|(at, _, after)| {
+        let open = after.find('{').unwrap_or(after.len());
+        at..code.len() - after.len() + open + group_end(&after[open..])
+    });
+    calls.chain(by_keyword).collect()
+}
+
+/// What stands under a `cfg`: from the attribute to the end of the item, or of the file for an inner attribute.
+fn switched(code: &str) -> Vec<Range<usize>> {
+    let words = ["cfg", "cfg_attr"].into_iter();
+    let switched = words.flat_map(|word| places(code, word));
+    let switched = switched.filter_map(|(at, before, after)| {
+        let head = before.trim_end().strip_suffix('[')?.trim_end();
+        if head.ends_with('!') {
+            return Some(at..code.len());
+        }
+        let start = code.len() - after.len() + after.find(']').unwrap_or(after.len());
+        head.ends_with('#')
+            .then(|| at..start + item_end(&code[start..]))
+    });
+    switched.collect()
+}
+
+/// The end of the first pair of brackets, with all that stands in it.
+fn group_end(code: &str) -> usize {
+    let mut depth = 0_usize;
+    let end = code.char_indices().find(|(_, character)| {
+        match character {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ => return false,
+        }
+        depth == 0
+    });
+    end.map_or(code.len(), |(end, _)| end + 1)
+}
+
+/// The end of the item, field or statement behind the `]` of its attribute.
+fn item_end(code: &str) -> usize {
+    let mut depth = 0_usize;
+    let mut characters = code.char_indices().skip(1);
+    let end = characters.find(|(_, character)| match character {
+        '(' | '[' | '{' => {
+            depth += 1;
+            false
+        }
+        ')' | ']' | '}' if depth == 0 => true,
+        ')' | ']' | '}' => {
+            depth -= 1;
+            depth == 0 && *character == '}'
+        }
+        ';' | ',' => depth == 0,
+        _ => false,
+    });
+    end.map_or(code.len(), |(end, _)| end + 1)
+}
+
+/// The lines of examples in documentation comments, without the marks of the comments.
+fn examples(text: &str) -> Vec<Range<usize>> {
+    let mut examples = Vec::new();
+    let mut inside = false;
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let end = start + line.len();
+        let trimmed = line.trim_start();
+        let documentation = ["///", "//!"]
+            .iter()
+            .find_map(|mark| trimmed.strip_prefix(mark));
+        match documentation {
+            Some(shown) if shown.trim_start().starts_with("```") => inside = !inside,
+            Some(shown) if inside => examples.push(end - shown.len()..end),
+            Some(_) => {}
+            None => inside = false,
+        }
+        start = end;
     }
-    bodies
+    examples
 }
 
 impl Used<'_> {
-    /// The lines in macro bodies that may use it, with their numbers from 1.
-    fn in_macro_bodies(&self, text: &str) -> BTreeSet<usize> {
-        if !text.contains("macro") {
-            return BTreeSet::new();
+    /// Where the text may use it, in code and in the examples of the documentation, and whether the server may know
+    /// nothing there. `types` are all names of its type.
+    fn places_in(&self, text: &str, types: &BTreeSet<&str>) -> Vec<(usize, bool)> {
+        if !text.contains(self.name) {
+            return Vec::new();
         }
+        let has_type = types.iter().any(|name| places(text, name).next().is_some());
+        let may_be =
+            |(_, before, after): &(usize, &str, &str)| self.may_be(types, has_type, before, after);
         let code = code(text);
-        let bodies = macro_bodies(&code);
-        let uses = places(&code, self.name).filter(|(at, before, after)| {
-            bodies.iter().any(|body| body.contains(at)) && self.may_be(&code, before, after)
-        });
-        uses.map(|(at, ..)| code[..at].matches('\n').count() + 1)
-            .collect()
+        let unsure = [macros(&code), switched(&code)].concat();
+        let unsure = |at: usize| unsure.iter().any(|range| range.contains(&at));
+        let in_code = places(&code, self.name).filter(may_be);
+        let mut found: Vec<(usize, bool)> = in_code.map(|(at, ..)| (at, unsure(at))).collect();
+        for example in examples(text) {
+            let uses = places(&text[example.clone()], self.name).filter(may_be);
+            found.extend(uses.map(|(at, ..)| (example.start + at, true)));
+        }
+        found.sort_unstable();
+        found
     }
 
     /// Whether the name between the two may be the one asked about.
-    fn may_be(&self, code: &str, before: &str, after: &str) -> bool {
+    fn may_be(&self, types: &BTreeSet<&str>, has_type: bool, before: &str, after: &str) -> bool {
         let (head, next) = (before.trim_end(), after.trim_start());
         // `$f`, and the kind of argument in `$x:f`.
         let argument = head
@@ -370,9 +474,11 @@ impl Used<'_> {
         if before.ends_with('$') || argument {
             return false;
         }
-        let defined = last_word(head) == "fn";
+        // Only that of a trait is defined more than once.
+        let defined = self.own_type.is_none() && last_word(head) == "fn";
         let path = head.strip_suffix("::");
-        let reached = head.ends_with('.') || path.is_some_and(|path| self.may_reach(code, path));
+        let reached =
+            head.ends_with('.') || path.is_some_and(|path| self.may_reach(types, has_type, path));
         match (self.kind, self.own_type) {
             (Some(SymbolKind::Method), _) | (Some(SymbolKind::Function), Some(_)) => {
                 reached || defined
@@ -388,19 +494,14 @@ impl Used<'_> {
         }
     }
 
-    /// Not through the name of another type, as in `Vec::new` when it is the `new` of `Stack`, unless the file gives a type
-    /// that name.
-    fn may_reach(&self, code: &str, path: &str) -> bool {
+    /// Not through the name of another type, as in `Vec::new` when it is the `new` of `Stack`, nor through `Self` in a file
+    /// that does not name the type.
+    fn may_reach(&self, types: &BTreeSet<&str>, has_type: bool, path: &str) -> bool {
         let word = last_word(path);
         let plain = word.starts_with(char::is_uppercase)
             && !path.trim_end().trim_end_matches(is_word).ends_with('$');
-        let own = |own: &str| {
-            let renames = |before| ["as", "type"].contains(&last_word(before));
-            own == word
-                || word == "Self"
-                || places(code, word).any(|(_, before, _)| renames(before))
-        };
-        !plain || self.own_type.is_none_or(own)
+        let own = types.contains(word) || word == "Self" && has_type;
+        !plain || self.own_type.is_none() || own
     }
 }
 
@@ -551,59 +652,121 @@ mod tests {
 
     #[test]
     fn a_type_by_another_name_is_still_the_type() {
+        for (text, expected) in [
+            ("pub use a::{Stack as Pile, B};", &["Pile"][..]),
+            ("pub(crate) type Pile<T> = a::Stack<T>;", &["Pile"]),
+            (
+                "use a::Stack;\nfn f(b: Stack) -> B { type_of(b) as Stack }",
+                &[],
+            ),
+            ("use a::Stack as _;", &[]),
+        ] {
+            assert_eq!(other_names(text, "Stack"), expected, "{text}");
+        }
         let used = Used {
             name: "new",
             kind: Some(SymbolKind::Function),
             own_type: Some("Stack"),
         };
-        let body = "macro_rules! new { () => { Pile::new() } }";
-        assert!(used.in_macro_bodies(body).is_empty());
-        for named in ["use a::Stack as Pile;", "type Pile = Stack;"] {
-            let text = format!("{named}\n{body}");
-            assert_eq!(used.in_macro_bodies(&text).len(), 1, "{text}");
+        let types = BTreeSet::from(["Stack", "Pile"]);
+        for (text, expected) in [
+            ("Stack::new()", 1),
+            ("$crate::Pile::new()", 1),
+            ("Vec::new()", 0),
+            ("$name::new()", 1),
+            ("pile::new()", 1),
+            ("impl Stack { fn a() { Self::new() } }", 1),
+            ("impl Vec { fn a() { Self::new() } }", 0),
+            ("fn new() {}", 0),
+        ] {
+            assert_eq!(used.places_in(text, &types).len(), expected, "{text}");
         }
     }
 
     #[test]
-    fn a_use_in_a_macro_body_is_told_from_other_words() {
+    fn places_the_server_may_know_nothing_of_are_marked() {
+        let source = "\
+//! ```
+//! x.f(); // unsure
+//! ```
+//! x.f();
+fn a() { x.f() }
+macro_rules! b { ($x:expr) => { $x.f() } } // unsure
+fn c() { d!(x.f()); } // unsure
+fn e() { !(x.f()) }
+#[cfg(windows)]
+fn g() {
+    x.f(); // unsure
+}
+fn h() { x.f() }
+macro i($x:expr) { $x.f() } // unsure
+fn j() {
+    #[cfg(windows)]
+    x.f(); // unsure
+    x.f();
+}
+struct K {
+    #[cfg(windows)]
+    a: [u8; { x.f() }], // unsure
+    b: [u8; { x.f() }],
+}
+/// ```no_run
+/// x.f(); // unsure
+fn l() { x.f() }
+mod m {
+    #![cfg(windows)]
+    x.f(); // unsure
+}
+";
+        let used = Used {
+            name: "f",
+            kind: Some(SymbolKind::Method),
+            own_type: Some("A"),
+        };
+        let lines: Vec<&str> = source.lines().collect();
+        let mut found = 0;
+        for place in used.places_in(source, &BTreeSet::from(["A"])) {
+            let candidate = candidate("", source, place);
+            let line = lines[candidate.line as usize];
+            assert_eq!(candidate.unsure, line.contains("// unsure"), "{line}");
+            assert_eq!(&line[candidate.column as usize..][..1], "f", "{line}");
+            found += 1;
+        }
+        // All but the line of the documentation that is no example.
+        assert_eq!(found, source.matches(".f()").count() - 1);
+    }
+
+    #[test]
+    fn a_use_is_told_by_the_kind_of_what_is_asked_about() {
         let source = "\
 x.f();
-macro_rules! one { ($x:expr) => { $x.f() } } // one
-x.f();
-#[macro_export] macro_rules! two { ($x:expr) => { $x.f() };
-($f:expr, $g:f) => {{
-    // x.f()
-    impl A for B { fn f() {} }
-    $f.g(f);
-    $x
-        . f();
-    A::f($x.off());
-};};
-    (f: $f:expr) => { C { f: $f } };
-    () => { C { f } C { ref mut f } }
-}
-x.f();
-pub macro three($x:expr) { $x.f() }
-macro_rules! four(($x:expr) => ($x.f()));
-x.f(); C { f: 1 };
+fn f() {}
+($f:expr, $g:f);
+f(1);
+A::f(x);
+C { f: 1, g };
+let C { ref mut f } = c;
+use a::f;
+x
+    .f();
 ";
-        let lines = |kind, own_type| -> Vec<usize> {
+        let lines = |kind, own_type: Option<&str>| -> Vec<u32> {
             let used = Used {
                 name: "f",
                 kind: Some(kind),
                 own_type,
             };
-            used.in_macro_bodies(source).into_iter().collect()
+            let types = own_type.into_iter().collect();
+            let found = used.places_in(source, &types).into_iter();
+            found
+                .map(|place| candidate("", source, place).line + 1)
+                .collect()
         };
-        assert_eq!(lines(SymbolKind::Method, None), [2, 4, 7, 10, 11, 17, 18]);
-        assert_eq!(
-            lines(SymbolKind::Function, Some("Other")),
-            [2, 4, 7, 10, 17, 18]
-        );
-        assert_eq!(lines(SymbolKind::Field, None), [2, 4, 10, 13, 14, 17, 18]);
-        assert_eq!(
-            lines(SymbolKind::Function, None),
-            [2, 4, 7, 8, 10, 11, 13, 14, 17, 18]
-        );
+        // A method of a trait has a definition in every type.
+        assert_eq!(lines(SymbolKind::Method, None), [1, 2, 5, 8, 10]);
+        assert_eq!(lines(SymbolKind::Method, Some("A")), [1, 5, 8, 10]);
+        assert_eq!(lines(SymbolKind::Function, Some("B")), [1, 8, 10]);
+        assert_eq!(lines(SymbolKind::Field, None), [1, 6, 7, 10]);
+        assert_eq!(lines(SymbolKind::Function, None), [1, 2, 4, 5, 6, 7, 8, 10]);
     }
 }
