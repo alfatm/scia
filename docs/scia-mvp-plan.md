@@ -46,11 +46,11 @@ Owner launcher получает проверенный executable + internal arg
 |---|---|
 | `find PATTERN [--file FILE] [--scope DIR] [--kind KIND]` | Bounded exact/prefix/substring ranked candidates |
 | `outline FILE [--depth N]`, `read SYMBOL [--file FILE]` | Иерархия; точные definition bytes |
-| `refs SYMBOL [--limit N] [--group-by symbol] [--include-source]` | Locations по умолчанию; enrichment опционален |
+| `refs SYMBOL [--limit N] [--group-by symbol] [--include-source] [--count]` | Locations по умолчанию, в compact со строкой; enrichment опционален; `--count` — число использований по файлам |
 | `inspect SYMBOL [--file FILE] [--source] [--refs N] [--diagnostics]` | Single resolve; составной read-only context; bounded parts с explicit partial/unsupported/stale |
 | `definition/declaration/hover/type-definition/implementations SYMBOL` | Selector/explicit file+position, capability-aware |
 | `diagnostics [--file FILE] [--symbol SYMBOL] [--all]` | File/symbol; workspace только с --all при поддержке, без target запросить scope; bounded freshness-aware |
-| `replace SYMBOL --stdin`, `insert SYMBOL --before/--after --stdin` | Общий range edit; `--locator JSON` или `--expected-digest SHA256` + scoped selector обязательны для range edits; code также `--from-file` |
+| `replace SYMBOL --stdin`, `insert SYMBOL --before/--after --stdin` | Общий range edit; правит определение в текущем виде; `--locator JSON` или `--expected-digest SHA256` + scoped selector отказывают, если файл изменился после чтения; code также `--from-file` |
 | `rename SYMBOL NEW_NAME` | PrepareRename внутри при capability; multi-file verified preview |
 | `preview show/discard ID`, `apply ID`, `receipt show ID`, `recovery status` | Exact lifecycle, без auto-apply |
 | `version`, `doctor`, `help`, `schema` | Fork rev, health и прямой discovery backend capabilities; schema из реальных types on demand, без отдельного registry |
@@ -62,7 +62,7 @@ SourceLocator: canonical workspace scope + relative file/URI + half-open UTF-8 b
 
 ### 3.3. Mutation safety (обязательно)
 
-1. Range edit требует SourceLocator или expected digest + scoped selector. Проверить workspace, digest/ranges прежде чем строить edit; выполнить fresh scoped resolve/sync с текущим session evidence. Restart при неизменном файле не инвалидирует locator, но preview связан со своей generation. Не редактировать по устаревшему locator.
+1. Range edit берёт определение по имени, SourceLocator или expected digest + scoped selector. По имени — текущее определение, неоднозначное имя → отказ; что уйдёт, показывает preview. Проверить workspace, digest/ranges прежде чем строить edit; выполнить fresh scoped resolve/sync с текущим session evidence. Restart при неизменном файле не инвалидирует locator, но preview связан со своей generation. Не редактировать по устаревшему locator.
 2. Range edits: один TextEdit constructor для replace/insert. Semantic edits: prepareRename внутри rename при capability, затем native LSP WorkspaceEdit. Общий planner path с expected target paths/existence/digests. Rename: до LSP query получить синхронизированную evidence для известного target set; все фактические edit targets должны быть покрыты. Неожиданный файл/неподтверждённый digest → отказ, не делать новый rename автоматически.
 3. Передать planner. Backend сверяет каждый before manifest entry с expected set/existence/digest, session/workspace; атомарно связывает verified metadata с preview record до выдачи ID. F03 переиспользует существующий механизм либо минимально расширяет его. Никаких SCIA sidecar/journal, непроверенных ID.
 4. Apply exact ID: backend сохраняет policy/identity/expiry, rechecks manifest/trust, применяет сохранённый план, возвращает receipt или observable recovery. Foreign/stale/expired/corrupt preview → отказ. Не повторять write при неизвестном outcome. Не гарантировать whole-workspace freshness или atomicity при неконтролируемых внешних writers.

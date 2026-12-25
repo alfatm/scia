@@ -17,6 +17,7 @@ scia apply prv_…                                               # writes the pr
 - A symbol is `name`, `Type/method` or `/name` for the top level of a file; `--file FILE` narrows it.
 - The first command starts the server and waits for it. No setup; only when one fails with exit code 4, run
   `scia doctor --start --format compact` and do what it says.
+- `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
 - A list without `! partial` is all the server knows: do not search for it again with `rg`. It lacks the bodies of
   `macro_rules!` and code behind an inactive `cfg`.
 - To change a signature, edit the definition and let the compiler list the calls to change: that is shorter than `refs`.

@@ -189,7 +189,7 @@ fn input(from: &TextArgs) -> Result<String, Failure> {
 fn edit_target(session: &mut Session, edit: &EditArgs) -> Result<Target, Failure> {
     let symbol = edit.symbol.as_deref().unwrap_or_default();
     if edit.locator.is_none() && edit.expected_digest.is_none() {
-        return resolve_target(session, symbol, edit.file.as_deref(), None);
+        return resolve_target(session, symbol, edit.file.as_deref(), edit.kind);
     }
     let Some(locator) = &edit.locator else {
         let file = edit.file.as_deref().unwrap_or_default();
@@ -206,7 +206,7 @@ fn edit_target(session: &mut Session, edit: &EditArgs) -> Result<Target, Failure
                 )
             });
         }
-        return resolve_target(session, symbol, Some(file), None);
+        return resolve_target(session, symbol, Some(file), edit.kind);
     };
     let selector = edit.symbol.as_deref().map(parse_selector).transpose()?;
     let file = edit

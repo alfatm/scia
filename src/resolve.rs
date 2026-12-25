@@ -387,8 +387,9 @@ fn resolve_by(
             .map(|(file, symbol)| format!("{} in {}", quoted(&symbol.qualified()), file.file))
             .collect();
         let message = format!(
-            "this is about {}, the type's own; not about {}",
+            "this is about {} in {}, no method of a trait; not about {}",
             quoted(&symbol.qualified()),
+            file.file,
             others.join(", ")
         );
         session.warn("trait_methods_left_out", message);

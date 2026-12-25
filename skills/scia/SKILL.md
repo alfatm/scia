@@ -44,6 +44,7 @@ needed: the first command starts the server and waits for its index.
 ## Fewer steps
 
 - One `inspect` answers what `find`, `read` and `refs` answer in three commands.
+- `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
 - The lines come with the uses: there is no need to open the files for them, nor to count them with a script.
 - A list without `! partial` is all the server knows. Do not search for the same again with `rg`, except in the places
   named above.

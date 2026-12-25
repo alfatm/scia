@@ -12,7 +12,7 @@ scia outline src/service.rs --depth 1 --format compact
 server's index, which leaves out fields and, in Rust, impl blocks: name their file with `--file`. In a repository of
 several languages it asks every server whose files hold the name. A name that fits several
 symbols is refused with the candidates (exit code 3). The one exception is in Rust: `Type/method` means the type's own
-method when traits of the type have one of that name too, as in a call, and `trait_methods_left_out` names the others.
+method when traits of the type have one of that name too, as in a call. `trait_methods_left_out` names the others: look at them, another type of the same name may be among them.
 A command that edits refuses this case as well.
 
 In several projects at once, up to 8, and only with `find`:

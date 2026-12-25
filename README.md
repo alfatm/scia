@@ -42,7 +42,7 @@ what a command cost.
 
 The default output is one JSON object. A name that fits several symbols is refused with the candidates, never guessed.
 Only a question about a Rust `Type/method` takes the type's own method before those of its traits, as a call does, and
-warns of the others (`trait_methods_left_out`); an edit refuses there too.
+warns of the others, which may also be of another type of that name (`trait_methods_left_out`); an edit refuses there too.
 
 A change is a preview first. Nothing is written until `apply`, which writes exactly what the preview shows:
 

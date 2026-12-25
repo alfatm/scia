@@ -163,13 +163,15 @@ fn parse_symbols(text: &str) -> Result<u16, String> {
 }
 
 fn up_to(text: &str, most: u16) -> Result<u16, String> {
-    let count: u64 = text
-        .parse()
-        .map_err(|_| "it must be a whole number".to_owned())?;
+    if text.is_empty() || !text.bytes().all(|digit| digit.is_ascii_digit()) {
+        return Err("it must be a whole number".to_owned());
+    }
+    // All that can fail now is that the number is too large.
+    let count: u16 = text.parse().unwrap_or(most);
     if count == 0 {
         return Err("it must be at least 1".to_owned());
     }
-    Ok(u16::try_from(count).unwrap_or(most).min(most))
+    Ok(count.min(most))
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -409,6 +411,9 @@ pub struct EditArgs {
     /// The file the symbol is in
     #[arg(long)]
     pub file: Option<String>,
+    /// function, method, struct, …
+    #[arg(long, value_parser = parse_kind, requires = "symbol", conflicts_with = "locator")]
+    pub kind: Option<SymbolKind>,
     /// The locator that `scia read` gave; the edit is refused when the file has changed since
     #[arg(long, value_name = "JSON", value_parser = parse_locator, conflicts_with = "expected_digest")]
     pub locator: Option<SourceLocator>,

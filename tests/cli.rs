@@ -847,7 +847,7 @@ fn places_come_with_their_lines_where_they_are_read() {
     let fixture = Fixture::shared();
     let line = "service.create(name)";
     let inspected = fixture
-        .scia(&["inspect", "UserService/create", "--refs", "5"])
+        .scia(&["inspect", "UserService/create", "--refs", "100000"])
         .ok();
     assert_eq!(inspected["result"]["refs"]["items"][0]["text"], line);
     let refs = ["refs", "UserService/create"];
@@ -1781,7 +1781,13 @@ fn an_edit_that_names_only_the_symbol_shows_what_goes() {
     fixture.apply(&preview);
     assert!(fixture.text(SERVICE).contains(NEW_CREATE));
 
-    let insert = ["insert", "--after", "UserService/create"];
+    let insert = [
+        "insert",
+        "--after",
+        "UserService/create",
+        "--kind",
+        "method",
+    ];
     fixture.apply(&fixture.edit(&insert, "\n    // mine").ok());
     let expected = format!("{NEW_CREATE}\n    // mine\n");
     assert!(fixture.text(SERVICE).contains(&expected));

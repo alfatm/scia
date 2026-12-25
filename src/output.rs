@@ -653,6 +653,11 @@ fn changed_lines(diff: &str) -> String {
     let (mut old, mut new) = (Side::default(), Side::default());
     let mut in_run = false;
     for text in diff.split_inclusive('\n') {
+        // The mark of a last line without a line end belongs to the line before it.
+        if text.starts_with('\\') {
+            short.push_str(if in_run { text } else { "" });
+            continue;
+        }
         // Within a hunk every line is one of the source, also one that looks like a header.
         let in_hunk = old.left > 0 || new.left > 0;
         if !in_hunk && let Some(sides) = hunk(text) {
@@ -666,7 +671,7 @@ fn changed_lines(diff: &str) -> String {
             let _ = writeln!(short, "@@ -{} +{} @@", old.line, new.line);
         }
         in_run = changed;
-        let context = in_hunk && !changed && !text.starts_with('\\');
+        let context = in_hunk && !changed;
         if context || (changed && text.starts_with('-')) {
             old.pass();
         }
@@ -1543,6 +1548,16 @@ mod tests {
              @@ -6 +6 @@\n-old 2\n-old 3\n+new 2\n+new 3\n\
              @@ -20 +20 @@\n-old\n+new\n"
         );
+    }
+
+    #[test]
+    fn the_mark_of_a_missing_line_end_stays_with_its_line() {
+        let mark = "\\ No newline at end of file\n";
+        let above = format!("@@ -1,2 +1,2 @@\n-old\n+new\n end\n{mark}");
+        assert_eq!(changed_lines(&above), "@@ -1 +1 @@\n-old\n+new\n");
+        let last = format!("@@ -1,2 +1,2 @@\n one\n-old\n{mark}+new\n{mark}");
+        let expected = format!("@@ -2 +2 @@\n-old\n{mark}+new\n{mark}");
+        assert_eq!(changed_lines(&last), expected);
     }
 
     #[test]
