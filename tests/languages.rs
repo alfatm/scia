@@ -328,7 +328,8 @@ fn callers_in_other_projects_are_pointed_to() {
             "import { UserService } from \"./service\";\nnew UserService().create(\"near\");\n",
         );
         if method != "create" {
-            fixture.rename(&["UserService/create", method, "--file", SERVICE]);
+            let rename = ["UserService/create", method, "--file", SERVICE];
+            fixture.rename(&[&rename[..], &["--mentions-checked"]].concat());
         }
         let selector = format!("UserService/{method}");
 
@@ -564,4 +565,71 @@ fn a_constructor_is_used_by_the_name_of_its_class() {
     let file = "packages/api/src/built.ts";
     let found = fixture.places(&["refs", "Built/constructor", "--file", file]);
     assert!(found.contains(&format!("{USE}:2")), "{found:?}");
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn a_rename_stops_at_components_the_server_does_not_read() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: false });
+    // A longer word is no mention.
+    fixture.write("packages/ui/src/Other.svelte", "<p>createUser</p>\n");
+    let rename = ["rename", "UserService/create", "make", "--file", SERVICE];
+
+    let refused = fixture.run(&rename);
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    let error = &refused["error"];
+    assert_eq!(error["code"], "still_mentioned", "{refused}");
+    let lines: Vec<(&str, u64)> = error["data"]["mentions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|mention| {
+            (
+                mention["file"].as_str().unwrap(),
+                mention["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(lines, [(APP, 4), (APP, 6)]);
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("typescript-svelte-plugin"), "{message}");
+
+    // What the caller has looked at stays, and is named again.
+    let before = fixture.text(APP);
+    let preview = fixture.scia(&[&rename[..], &["--mentions-checked"]].concat());
+    let codes = warnings(&preview);
+    assert!(codes.contains(&"other_languages"), "{preview}");
+    fixture.scia(&["apply", preview["result"]["previewId"].as_str().unwrap()]);
+    assert_eq!(fixture.text(APP), before);
+    assert!(fixture.text(USE).contains(".make("));
+
+    // `greet` stands in no component.
+    fixture.rename(&["greet", "welcome", "--file", SERVICE]);
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn doctor_tells_what_keeps_the_server_from_reading_components() {
+    let problems = |fixture: &Fixture| -> Vec<String> {
+        let doctor = fixture.scia(&["doctor"]);
+        assert_eq!(doctor["result"]["ready"], true, "{doctor}");
+        let problems = doctor["result"]["problems"].as_array().unwrap().iter();
+        problems
+            .map(|problem| problem["code"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let lacking = Fixture::new(TypeScript::Six { plugin: false });
+    assert_eq!(problems(&lacking), ["svelte_plugin_missing"]);
+    // A project may name the plugin itself.
+    let named = TSCONFIG.replace(
+        "\"strict\": true",
+        "\"plugins\": [{\"name\": \"typescript-svelte-plugin\"}]",
+    );
+    lacking.write("packages/ui/tsconfig.json", &named);
+    assert_eq!(problems(&lacking), [""; 0]);
+
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    assert_eq!(problems(&fixture), [""; 0]);
+    std::fs::remove_file(fixture.path("mono/packages/ui/node_modules/svelte")).unwrap();
+    assert_eq!(problems(&fixture), ["svelte_not_installed"]);
 }

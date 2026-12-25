@@ -315,6 +315,10 @@ pub enum Command {
         /// A locator from an earlier answer, instead of SYMBOL
         #[arg(long, value_name = "JSON", value_parser = parse_locator, conflicts_with_all = ["file", "kind"])]
         locator: Option<SourceLocator>,
+        /// Go on although the name stands in files the server does not look into, after a look at the lines that
+        /// `still_mentioned` lists; they stay as they are
+        #[arg(long)]
+        mentions_checked: bool,
     },
     /// Preview the deletion of one definition that is not `pub` and has no use the language server knows
     #[command(group = one_symbol())]

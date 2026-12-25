@@ -12,6 +12,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use crate::backend::{Session, SourceFile};
+use crate::mentions::mentions;
 use crate::output::{Exit, Failure};
 
 /// How many files are shown to one server before a question.
@@ -26,12 +27,12 @@ pub const PROJECTS_NOT_SEARCHED: &str = "projects_not_searched";
 const MAX_NAMED: usize = 3;
 
 /// What makes a directory a project of its own to the TypeScript and Svelte servers.
-const PROJECT_FILES: [&str; 2] = ["tsconfig.json", "jsconfig.json"];
+pub const PROJECT_FILES: [&str; 2] = ["tsconfig.json", "jsconfig.json"];
 
 /// What the servers of component files read too.
-const SCRIPTS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+pub const SCRIPTS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 /// Component files, which use what scripts define.
-const COMPONENTS: [&str; 3] = ["svelte", "vue", "astro"];
+pub const COMPONENTS: [&str; 3] = ["svelte", "vue", "astro"];
 
 /// The configured servers and the files each answers for.
 #[derive(Debug, Clone)]
@@ -313,6 +314,8 @@ pub struct Uses {
     others: Vec<String>,
     /// Files in other projects than the one the server looks in.
     elsewhere: Vec<String>,
+    /// The names that a use may stand under.
+    names: Vec<String>,
 }
 
 /// Shows the server of `file` the projects that may use what is called `name` in it.
@@ -322,6 +325,7 @@ pub fn show_uses(session: &mut Session, file: &SourceFile, name: &str) -> Result
         unshown: Vec::new(),
         others: Vec::new(),
         elsewhere: Vec::new(),
+        names: vec![name.to_owned()],
     };
     if name.is_empty() || is_rust(&file.file) {
         return Ok(uses);
@@ -332,6 +336,7 @@ pub fn show_uses(session: &mut Session, file: &SourceFile, name: &str) -> Result
     };
     let mut holding = files_by_server(session, name, false, &routes)?;
     for name in other_names(file, name) {
+        uses.names.push(name.to_owned());
         for (server, files) in files_by_server(session, name, false, &routes)? {
             let known = holding.entry(server).or_default();
             let new: Vec<_> = files
@@ -410,13 +415,28 @@ impl Uses {
         ))
     }
 
-    /// Warns of the files that hold `name`, are not in `known`, and which the server was not shown.
-    pub fn warn_of_others(&self, session: &mut Session, name: &str, known: &BTreeSet<String>) {
+    /// Warns of the files that hold `name`, are not in `known`, and which the server was not shown, and gives them.
+    pub fn warn_of_others(
+        &self,
+        session: &mut Session,
+        name: &str,
+        known: &BTreeSet<String>,
+    ) -> Vec<String> {
         let Some((server, _)) = &self.server else {
-            return;
+            return Vec::new();
+        };
+        let root = session.root().to_owned();
+        // Git finds the name inside longer words too.
+        let holds = |file: &String| {
+            let text = std::fs::read(root.join(file)).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            let mut names = self.names.iter();
+            text.is_empty() || names.any(|name| !mentions(&text, name, None).is_empty())
         };
         let unknown = |files: &[String]| -> Vec<String> {
-            let unknown = files.iter().filter(|file| !known.contains(*file));
+            let unknown = files
+                .iter()
+                .filter(|file| !known.contains(*file) && holds(file));
             unknown.cloned().collect()
         };
         let unread = unknown(&self.others);
@@ -435,6 +455,7 @@ impl Uses {
             );
             session.warn("other_projects", message);
         }
+        [unread, elsewhere].concat()
     }
 }
 
@@ -476,7 +497,7 @@ pub fn named(files: &[String]) -> String {
     named
 }
 
-fn has_extension(file: &str, extensions: &[&str]) -> bool {
+pub fn has_extension(file: &str, extensions: &[&str]) -> bool {
     let extension = Path::new(file).extension();
     let extension = extension.and_then(|extension| extension.to_str());
     extension.is_some_and(|extension| extensions.contains(&extension))
@@ -573,6 +594,29 @@ fn files_with(
         // Those without a server use the names of the others too.
         patterns.extend(web().map(|web| format!("*.{web}")));
     }
+    grep(root, text, any_case, &patterns, time)
+}
+
+/// The directories, relative to the workspace, of the projects that have Svelte components.
+pub fn svelte_projects(root: &Path, time: Duration) -> Result<Vec<String>, Failure> {
+    let files = grep(
+        root,
+        "",
+        false,
+        &BTreeSet::from(["*.svelte".to_owned()]),
+        time,
+    )?;
+    let projects = by_project(root, files.into_iter().collect());
+    Ok(projects.into_keys().collect())
+}
+
+fn grep(
+    root: &Path,
+    text: &str,
+    any_case: bool,
+    patterns: &BTreeSet<String>,
+    time: Duration,
+) -> Result<BTreeSet<String>, Failure> {
     let grep = |scope: &[&str]| {
         let mut git = Command::new("git");
         // A repository may name a program for git to run here.
@@ -582,7 +626,7 @@ fn files_with(
         git.arg(if any_case { "-i" } else { "--no-ignore-case" });
         git.args(["-e", text, "--"]);
         // Not `:(icase)`: with it git 2.56 finds nothing from a directory two levels below the repository.
-        git.args(&patterns);
+        git.args(patterns);
         git.arg(":(exclude,glob)**/node_modules/**");
         output(git.current_dir(root), time)
     };

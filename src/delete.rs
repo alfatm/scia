@@ -15,13 +15,11 @@ use serde_json::{Value, json};
 use crate::backend::Session;
 use crate::cli::SymbolArgs;
 use crate::edit::{MAX_REFERENCES, advised, complete, created, range_edit, shared_line};
-use crate::navigation::{self, MAX_LINE_CHARACTERS, Occurrence, Refs};
+use crate::mentions::{Mentions, SHOWN, is_word};
+use crate::navigation::{self, Occurrence, Refs};
 use crate::output::{Exit, Failure, Warning};
 use crate::resolve::{Target, range_unknown, resolve_named};
 use crate::symbols::{Precision, Symbol, SymbolKind};
-
-/// How many uses or mentions a refusal lists.
-const SHOWN: usize = 20;
 
 /// The attributes that make nothing else use what they stand on.
 const HARMLESS: [&str; 15] = [
@@ -294,10 +292,6 @@ fn is_public(item: &str) -> bool {
     })
 }
 
-fn is_word(character: char) -> bool {
-    character.is_alphanumeric() || character == '_'
-}
-
 /// The definition with its lines, and with an empty line where two would be left together, or one at the end of a block.
 fn lines(source: &str, definition: &Range<usize>, enclosed: bool) -> Result<Range<usize>, Failure> {
     let start = source[..definition.start]
@@ -345,8 +339,7 @@ fn nowhere_mentioned(session: &Session, target: &Target) -> Result<(), Failure> 
     let root = Path::new(session.workspace());
     let name = target.symbol.name();
     let name = name.strip_prefix("r#").unwrap_or(name);
-    let mut total = 0;
-    let mut shown = Vec::new();
+    let mut mentions = Mentions::default();
     let own_path = root.join(&target.file.file);
     let in_time = || {
         let late = || "the time ran out; raise --timeout".to_owned();
@@ -359,25 +352,17 @@ fn nowhere_mentioned(session: &Session, target: &Target) -> Result<(), Failure> 
         let text = String::from_utf8_lossy(&bytes);
         let file = shown_path.strip_prefix(root).unwrap_or(&shown_path);
         let own = (path == own_path).then_some(&target.symbol.range);
-        let lines = mentions(&text, name, own);
-        total += lines.len();
-        let room = SHOWN - shown.len();
-        shown.extend(lines.into_iter().take(room).map(|(line, text)| {
-            let text: String = text.trim().chars().take(MAX_LINE_CHARACTERS).collect();
-            json!({"file": file, "line": line, "text": text})
-        }));
+        mentions.add(&file.to_string_lossy(), &text, name, own);
     }
-    if total == 0 {
+    if mentions.total == 0 {
         return Ok(());
     }
     let message = format!(
-        "the server knows of no use of {}, but the name stands on {total} other lines, and it does not see macro bodies, inactive cfgs, strings in attributes, or every crate that shares a file; when none of the lines means it, run this again with --mentions-checked",
-        target.symbol.qualified()
+        "the server knows of no use of {}, but the name stands on {} other lines, and it does not see macro bodies, inactive cfgs, strings in attributes, or every crate that shares a file; when none of the lines means it, run this again with --mentions-checked",
+        target.symbol.qualified(),
+        mentions.total
     );
-    Err(Failure {
-        data: json!({"total": total, "mentionsTruncated": shown.len() < total, "mentions": shown}),
-        ..Failure::new("still_mentioned", Exit::Conflict, message)
-    })
+    Err(mentions.refusal(message))
 }
 
 /// The Rust files below `root` by their canonical paths, each with a path that leads to it. Links are followed, also out
@@ -417,30 +402,6 @@ fn sources(
         }
     }
     Ok(found)
-}
-
-/// The lines that hold the name as a word outside `definition`, with their numbers from 1.
-fn mentions<'a>(
-    source: &'a str,
-    name: &str,
-    definition: Option<&Range<usize>>,
-) -> Vec<(usize, &'a str)> {
-    let is_mention = |at: usize| {
-        let before = source[..at].chars().next_back();
-        let after = source[at + name.len()..].chars().next();
-        let inside = definition.is_some_and(|definition| definition.contains(&at));
-        !inside && ![before, after].into_iter().flatten().any(is_word)
-    };
-    let mut lines = Vec::new();
-    let mut start = 0;
-    for (index, line) in source.split_inclusive('\n').enumerate() {
-        let mut places = line.match_indices(name);
-        if places.any(|(at, _)| is_mention(start + at)) {
-            lines.push((index + 1, line));
-        }
-        start += line.len();
-    }
-    lines
 }
 
 #[cfg(test)]
@@ -514,19 +475,6 @@ mod tests {
         for shared in ["a; [f]\n", "[f] // about a\n", "[f] }\n"] {
             assert_eq!(without(shared), Err("shared_line"), "{shared:?}");
         }
-    }
-
-    #[test]
-    fn a_mention_is_the_whole_name_outside_the_definition() {
-        let source = "// f\nfn f() { f() }\nfn ff() {}\n// f_ and яf\nm!(f, f);\n\"f\"; r#f";
-        let start = source.find("fn f()").unwrap();
-        let definition = start..start + "fn f() { f() }".len();
-        let numbers = |definition| -> Vec<usize> {
-            let lines = mentions(source, "f", definition);
-            lines.into_iter().map(|(number, _)| number).collect()
-        };
-        assert_eq!(numbers(Some(&definition)), [1, 5, 6]);
-        assert_eq!(numbers(None), [1, 2, 5, 6]);
     }
 
     #[cfg(unix)]

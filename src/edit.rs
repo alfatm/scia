@@ -15,8 +15,10 @@ use crate::backend::{Answer, Gap, Session, SourceFile};
 use crate::cli::{Command, EditArgs, PreviewCommand, ReceiptCommand, TextArgs};
 use crate::delete::delete;
 use crate::delta::Before;
+use crate::mentions::Mentions;
 use crate::navigation::Occurrence;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
+use crate::projects::{COMPONENTS, SCRIPTS, has_extension};
 use crate::resolve::{
     Target, inside, parse_selector, range_unknown, resolve_locator, resolve_target,
 };
@@ -41,11 +43,13 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
             file,
             kind,
             locator,
+            mentions_checked,
         } => {
             let target = rename_target(session, names, file.as_deref(), *kind, locator.as_ref())?;
             completeness = Completeness::Unknown;
             warnings.push(rename_scope(&target));
-            rename(session, &target, names.last().map_or("", String::as_str))?
+            let new_name = names.last().map_or("", String::as_str);
+            rename(session, &target, new_name, *mentions_checked)?
         }
         Command::Act { title, place } => {
             let (preview, warning) = actions::choose(session, title, place)?;
@@ -356,7 +360,13 @@ fn rename_scope(target: &Target) -> Warning {
     }
 }
 
-fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Value, Failure> {
+/// `checked` is the caller's word that it has looked at the files that the server does not look into.
+fn rename(
+    session: &mut Session,
+    target: &Target,
+    new_name: &str,
+    checked: bool,
+) -> Result<Value, Failure> {
     if target.symbol.is_impl_block() {
         let message = format!(
             "{} is an impl block and has no name of its own: name the type instead",
@@ -379,6 +389,7 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
     if let Some(unsearched) = &references.unsearched {
         return Err(incomplete(unsearched));
     }
+    let others = references.others;
     let references = references.answer;
     complete(&references)?;
     let paged = references.result.page.is_some();
@@ -392,6 +403,10 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
     let implementations = supported(implementations)?;
     if let Some(implementations) = &implementations {
         complete(implementations)?;
+    }
+
+    if !checked {
+        not_mentioned(session, target, &others)?;
     }
 
     let mut files = BTreeSet::from([source.file.clone()]);
@@ -431,6 +446,32 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
         }
     })?;
     created(session, preview.as_ref())
+}
+
+/// Refuses when a file that the server does not look into holds the name: the rename would leave a use there as it is.
+fn not_mentioned(session: &Session, target: &Target, others: &[String]) -> Result<(), Failure> {
+    let mut mentions = Mentions::default();
+    for file in others {
+        let bytes = std::fs::read(Path::new(session.workspace()).join(file));
+        let bytes = bytes.map_err(|error| incomplete(&format!("{file}: {error}")))?;
+        let text = String::from_utf8_lossy(&bytes);
+        mentions.add(file, &text, target.symbol.name(), None);
+    }
+    if mentions.total == 0 {
+        return Ok(());
+    }
+    let mut message = format!(
+        "the server does not look into every file where {} stands, and the rename would leave {} lines there as they are; look at `mentions`, and run the same command again with --mentions-checked when none of them is a use, or to change those that are by hand after the apply",
+        target.symbol.name(),
+        mentions.total
+    );
+    let components = others.iter().any(|file| has_extension(file, &COMPONENTS));
+    if components && has_extension(&target.file.file, &SCRIPTS) {
+        message.push_str(
+            ". With typescript-svelte-plugin the server finds the uses in Svelte components itself: `scia doctor` tells what is missing",
+        );
+    }
+    Err(mentions.refusal(message))
 }
 
 /// Asks the server whether the symbol can be renamed, when it can say so.

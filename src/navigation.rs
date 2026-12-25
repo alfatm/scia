@@ -98,6 +98,7 @@ impl Occurrence {
             answer,
             spots,
             unsearched: None,
+            others: Vec::new(),
         };
         let mut uses = match uses {
             Ok(uses) => uses,
@@ -116,7 +117,7 @@ impl Occurrence {
             everywhere.spots = self::spots(session, &everywhere.answer.result.result)?;
         }
         let files = everywhere.files();
-        uses.warn_of_others(session, self.name(), &files);
+        everywhere.others = uses.warn_of_others(session, self.name(), &files);
         everywhere.unsearched = uses.unsearched(self.name(), &files);
         if let Some(message) = &everywhere.unsearched {
             session.warn(PROJECTS_NOT_SEARCHED, message.clone());
@@ -146,6 +147,8 @@ pub struct Everywhere {
     pub spots: Vec<Spot>,
     /// What holds the name and was not searched, as a sentence.
     pub unsearched: Option<String>,
+    /// Files that hold the name and that the server does not look into.
+    pub others: Vec<String>,
 }
 
 impl Everywhere {
@@ -618,6 +621,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         answer,
         mut spots,
         unsearched,
+        others: _,
     } = everywhere;
     let total = spots.len();
     spots.truncate(options.limit);

@@ -18,6 +18,7 @@ pub mod delta;
 pub mod doctor;
 pub mod edit;
 pub mod inspect;
+mod mentions;
 pub mod navigation;
 pub mod output;
 mod projects;

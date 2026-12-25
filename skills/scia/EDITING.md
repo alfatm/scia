@@ -40,8 +40,10 @@ implementation.
 
 - `incomplete_references`: the server does not know all uses yet: retry, or raise `--timeout`. When the message names
   files that were not searched, this rename cannot be done by scia: change the uses there by hand.
-- `other_languages`, `other_projects`: uses in the named files stay as they are, for example in Svelte components without the plugin. Change
-  them yourself, or do not apply.
+- `still_mentioned`: the name stands in files the server does not look into, for example in Svelte components without the
+  plugin. Nothing was written. Look at the lines under `mentions`, then run the same command with `--mentions-checked`:
+  the rename leaves those lines as they are, so change the ones that are uses yourself after the apply. Do not rename
+  with `sed` instead.
 - `external_references`: the symbol is also used or declared outside the workspace.
 - `rename_refused`: the message says why, for example that the new name is not valid, or that an impl block has no name.
 - Renaming a file, or a module that has its own file, is not supported.
