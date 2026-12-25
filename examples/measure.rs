@@ -383,6 +383,20 @@ mod linux {
             json!({"owner": of(*owner), "languageServer": of(server), "serverChildren": helpers})
         }
 
+        /// The processor time that the one Owner and its language server with its helpers have used, in milliseconds.
+        fn cpu(&self) -> [f64; 2] {
+            let owners = self.owners();
+            let [(owner, servers)] = &owners[..] else {
+                panic!("not one Owner: {owners:?}");
+            };
+            let helpers = processes()
+                .into_iter()
+                .filter(|(_, parent)| servers.contains(parent))
+                .map(|(pid, _)| pid);
+            let served = servers.iter().copied().chain(helpers);
+            [cpu_milliseconds(*owner), served.map(cpu_milliseconds).sum()]
+        }
+
         /// The Owner generations. An Owner too busy to reply is left out of the list, so an empty one is asked again.
         fn sessions(&self) -> BTreeSet<String> {
             let list = |_| {
@@ -461,6 +475,11 @@ mod linux {
                 ),
             },
             "calls": calls(&place, SERVICE, "UserService/create"),
+            "callGraph": [
+                place.series(&["calls", "labelled", "--file", SERVICE]),
+                place.series(&["calls", "labelled", "--file", SERVICE, "--depth", "3"]),
+                place.series(&["calls", "labelled", "--file", SERVICE, "--outgoing"]),
+            ],
             "memory": [
                 place.peak(&["find", "create"]),
                 place.peak(&["read", "UserService/create"]),
@@ -474,13 +493,20 @@ mod linux {
         let parallel: Vec<Value> = [1, 4, 8]
             .map(|clients| {
                 let places: Vec<&Place> = vec![&place; clients];
-                parallel(
+                let before = place.cpu();
+                let mut ran = parallel(
                     &places,
                     |_| vec!["find", "create"],
                     |_, answer| answer["result"]["items"].as_array().map(Vec::len) == Some(2),
-                )
+                );
+                let after = place.cpu();
+                let commands = (clients * SAMPLES) as f64;
+                let used = |of: usize| rounded((after[of] - before[of]) / commands);
+                ran["cpuMsPerCommand"] = json!({"owner": used(0), "languageServer": used(1)});
+                ran
             })
             .into();
+        let parallel = with_waits(parallel);
         result["parallel"] = json!(parallel);
         result["afterwards"] = place.processes();
         result["sameSession"] = json!(before.len() == 1 && place.sessions() == before);
@@ -646,6 +672,47 @@ mod linux {
         })
     }
 
+    /// Adds what each percentile is above that of one client. The Owner answers one at a time and does not tell how long
+    /// a request stood in its queue, so this stands for it; the fight of the clients for cores is in it too.
+    fn with_waits(mut ran: Vec<Value>) -> Vec<Value> {
+        let alone = ran[0]["ms"].clone();
+        for series in &mut ran {
+            let above = |name: &str| {
+                let [with, without] = [&series["ms"], &alone].map(|of| of[name].as_f64().unwrap());
+                rounded(with - without)
+            };
+            let above = json!({"p50": above("p50"), "p95": above("p95"), "p99": above("p99")});
+            series["aboveOneClientMs"] = above;
+        }
+        ran
+    }
+
+    /// One `find` in all workspaces against one command for each, in turn.
+    fn together(places: &[&Place]) -> Value {
+        let roots = places.iter().map(|place| place.root.to_str().unwrap());
+        let options: Vec<&str> = roots.flat_map(|root| ["--workspace", root]).collect();
+        let arguments = [&["find", "only_in_"], &options[..]].concat();
+        let (mut one, mut each) = (Vec::new(), Vec::new());
+        for _ in 0..SAMPLES {
+            one.push(
+                places[0]
+                    .good(&places[0].bench.scia, &arguments)
+                    .milliseconds,
+            );
+            let separate = places.iter().map(|place| {
+                let ran = place.good(&place.bench.scia, &["find", "only_in_"]);
+                ran.milliseconds
+            });
+            each.push(separate.sum());
+        }
+        json!({
+            "workspaces": places.len(),
+            "oneCommandMs": statistics(one),
+            "oneForEachMs": statistics(each),
+            "memory": places[0].peak(&arguments),
+        })
+    }
+
     fn worktrees(bench: &Bench) -> Value {
         let repository = bench.place("repository");
         make_fixture(&repository.root);
@@ -689,7 +756,12 @@ mod linux {
         let processes: Vec<Value> = places.iter().map(|place| place.processes()).collect();
         let sessions: BTreeSet<String> = places.iter().flat_map(|place| place.sessions()).collect();
         // The first command of each client starts its Owner.
-        json!({"parallelWithColdStart": ran, "afterwards": processes, "differentSessions": sessions.len()})
+        json!({
+            "parallelWithColdStart": ran,
+            "together": together(&places),
+            "afterwards": processes,
+            "differentSessions": sessions.len(),
+        })
     }
 
     /// One file with 1000 functions that each use one more.
@@ -1146,6 +1218,17 @@ mod linux {
             Some((pid, parent.trim().parse().ok()?))
         })
         .collect()
+    }
+
+    /// Of all threads of a process, and of its children that have ended.
+    fn cpu_milliseconds(pid: u32) -> f64 {
+        const MILLISECONDS_IN_A_TICK: f64 = 10.0;
+        let stat = read(format!("/proc/{pid}/stat"));
+        // The name before the last parenthesis may hold spaces. utime, stime, cutime and cstime are the 14th to 17th.
+        let (_, fields) = stat.rsplit_once(") ").unwrap();
+        let ticks = fields.split(' ').skip(11).take(4);
+        let ticks: f64 = ticks.map(|ticks| ticks.parse::<f64>().unwrap()).sum();
+        ticks * MILLISECONDS_IN_A_TICK
     }
 
     unsafe extern "C" {
