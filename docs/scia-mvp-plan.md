@@ -128,6 +128,22 @@ Pinned Leta 0.13.0; source paths/functions, provenance и ограничения
 
 Порядок: C07 и C02 (риск неверного ответа или правки), затем C06, C05, C04, C03, C01.
 
+### 5.3. Упрощение архитектуры (A01–A05)
+
+Задание и acceptance — [упрощение архитектуры](scia-architecture-simplification.md). Этапы завершены, поэтому массового рефакторинга нет: если код уже минимален, отсутствие diff — правильный результат. Не gate для M0–M5; CLI, scope и гарантии безопасности не меняются.
+
+Состояние на 25.12.2026 по коду SCIA и форка (`b357e43`):
+
+| Check | Task | Состояние | Осталось |
+|---|---|---|---|
+| A01 | F00/S01 | Один конкретный `Backend`, своих traits/DI/forwarding в SCIA нет, subprocess и stdout JSON нет | Library API форка собирает именованные CLI-опции (`--file`, `--line`) для общего dispatch, то есть синтетические argv. Оценить замену типами; если diff форка вырастет — оставить и записать причину |
+| A02 | F00/F02, S02/S03 | Второй синхронизации, persistent evidence и глобального snapshot нет; bytes сверяются с digest backend | Дубли: SHA-256 дважды в SCIA и ещё раз в форке; свой `PositionEncoding`; пересчёт UTF-16 в обе стороны. Сначала убрать дубли внутри SCIA, затем решить, отдаёт ли форк общие helpers |
+| A03 | F03, S05/S06 | Rename идёт через native операцию backend с expected targets; replace/insert — через один preview entrypoint с тем же guard | Ожидается already-covered; подтвердить T06/T07/T09–T12 |
+| A04 | F01/S04 | Navigation-команды — именованные методы поверх одного общего query; raw наружу не выдан | Ожидается already-covered; подтвердить T04 |
+| A05 | S02–S07 | Общие нормализация, resolver и snapshot; inspect делает один resolve | Ожидается already-covered; недостающие тесты — C01–C05 |
+
+Порядок: сначала тесты C01–C07 (§5.2), они страхуют рефакторинг; затем A02, оценка A01 и короткий отчёт по A03–A05. Замеры до и после по §7.2.
+
 ## 6. Milestones
 
 | Milestone | Работы / gate |
