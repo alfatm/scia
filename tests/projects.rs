@@ -545,6 +545,76 @@ fn a_rename_never_leaves_a_workspace_inside_a_larger_one() {
     assert_eq!(fixture.digests(), digests);
 }
 
+/// Two repositories, of which one builds against the other: the server follows the dependency, scia says that it leads out
+/// of the workspace, and only a question about the other repository starts a server there.
+#[test]
+fn a_dependency_in_another_repository_is_followed_and_never_changed() {
+    let fixture = Fixture::new();
+    let package = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n"
+        )
+    };
+    let (app, sdk) = (fixture.path("trees/app"), fixture.path("trees/sdk"));
+    let dependency = "\n[dependencies]\nsdk = { path = \"../sdk\" }\n";
+    let locked_app = locked("app") + "dependencies = [\n \"sdk\",\n]\n";
+    let library = "pub fn shared() -> u32 {\n    1\n}\n";
+    put(&sdk, "Cargo.toml", &package("sdk"));
+    put(&sdk, "Cargo.lock", &format!("{LOCK}{}", locked("sdk")));
+    put(&sdk, "src/lib.rs", library);
+    put(&app, "Cargo.toml", &(package("app") + dependency));
+    put(
+        &app,
+        "Cargo.lock",
+        &format!("{LOCK}{locked_app}{}", locked("sdk")),
+    );
+    put(
+        &app,
+        "src/lib.rs",
+        "pub fn near() -> u32 {\n    sdk::shared()\n}\n",
+    );
+    for root in [&app, &sdk] {
+        git(root, &["init", "--quiet"]);
+    }
+    let digests = fixture.digests();
+
+    let at = ["--file", "src/lib.rs", "--position", "2:10"];
+    let definition = [&["definition"], &at[..]].concat();
+    let definition = fixture.scia(&app, &definition).ok();
+    let items = definition["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{definition}");
+    let outside = sdk.join("src/lib.rs");
+    assert_eq!(items[0]["file"], outside.to_str().unwrap());
+    assert_eq!(
+        (&items[0]["external"], &items[0]["line"]),
+        (&json!(true), &json!(1))
+    );
+    fixture
+        .scia(
+            &app,
+            &["read", "shared", "--file", outside.to_str().unwrap()],
+        )
+        .refused(5, "outside_workspace");
+    assert_eq!(fixture.owners_of(&sdk).len(), 0);
+
+    // From the other side the use is unknown: that repository does not know who depends on it.
+    let read = ["read", "shared", "--workspace", sdk.to_str().unwrap()];
+    let read = fixture.scia(&app, &read).ok();
+    assert_eq!(read["result"]["source"], library.trim_end());
+    let refs = fixture.scia(&sdk, &["refs", "shared"]).ok();
+    assert_eq!(refs["result"]["items"], json!([]));
+    assert_eq!(refs["meta"]["completeness"], "unknown");
+    // A search in both keeps the symbol with the repository it is defined in.
+    let both = find_in("shared", &[&app, &sdk], &[]);
+    let both = fixture.scia(&app, &words(&both)).ok();
+    let groups = both["result"]["workspaces"].as_array().unwrap();
+    assert_eq!(groups[0]["items"], json!([]), "{both}");
+    assert_eq!(groups[1]["items"][0]["path"], "shared", "{both}");
+    assert_eq!(fixture.owners().len(), 2);
+    assert_eq!(fixture.digests(), digests);
+    assert_eq!(fixture.previews(), 0);
+}
+
 #[test]
 fn a_preview_is_refused_after_a_checkout_in_its_worktree() {
     let fixture = Fixture::new();

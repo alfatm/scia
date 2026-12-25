@@ -170,7 +170,7 @@ Pinned Leta 0.13.0; source paths/functions, provenance и ограничения
 | MP-T06 · MP-S04/MP-F04 | Прогоны Claude Code в worktree, без lspctl в PATH | Два агента в двух worktrees одновременно; прогон внутри T3 Code |
 | MP-T07/T08 · MP-P01–04 | Повторный `--workspace` отклоняется до запроса | P1, после MVP |
 
-Поиск корня остаётся в SCIA: library форка принимает только готовый путь, поэтому второго discovery нет. Выполнено 25.12.2026: MP-T01–T06 закрыты, исправлены два дефекта (SCIA и форк); таблица выше — состояние до работ, итог — в [acceptance](acceptance.md#several-projects-and-worktrees). OpenCode в двух worktrees и прогон внутри T3 Code проверены; последний нашёл третий дефект (незагруженный проект назывался готовым), исправлен. MP-T07 сделан после MVP: `find` с повторным `--workspace`.
+Поиск корня остаётся в SCIA: library форка принимает только готовый путь, поэтому второго discovery нет. Выполнено 25.12.2026: MP-T01–T06 закрыты, исправлены два дефекта (SCIA и форк); таблица выше — состояние до работ, итог — в [acceptance](acceptance.md#several-projects-and-worktrees). OpenCode в двух worktrees и прогон внутри T3 Code проверены; последний нашёл третий дефект (незагруженный проект назывался готовым), исправлен. MP-T07 сделан после MVP: `find` с повторным `--workspace`. MP-T08: часть про Rust закрыта тестами без изменения кода, TS/Svelte — blocked (нет серверов).
 
 ## 6. Milestones
 
