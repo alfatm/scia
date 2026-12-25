@@ -10,11 +10,14 @@ use crate::backend::{Gap, Session, SourceFile, malformed};
 use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
 use crate::output::{Exit, Failure};
+use crate::projects::{
+    PROJECTS_NOT_SEARCHED, Places, Servers, is_imported, places_to_look_in, servers_for,
+};
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     from_workspace_symbols, resolve,
 };
-use crate::text::PositionEncoding;
+use crate::text::{LspRange, PositionEncoding};
 
 /// How many files one command asks the server about when it searches the workspace.
 pub const MAX_FILES: usize = 20;
@@ -32,50 +35,247 @@ pub struct Target {
     pub locator: Option<SourceLocator>,
 }
 
+/// Why a search may lack something.
+pub struct Cut {
+    pub reason: &'static str,
+    pub message: String,
+}
+
 /// A `workspace/symbol` answer: hints where to look.
 pub struct Search {
     /// With the workspace-relative file of each.
     pub candidates: Vec<(String, WorkspaceCandidate)>,
     /// How many lie outside the workspace.
     pub external: usize,
-    /// The server or the backend held something back.
-    pub cut: bool,
+    pub cut: Option<Cut>,
     pub gap: Option<Gap>,
-    pub encoding: PositionEncoding,
+    /// How many servers were asked.
+    pub servers: usize,
 }
 
-pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Failure> {
+/// Asks each server that may know a symbol called `name`, or with `exact: false` one whose name holds it.
+pub fn search_workspace(session: &mut Session, name: &str, exact: bool) -> Result<Search, Failure> {
     session.look_for_idle()?;
-    let rust_analyzer = session.server_is_rust_analyzer()?;
-    // rust-analyzer drops every `#`, so a raw identifier is asked for without its prefix. The `#` at the end makes it
-    // return functions even when a type matches.
-    let query = if rust_analyzer {
-        format!("{}#", bare(name))
-    } else {
-        name.to_owned()
+    let Servers {
+        servers,
+        failed: unsearched,
+    } = servers_for(session, bare(name), exact)?;
+    let several = servers.len() > 1;
+    let mut search = Search {
+        candidates: Vec::new(),
+        external: 0,
+        cut: unsearched.map(|message| Cut {
+            reason: "text_search_failed",
+            message,
+        }),
+        gap: None,
+        servers: 0,
     };
-    let answer = session.query(|backend| backend.workspace_symbols(&query, SEARCH_LIMIT))?;
-    let found = from_workspace_symbols(&answer.result.result).map_err(|error| malformed(&error))?;
-    let cut = answer.result.page.is_some_and(|page| !page.complete)
-        || (rust_analyzer && found.len() >= RUST_ANALYZER_LIMIT);
-    let total = found.len();
-    let mut files: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut candidates = Vec::new();
-    for candidate in found {
-        let file = files
-            .entry(candidate.uri.clone())
-            .or_insert_with(|| inside(session, &candidate.uri));
-        if let Some(file) = file {
-            candidates.push((file.clone(), candidate));
+    let mut failed: Option<Failure> = None;
+    let mut failures = Vec::new();
+    for (server, files) in servers {
+        let asked = Asked {
+            name,
+            exact,
+            server: &server,
+            own_files: several,
+        };
+        let searched = asked.search(session, files, &mut search);
+        if let Err(failure) = searched {
+            failures.push(format!(
+                "{server} may know more, but failed: {}",
+                failure.message
+            ));
+            let message = failures.join("; ");
+            session.warn("server_not_searched", message.clone());
+            search.cut = Some(Cut {
+                reason: "server_not_searched",
+                message,
+            });
+            // That of the default server, which comes first.
+            failed.get_or_insert(failure);
         }
     }
-    Ok(Search {
-        external: total - candidates.len(),
-        candidates,
-        cut,
-        gap: answer.gap,
-        encoding: answer.result.evidence.position_encoding,
-    })
+    match failed {
+        Some(failure) if search.servers == 0 => Err(failure),
+        _ => Ok(search),
+    }
+}
+
+/// A search by name in one server.
+struct Asked<'a> {
+    name: &'a str,
+    exact: bool,
+    server: &'a str,
+    /// Whether only its own files count: several servers may know the symbols of one file.
+    own_files: bool,
+}
+
+impl Asked<'_> {
+    fn search(
+        &self,
+        session: &mut Session,
+        files: Vec<String>,
+        search: &mut Search,
+    ) -> Result<(), Failure> {
+        let backend = session.backend_of(self.server)?;
+        if session.is_rust_analyzer(self.server)? {
+            // rust-analyzer drops every `#`, so a raw identifier is asked for without its prefix. The `#` at the end
+            // makes it return functions even when a type matches.
+            let query = format!("{}#", bare(self.name));
+            let found = self.ask(session, &backend, &query, search)?;
+            search.servers += 1;
+            if found.len() >= RUST_ANALYZER_LIMIT {
+                search.cut = Some(server_limit());
+            }
+            return self.take(session, found, search);
+        }
+        if session.routes()?.is_only_rust(self.server) {
+            let found = self.ask(session, &backend, self.name, search)?;
+            search.servers += 1;
+            return self.take(session, found, search);
+        }
+        let Places {
+            files,
+            defining,
+            mut all,
+        } = places_to_look_in(session, self.server, files, bare(self.name), self.exact)?;
+        let mut found: Vec<WorkspaceCandidate> = Vec::new();
+        let mut answered = false;
+        let mut failed = None;
+        for (index, file) in files.iter().enumerate() {
+            if index > 0 && !session.has_time() {
+                all = false;
+                break;
+            }
+            let answer = if defining {
+                session.file(file).map(|file| self.symbols_of(&file))
+            } else {
+                all &= session.show(&backend, file);
+                self.ask(session, &backend, self.name, search)
+            };
+            match answer {
+                Ok(answer) => {
+                    answered = true;
+                    let new = answer.into_iter().filter(|new| !found.contains(new));
+                    let new: Vec<_> = new.collect();
+                    found.extend(new);
+                }
+                Err(failure) => {
+                    all = false;
+                    failed = failed.or(Some(failure));
+                }
+            }
+        }
+        if files.is_empty() && !self.own_files {
+            found = self.ask(session, &backend, self.name, search)?;
+            answered = true;
+        }
+        if let Some(failure) = failed.filter(|_| !answered) {
+            return Err(failure);
+        }
+        search.servers += usize::from(answered);
+        if !all {
+            search.cut = Some(Cut {
+                reason: PROJECTS_NOT_SEARCHED,
+                message: "more files may define the name than could be read".to_owned(),
+            });
+        }
+        self.take(session, found, search)
+    }
+
+    /// The definitions in the file that the search is for.
+    fn symbols_of(&self, file: &SourceFile) -> Vec<WorkspaceCandidate> {
+        let name = bare(self.name).to_lowercase();
+        let encoding = PositionEncoding::Utf8;
+        let wanted = file.symbols.iter().filter(|symbol| {
+            let fits = if self.exact {
+                bare(symbol.name()) == bare(self.name)
+            } else {
+                symbol.name().to_lowercase().contains(&name)
+            };
+            fits && !names_a_value(file, symbol)
+        });
+        wanted
+            .map(|symbol| {
+                let end = |byte| file.snapshot.position(byte, encoding);
+                let (start, end) = (end(symbol.selection.start), end(symbol.selection.end));
+                WorkspaceCandidate {
+                    name: symbol.name().to_owned(),
+                    container: symbol.path.iter().rev().nth(1).cloned(),
+                    kind: symbol.kind,
+                    uri: file.uri.clone(),
+                    range: start.zip(end).map(|(start, end)| LspRange { start, end }),
+                    encoding,
+                }
+            })
+            .collect()
+    }
+
+    fn ask(
+        &self,
+        session: &mut Session,
+        backend: &lspctl::Backend,
+        query: &str,
+        search: &mut Search,
+    ) -> Result<Vec<WorkspaceCandidate>, Failure> {
+        let answer = session.query(|_| backend.workspace_symbols(query, SEARCH_LIMIT))?;
+        let encoding = answer.result.evidence.position_encoding;
+        if answer.result.page.is_some_and(|page| !page.complete) {
+            search.cut = Some(server_limit());
+        }
+        search.gap = search.gap.take().or(answer.gap);
+        from_workspace_symbols(&answer.result.result, encoding).map_err(|error| malformed(&error))
+    }
+
+    fn take(
+        &self,
+        session: &mut Session,
+        found: Vec<WorkspaceCandidate>,
+        search: &mut Search,
+    ) -> Result<(), Failure> {
+        let routes = session.routes()?;
+        let mut files: BTreeMap<String, Option<String>> = BTreeMap::new();
+        for candidate in found {
+            let file = files
+                .entry(candidate.uri.clone())
+                .or_insert_with(|| inside(session, &candidate.uri));
+            let Some(file) = file else {
+                search.external += 1;
+                continue;
+            };
+            // The server that answers for the file lists it too, and by the path the file is then read with.
+            let own = routes.server_of(file).is_none_or(|own| own == self.server);
+            if own || !self.own_files {
+                search.candidates.push((file.clone(), candidate));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether the symbol of a script only names a value, as `{ name: 1 }` and `export { name }` do. Such are listed too, and
+/// would make many a name ambiguous.
+fn names_a_value(file: &SourceFile, symbol: &Symbol) -> bool {
+    let text = file.snapshot.text();
+    if symbol.kind != SymbolKind::Property {
+        return symbol.selection == symbol.range && is_imported(&text[..symbol.range.start]);
+    }
+    let Some((_, parent)) = symbol.path.split_last() else {
+        return false;
+    };
+    let member = file.symbols.iter().any(|symbol| {
+        symbol.path == parent && matches!(symbol.kind, SymbolKind::Class | SymbolKind::Interface)
+    });
+    let value = &text[symbol.range.clone()];
+    !member && !value.contains("=>") && !value.contains("function")
+}
+
+fn server_limit() -> Cut {
+    Cut {
+        reason: "server_limit",
+        message: "the server's list was cut".to_owned(),
+    }
 }
 
 /// The file a location names, unless it is outside the workspace, through a symlink included. One that cannot be opened
@@ -122,12 +322,12 @@ pub fn resolve_target(
 ) -> Result<Target, Failure> {
     let parsed = parse_selector(selector)?;
     let mut names = BTreeSet::new();
-    let mut incomplete = false;
+    let mut cut = None;
     let mut gap = None;
     if let Some(file) = file {
         names.insert(session.argument(file)?);
     } else {
-        let search = search_workspace(session, parsed.name())?;
+        let search = search_workspace(session, parsed.name(), true)?;
         names.extend(
             search
                 .candidates
@@ -135,7 +335,13 @@ pub fn resolve_target(
                 .filter(|(_, candidate)| bare(&candidate.name) == bare(parsed.name()))
                 .map(|(file, _)| file),
         );
-        incomplete = search.cut || names.len() > MAX_FILES;
+        let too_many = names.len() > MAX_FILES;
+        cut = search.cut.or_else(|| {
+            too_many.then(|| Cut {
+                reason: "file_limit",
+                message: format!("only {MAX_FILES} of {} files are read", names.len()),
+            })
+        });
         gap = search.gap;
     }
     let mut matches = Vec::new();
@@ -153,14 +359,14 @@ pub fn resolve_target(
     }
     match matches.len() {
         0 => Err(gap.map_or_else(
-            || not_found(selector, file.is_some(), incomplete),
+            || not_found(selector, file.is_some(), cut.as_ref()),
             |gap| gap.refusal(),
         )),
-        1 if !incomplete => {
+        1 if cut.is_none() => {
             let (file, symbol) = matches.remove(0);
             Ok(target(session, file, symbol))
         }
-        _ => Err(ambiguous(selector, &matches, incomplete)),
+        _ => Err(ambiguous(selector, &matches, cut.as_ref())),
     }
 }
 
@@ -211,16 +417,17 @@ pub fn range_unknown(symbol: &Symbol) -> Failure {
     Failure::new("definition_range_unknown", Exit::Unavailable, message)
 }
 
-fn not_found(selector: &str, in_file: bool, incomplete: bool) -> Failure {
+fn not_found(selector: &str, in_file: bool, cut: Option<&Cut>) -> Failure {
     let mut failure = Failure::new(
         "symbol_not_found",
         Exit::Resolution,
         format!("no symbol matches {selector:?}"),
     );
-    if incomplete {
-        failure
-            .message
-            .push_str(" in what the server returned, which was cut; narrow it with --file FILE");
+    if let Some(cut) = cut {
+        let message = &cut.message;
+        failure.message.push_str(&format!(
+            " in what was searched, which is not all: {message}; narrow it with --file FILE"
+        ));
         failure.data = json!({"reason": "incomplete_search"});
     } else if !in_file {
         failure.message.push_str(
@@ -239,7 +446,7 @@ fn twins(matches: &[(Rc<SourceFile>, Symbol)]) -> Option<&str> {
         .map(|(file, _)| file.file.as_str())
 }
 
-fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], incomplete: bool) -> Failure {
+fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], cut: Option<&Cut>) -> Failure {
     let candidate = |(file, symbol): &(Rc<SourceFile>, Symbol)| -> Value {
         let lines = file.snapshot.display_lines(&symbol.range);
         json!({
@@ -255,9 +462,9 @@ fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], incomplete: b
         "candidatesTruncated": matches.len() > MAX_CANDIDATES,
     });
     let mut message = format!("{selector:?} matches {} symbols", matches.len());
-    if incomplete {
+    if let Some(cut) = cut {
         data["reason"] = json!("incomplete_search");
-        message.push_str(" in a search that was cut, so there may be more");
+        message.push_str(&format!(", and there may be more: {}", cut.message));
     }
     message.push_str(
         "; narrow it with --file FILE, Type/method, the full `impl …/method`, or /name for the top level",

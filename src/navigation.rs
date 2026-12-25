@@ -13,13 +13,14 @@ use serde_json::{Value, json};
 use crate::backend::{Answer, Session, SourceFile, Text};
 use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
+use crate::projects::{self, PROJECTS_NOT_SEARCHED};
 use crate::resolve::{MAX_FILES, Target, inside, resolve_named};
 use crate::symbols::{Precision, Symbol};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
 
 /// The backend's own largest page.
-const PAGE: usize = 1000;
-const MAX_LINE_CHARACTERS: usize = 200;
+pub const PAGE: usize = 1000;
+pub const MAX_LINE_CHARACTERS: usize = 200;
 
 /// The name an LSP question is asked about.
 pub struct Occurrence {
@@ -51,7 +52,25 @@ impl Occurrence {
 
     /// The name in a definition.
     pub fn of(target: &Target) -> Result<Self, Failure> {
-        let name = target.symbol.selection.start;
+        let (symbol, snapshot) = (&target.symbol, &target.file.snapshot);
+        let whole = symbol.precision == Precision::Definition && symbol.selection == symbol.range;
+        let starts = snapshot
+            .slice(&symbol.range)
+            .is_some_and(|text| text.starts_with(symbol.name()));
+        if whole && !starts {
+            // A question about the first word of the definition would be answered for something else.
+            let message = format!(
+                "the language server does not say where the name of {} stands; point at it with --file {} --position LINE:COLUMN",
+                symbol.qualified(),
+                target.file.file
+            );
+            return Err(Failure::new(
+                "name_position_unknown",
+                Exit::Unavailable,
+                message,
+            ));
+        }
+        let name = symbol.selection.start;
         let (line, column) = target
             .file
             .snapshot
@@ -62,6 +81,53 @@ impl Occurrence {
             at: SourcePosition { line, column },
             path: Some(target.symbol.qualified()),
         })
+    }
+
+    /// Asks for places in all projects that may use the name: shows the server files that hold it first, and more of them
+    /// when the answer leaves some out. Warns of what could not be searched, and of the files that the server does not
+    /// look into.
+    pub fn ask_everywhere(
+        &self,
+        session: &mut Session,
+        call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
+    ) -> Result<Everywhere, Failure> {
+        let uses = projects::show_uses(session, &self.file, self.name());
+        let answer = self.ask(session, &call)?;
+        let spots = spots(session, &answer.result.result)?;
+        let mut everywhere = Everywhere {
+            answer,
+            spots,
+            unsearched: None,
+            others: Vec::new(),
+        };
+        let mut uses = match uses {
+            Ok(uses) => uses,
+            Err(failure) => {
+                session.warn(failure.code, failure.message.clone());
+                everywhere.unsearched = Some(failure.message);
+                return Ok(everywhere);
+            }
+        };
+        if !everywhere.whole_page() {
+            return Ok(everywhere);
+        }
+        let more = uses.show_more(session, &everywhere.files());
+        if more {
+            everywhere.answer = self.ask(session, &call)?;
+            everywhere.spots = self::spots(session, &everywhere.answer.result.result)?;
+        }
+        let files = everywhere.files();
+        everywhere.others = uses.warn_of_others(session, self.name(), &files);
+        everywhere.unsearched = uses.unsearched(self.name(), &files);
+        if let Some(message) = &everywhere.unsearched {
+            session.warn(PROJECTS_NOT_SEARCHED, message.clone());
+        }
+        Ok(everywhere)
+    }
+
+    /// The word that is asked about; empty when the position is in none.
+    fn name(&self) -> &str {
+        word_at(&self.file.snapshot, self.at)
     }
 
     pub fn ask(
@@ -75,8 +141,47 @@ impl Occurrence {
     }
 }
 
+/// The answer to a question about all projects.
+pub struct Everywhere {
+    pub answer: Answer,
+    pub spots: Vec<Spot>,
+    /// What holds the name and was not searched, as a sentence.
+    pub unsearched: Option<String>,
+    /// Files that hold the name and that the server does not look into.
+    pub others: Vec<String>,
+}
+
+impl Everywhere {
+    pub fn whole_page(&self) -> bool {
+        self.answer.result.page.is_none_or(|page| page.complete)
+    }
+
+    /// The files of the workspace among the places.
+    pub fn files(&self) -> BTreeSet<String> {
+        let inside = self.spots.iter().filter(|spot| !spot.external);
+        inside.map(|spot| spot.file.clone()).collect()
+    }
+}
+
+/// The word around the position; empty when it stands in none.
+fn word_at(snapshot: &Snapshot, at: SourcePosition) -> &str {
+    let (Ok(line), Ok(column)) = (usize::try_from(at.line), usize::try_from(at.column)) else {
+        return "";
+    };
+    let line = snapshot.text().split('\n').nth(line).unwrap_or_default();
+    let at = line.char_indices().nth(column);
+    let (before, after) = line.split_at(at.map_or(line.len(), |(byte, _)| byte));
+    let other =
+        |character: char| !(character.is_alphanumeric() || character == '_' || character == '$');
+    let start = before.rfind(other).map_or(0, |found| {
+        found + before[found..].chars().next().map_or(0, char::len_utf8)
+    });
+    let end = before.len() + after.find(other).unwrap_or(after.len());
+    &line[start..end]
+}
+
 /// The end of a line is a position too.
-fn holds(snapshot: &Snapshot, at: SourcePosition) -> bool {
+pub fn holds(snapshot: &Snapshot, at: SourcePosition) -> bool {
     let (Ok(line), Ok(column)) = (usize::try_from(at.line), usize::try_from(at.column)) else {
         return false;
     };
@@ -314,7 +419,8 @@ impl Items {
             if self.tried.contains(file) {
                 continue;
             }
-            if self.tried.len() == MAX_FILES {
+            // The Svelte server takes a second for each file.
+            if self.tried.len() == MAX_FILES || !session.has_time() {
                 all = false;
                 break;
             }
@@ -390,7 +496,7 @@ fn columns(
     encoding: PositionEncoding,
 ) -> Option<Range<usize>> {
     let name = snapshot.byte_range(spot.name, encoding)?;
-    let end = snapshot.byte_offset(spot.end, encoding)?;
+    let end = snapshot.end_offset(spot.end, encoding)?;
     let (_, column) = snapshot.scalar_position(name.start)?;
     let (end_line, end_column) = snapshot.scalar_position(end)?;
     item["column"] = json!(u64::from(column) + 1);
@@ -399,18 +505,32 @@ fn columns(
     Some(name)
 }
 
+pub fn implementations(session: &mut Session, place: &PlaceArgs) -> Result<(Value, Meta), Failure> {
+    let place = Occurrence::named(session, place)?;
+    let found = place.ask_everywhere(session, lspctl::Backend::implementation)?;
+    let mut part = places(session, &found.answer, &found.spots);
+    if found.unsearched.is_some() {
+        part.lacks(PROJECTS_NOT_SEARCHED);
+    }
+    Ok(part.answer(session))
+}
+
 pub fn go_to(
     session: &mut Session,
     place: &PlaceArgs,
-    call: fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
+    call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
 ) -> Result<(Value, Meta), Failure> {
     let place = Occurrence::named(session, place)?;
     let answer = place.ask(session, call)?;
     let spots = spots(session, &answer.result.result)?;
+    Ok(places(session, &answer, &spots).answer(session))
+}
+
+fn places(session: &mut Session, answer: &Answer, spots: &[Spot]) -> Part {
     let mut items = Items::default();
     // A file over the limit costs its items `path` and `kind`, which are extra.
-    items.open(session, &spots);
-    for spot in &spots {
+    items.open(session, spots);
+    for spot in spots {
         let found = items.add(session, &answer.result.evidence, spot);
         let definition = found.as_ref().and_then(Found::definition);
         if let Some((_, symbol)) = definition {
@@ -419,9 +539,9 @@ pub fn go_to(
         }
     }
     let result = json!({"items": items.items});
-    let mut part = Part::new(result, Completeness::Unknown, &answer);
+    let mut part = Part::new(result, Completeness::Unknown, answer);
     part.take_state(&items);
-    Ok(part.answer(session))
+    part
 }
 
 pub fn hover(session: &mut Session, place: &PlaceArgs) -> Result<(Value, Meta), Failure> {
@@ -493,12 +613,17 @@ pub struct Refs {
 }
 
 pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result<Part, Failure> {
-    let answer = place.ask(session, |backend, file, at| {
+    let everywhere = place.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, options.declaration, PAGE)
     })?;
-    let mut spots = spots(session, &answer.result.result)?;
+    let whole_page = everywhere.whole_page();
+    let Everywhere {
+        answer,
+        mut spots,
+        unsearched,
+        others: _,
+    } = everywhere;
     let total = spots.len();
-    let whole_page = answer.result.page.is_none_or(|page| page.complete);
     spots.truncate(options.limit);
 
     let mut items = Items::default();
@@ -527,7 +652,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         }
     }
 
-    let known = whole_page && answer.gap.is_none();
+    let known = whole_page && unsearched.is_none() && answer.gap.is_none();
     let result = json!({"total": known.then_some(total), "items": items.items});
     let mut part = Part::new(result, Completeness::Unknown, &answer);
     part.take_state(&items);
@@ -537,12 +662,44 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         session.warn("grouping_limited", message);
         part.lacks("grouping_limited");
     }
+    if unsearched.is_some() {
+        part.lacks(PROJECTS_NOT_SEARCHED);
+    }
     if total > options.limit {
         part.truncated = Some("limit");
     } else if !whole_page {
         part.truncated = Some("server_limit");
     }
     Ok(part)
+}
+
+/// What a list of references with the declaration says of a definition.
+pub struct Uses {
+    /// The definition's own name is among them.
+    pub declared: bool,
+    /// How many stand outside the definition; one inside is only the definition using itself.
+    pub elsewhere: usize,
+}
+
+pub fn uses(session: &Session, target: &Target, references: &Answer) -> Result<Uses, Failure> {
+    let encoding = references.result.evidence.position_encoding;
+    let mut uses = Uses {
+        declared: false,
+        elsewhere: 0,
+    };
+    for spot in spots(session, &references.result.result)? {
+        let here = !spot.external && spot.file == target.file.file;
+        let range = target.file.snapshot.byte_range(spot.name, encoding);
+        let own = range.filter(|range| {
+            let definition = &target.symbol.range;
+            here && definition.start <= range.start && range.end <= definition.end
+        });
+        match own {
+            Some(own) => uses.declared |= own == target.symbol.selection,
+            None => uses.elsewhere += 1,
+        }
+    }
+    Ok(uses)
 }
 
 /// The trimmed line holding `byte`, and whether its end was cut off.
@@ -646,7 +803,7 @@ pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result
     } else if answer.result.page.is_some_and(|page| !page.complete) {
         part.truncated = Some("server_limit");
     }
-    let rust_analyzer = session.server_is_rust_analyzer()?;
+    let rust_analyzer = session.is_rust_analyzer(&evidence.server)?;
     if rust_analyzer {
         let message = "these are rust-analyzer's own checks; cargo check finds more";
         session.warn("native_diagnostics_only", message.to_owned());
@@ -664,6 +821,30 @@ fn file_diagnostics(session: &mut Session, file: &SourceFile) -> Result<Answer, 
         }
         pulled => pulled,
     }
+}
+
+/// The diagnostics that touch the range, as the server gave them.
+pub fn diagnostics_touching(
+    session: &mut Session,
+    file: &SourceFile,
+    range: &Range<usize>,
+) -> Result<Vec<Value>, Failure> {
+    let answer = file_diagnostics(session, file)?;
+    let evidence = &answer.result.evidence;
+    session.require_same_bytes(file, evidence)?;
+    let mut found = reported(&file.file, &answer.result.result)?;
+    found.retain(|(spot, _)| {
+        let whole = LspRange {
+            start: spot.name.start,
+            end: spot.end,
+        };
+        let place = file.snapshot.byte_range(whole, evidence.position_encoding);
+        place.is_some_and(|place| place.start <= range.end && range.start <= place.end)
+    });
+    Ok(found
+        .into_iter()
+        .map(|(_, diagnostic)| diagnostic)
+        .collect())
 }
 
 /// The diagnostics of one file: a pull report, or the list that was published.
@@ -766,6 +947,22 @@ fn freshness(state: Option<&DiagnosticState>, settled: bool, bytes: Bytes) -> &'
 mod tests {
     use super::*;
     use crate::symbols::SymbolKind;
+
+    #[test]
+    fn the_word_at_a_position_is_the_whole_name() {
+        let snapshot = Snapshot::from_text("\n  я.$make_2(x) ".to_owned());
+        for (column, word) in [
+            (2, "я"),
+            (3, "я"),
+            (4, "$make_2"),
+            (11, "$make_2"),
+            (14, ""),
+            (99, ""),
+        ] {
+            let at = SourcePosition { line: 1, column };
+            assert_eq!(word_at(&snapshot, at), word, "{column}");
+        }
+    }
 
     fn range(numbers: [u32; 4]) -> Value {
         let [line, character, end_line, end_character] = numbers;

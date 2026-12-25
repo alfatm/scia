@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `14d4f69048e84e1202d20900386be34e095b1af6` (lspctl 0.1.5, as a library).
+Pinned revision: `8898745c93562f9b18548b816b02784842285e32` (lspctl 0.1.5, as a library).
 
 ## Relied on, not checked
 
@@ -45,9 +45,65 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 | it answers the rename of an impl block with that of its type, and the rename of a module with that of its file too | refuses both: `rename_refused` names the type, `unexpected_target` says that renaming a file, or a module that has its own file, is not supported |
 | `rustup`'s proxy does not work as the configured executable, because the backend follows its symlink to `rustup` | configure the path that `rustup which rust-analyzer` prints |
 | the shims of `mise` are symlinks to `mise`, with the same effect | `doctor` reports both as `executable_is_proxy` |
+| it offers the fixes of its own diagnostics whether or not the question names them, but `Inline variable` only for a point at the name, not for a range around it | tells the server the diagnostics all the same, because others need them; the skill says which place to give |
+| it goes on offering the fixes of its last `cargo check`, at the places they had then, after the file has changed; lspctl reports no save, so no new check starts | knows them by the edit they come with, where its own are computed on demand, and does none: `unavailable` in the list, `action_refused` |
+| it puts an import before a byte order mark, which breaks the file | refuses an action that edits the very start of such a file |
 | `workspace/diagnostic` is not supported | `diagnostics --all` is `capability_unavailable` |
 | `incomingCalls` counts a function that is only named. It leaves out a call in a macro's body, as `references` does, and one outside any function (a `const`, a `static`, a type), which `references` has | says so in the skill; `calls` is never `complete` |
 | its diagnostics are its own checks, not those of `cargo check` | warns `native_diagnostics_only` |
+
+### TypeScript and Svelte
+
+typescript-language-server 6.1.0 with TypeScript 6.0.3 and typescript-svelte-plugin 0.3.56, the server inside TypeScript
+7.1.2, svelte-language-server 0.19.3, Linux.
+
+| Fact | What scia does about it |
+|---|---|
+| before it was shown a file, the first refuses `workspace/symbol` with "No Project" and the second answers `[]`; later both know only the projects of the files they were shown, for references too, and the first answers `workspace/symbol` for the project of the file it used last alone | [shows them files first](#what-a-server-is-shown-first) |
+| typescript-language-server misplaces every range in a `.svelte` file once that is opened with it, although it reads it right by itself, with the plugin | the fork never opens a file with a server it is not routed to; a rename there needs its expected bytes, and each edit must replace a name that is also replaced in a file that was opened |
+| without the plugin it knows no use in a component, and does not say so | warns `other_languages` with the files that hold the name |
+| the plugin works only in a project that has `svelte` in its `node_modules` | `doctor` names such projects (`svelte_not_installed`), and tells when no configuration names the plugin (`svelte_plugin_missing`) |
+| `incomingCalls` covers only the project of the function; `references` covers all that are loaded | compares the two, and warns `callers_missing` with the files that only the references name |
+| after a file was opened with other text, a range that ends the file ends one column behind its last line | takes the end of the line, which is what LSP says, but only where a range is shown and not where text is changed |
+| `workspace/symbol` gives the whole definition as the range, not the name | finds the definition by either |
+| the range of `export const a = 1;` is `a = 1` | nothing: `read` shows it, `replace` replaces just that, and `insert` refuses with `shared_line` |
+| it publishes diagnostics without the version of the file | `freshness` is `unknown`, and `apply --diagnostics` cannot compare them. TypeScript 7 and the Svelte server are asked for them, and are `fresh` |
+| extractions and other refactorings come as a command of its own | `act` refuses them with `action_refused`; its quick fixes work. TypeScript 7 offers no refactorings |
+| the Svelte server waits a second before it answers `documentSymbol` | uses `hover` to show it a file; every command about a component still takes that second for each |
+| it gives the whole definition as the place of its name | looks for the name in its head. When that holds the word twice or not at all, `refs`, `calls` and `rename` refuse with `name_position_unknown`: a question about another word would get an answer that looks right |
+| it looks for uses only in the project of the component, whatever else it was shown | warns `other_projects` with the files of the others that hold the name |
+| for typed `$props()` it lists a `$$ComponentProps` that lies outside of the file | leaves out a symbol whose name starts with `$$` and whose range is invalid; any other such range makes the file unreadable |
+
+## What a server is shown first
+
+rust-analyzer loads the workspace by itself. Any other server knows only the projects it was shown a file of, so scia
+first looks with `git grep`, which leaves out what git ignores, for the files that hold the name as text.
+
+**Definitions** (a name without a file): scripts and components that look as if they define it are read, up to 80, and
+their symbols are the answer. The key of an object literal and a name in an export list are no definitions. When none
+looks so, or the files are of another language, the server is asked by `workspace/symbol` after one file of each project
+was shown, up to 20.
+
+**Uses** (`refs`, `calls`, `implementations`, `rename`): files that hold the name are shown, one of each project
+(`tsconfig.json`, `jsconfig.json`) before the second of any. That loads the projects, and also finds uses in files that no
+project includes, such as tests.
+
+| Case | Behaviour |
+|---|---|
+| more than 20 files use the name | 20 are shown first. Those that the answer leaves out are shown next, up to 80, and the question is asked again |
+| some were still not shown, or more than 80 files may define the name | `partial` (`projects_not_searched`), and a rename is refused |
+| a script or component whose extension no server is configured for | `other_languages` when it holds the name |
+| a constructor is asked about | the files that hold the name of its class are shown too |
+| a project uses the name only in files of another server | one of the project's own files is shown, which loads it |
+| the file has a default export | the files that hold the name of its module are shown too, since an importer chooses the name |
+| a name exported again under another one (`export { a as b }`) | not followed: a project that knows only the new name may be missing |
+| submodules | searched, when `.gitmodules` is in the workspace's own directory; what is new and not yet added there is not |
+| the text search fails or takes longer than `--timeout` (`text_search_failed`) | a search by name asks the default server alone, and a single match is refused as ambiguous when several servers are configured; uses are `partial`; a rename is refused |
+
+When a name is given without a file, and several servers are configured, each one whose files hold the name is asked, and
+answers for its own files only. One that fails costs the answer its part (`server_not_searched`), and a single match is
+then no proof that there is no other: it is refused as ambiguous until `--file` says which is meant. Only when none
+answers is the failure the answer.
 
 ## The state before a question
 
@@ -109,6 +165,21 @@ could also start an Owner, so `scia doctor` finds this problem with `--start` on
 | Backend `data` over 4 KiB loses the copies of the edit and the record, then the ends of its lists, then everything; `omittedBytes` counts what is gone | some failures carry the server's whole answer, but the files a refusal names must reach the caller |
 | An answer that names a preview or a receipt is never refused for its size | the refusal would hide a write that has happened |
 | `--timeout` does not bound `apply`: scia gives the backend no deadline for it and waits for the answer without a limit | an end in the middle of the writing leaves some files written and others not. A caller that must stop kills the process, which the journal is made for |
+| `apply --diagnostics` compares only the files the apply changed, the first 20 of them, and is off by default | asking about every file that uses a changed symbol has no bound, and the project's build answers it better. Each file costs two questions before the write and two after it |
+| Whatever goes wrong with these diagnostics is told in their own part, and never as a failure of the apply | the write has happened, and a refusal would hide it. The questions before the write can only cost the apply when they bring the server down: the preview is then stale, and nothing is written |
+| A diagnostic is known again by its severity, code, source and message, and by the text of its line | an edit moves all lines behind it, so its place says nothing. One on an edited line is both new and gone, because the same words may be about another mistake there |
+| `--timeout` ends these diagnostics between two questions, and a question that is open takes as long as the backend's `request_timeout` | the backend takes no limit for one question. A server that hangs thus delays the answer to a finished apply, or the write itself, by that long at most twice |
+| `act` takes the title of an action, and asks the server for the list again | the server keeps no list between two commands, and a number in it could mean another action by then. Two of one title are refused |
+| The text search decides which servers are asked, not only the default one | "no symbol" from the Rust server alone would be wrong in a repository that also has TypeScript, and starting every server for every name would cost seconds and gigabytes |
+| `other_languages` names no Rust files, and no scripts when the component that is asked about exports nothing | nothing there can use the name. For all others it only says that the name stands there: a false alarm costs one `rg`, a missed use breaks a build |
+| `rename` refuses (`still_mentioned`) when the name stands as a word in a file the server does not look into, shows the lines, and goes on with `--mentions-checked` | a warning beside a ready preview is easy to pass over, and an incomplete rename shows only in a later build, or never. The cost is one more call when the word means something else there. A list of lines spares the caller a search of its own; what is a use there, it has to change itself |
+| A search by name reads the symbols of the files that look as if they define it, instead of asking `workspace/symbol` | typescript-language-server answers that for one project only, that of the file it used last, and it uses files by itself. The cost: a definition is missed where only a part of a pattern is renamed, `const { part: name }`, if other files look like definitions |
+| `act` refuses an action that changes any other file | the digests that guard a preview must be those the server has seen, and it names them for the files it was shown only. Showing it the others and asking again would lift this; most fixes, extractions and inlinings need one file |
+| A command that comes with an action is not run, with `command_not_run` when the edit stands on its own | a command can do anything, and nothing of it could be shown before |
+| `delete` has no way to force it, and refuses what is `pub`, belongs to a trait or a type, holds an impl block, or has an attribute that is not known to be harmless | an empty list of references does not prove that nothing uses it. An ordinary edit remains for a caller that knows better |
+| `delete` searches the `.rs` files of the workspace for the name too, through links as well, but not in hidden directories and cargo's `target`, and refuses on any other line that has it until the caller says `--mentions-checked` | rust-analyzer answers for one crate when two share a file, and sees no macro bodies, inactive `cfg` or names in strings. A warning beside a ready preview is easy to pass over. The cost is one more call for a common name |
+| `delete` asks for the references with the declaration, and refuses when that is not among them | for code behind an inactive `cfg`, or in a file no module names, the server's list is as empty as for unused code |
+| `delete` does not look for the uses again at the apply | a preview holds only the files it changes, so nothing in it could notice a use written into another file since. The build does |
 | `rename` asks for the references first, then `prepareRename` | only the former waits for the index, without which the server refuses every rename |
 | A `find` in several workspaces asks two at a time within one time limit, one more whenever the last to start has had its even part of the time, and takes the items of each in turn up to `--limit` | a server that starts takes gigabytes and every core, but two that hang must not cost the others their answers. By rank alone, a project with many matches would push the others out of the answer |
 | When some of them fail, the answer is a success with `failed` entries; when all do, a refusal, with the code they share or `workspaces_failed` | what was found is worth having, and the caller must see that the rest was not searched. An entry leaves out the backend's own words, which `scia doctor --workspace PATH` gives |

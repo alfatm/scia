@@ -14,13 +14,14 @@ scia insert --before --locator "$LOCATOR" --from-file more.rs
 ```
 
 - `replace` replaces exactly what `read` shows, its doc comments and attributes included. Give the whole definition.
-  Delete code with an ordinary edit: `replace` and `insert` both refuse empty text.
+  `replace` and `insert` both refuse empty text: `scia delete` deletes.
 - Your text gets the line ends of the file, and one line end at its end is dropped, as is a BOM. The indentation
   of the first line may be there or not. Indent the other lines yourself.
 - `insert` adds no blank line: begin the text with one for `--after`, end it with one for `--before`.
   Doc comments and attributes belong to the definition, so `--before` puts the text above them.
 - `shared_line`: other code, such as a comma, stands on the same line. Replace the enclosing definition instead,
   or use an ordinary edit when there is none.
+- In TypeScript the definition of `export const a = 1;` is `a = 1`, without what stands around it: replace what `read` shows.
 - `definition_range_unknown`: the server gives only the place of the name. Use an ordinary edit.
 - Instead of a locator, SYMBOL with `--file` and `--expected-digest` works too, with the digest of the file you read.
 
@@ -37,16 +38,59 @@ doc links and doctests, comments and strings, and any file or target added since
 for the old name with `rg -w OLD_NAME`, and build. To rename a method of a trait, name the trait's method and not one
 implementation.
 
-- `incomplete_references`: the server does not know all uses yet. Retry, or raise `--timeout`.
+- `incomplete_references`: the server does not know all uses yet: retry, or raise `--timeout`. When the message names
+  files that were not searched, this rename cannot be done by scia: change the uses there by hand.
+- `still_mentioned`: the name stands in files the server does not look into, for example in Svelte components without the
+  plugin. Nothing was written. Look at the lines under `mentions`, then run the same command with `--mentions-checked`:
+  the rename leaves those lines as they are, so change the ones that are uses yourself after the apply. Do not rename
+  with `sed` instead.
 - `external_references`: the symbol is also used or declared outside the workspace.
 - `rename_refused`: the message says why, for example that the new name is not valid, or that an impl block has no name.
 - Renaming a file, or a module that has its own file, is not supported.
+
+## Delete
+
+```bash
+scia delete never_called --file src/service.rs
+```
+
+It takes a Rust function, type, trait or constant that is not `pub`, with its doc comments, attributes, and the comments
+right above it.
+
+- `still_used`: `uses` lists where, also in tests. Change those first, or leave the code.
+- `still_mentioned`: the server knows of no use, but the name stands on the lines under `mentions`. It does not see macro
+  bodies, code behind an inactive `cfg`, names in strings such as `#[serde(default = "name")]`, and every use of a file
+  that two crates share, such as `tests/common/mod.rs`. Hidden directories and files other than `.rs` are not searched. Look at each line (`mentionsTruncated`: `rg -w NAME` has the
+  rest). Only when none means this definition, run it again with `--mentions-checked`.
+- `delete_refused`: something out of sight may use it, and the message says what. When you know that nothing does, use an
+  ordinary edit.
+
+Build after the apply.
+
+## Fixes and refactorings of the server
+
+```bash
+scia actions --file src/service.rs --position 12:16 --kind quickfix --format compact
+scia act 'Import `std::collections::HashMap`' --file src/service.rs --position 12:16
+scia act 'Extract into function' --file src/service.rs --text 'a + b * c'
+```
+
+`actions` lists what the server offers for one place, `act` previews the one with exactly that title. Use them for a
+missing import, a `match` with missing arms, an extraction or an inlining; type a small change yourself.
+
+- The place is `--text`, code that stands in the file once, for an extraction; or `--position`, for a fix the `line` and
+  `column` of its diagnostic, for an inlining the name.
+- The server picks new names itself, such as `fun_name`: rename afterwards.
+- `action_refused`: it changes other files, runs a command inside the server, or is a fix from an earlier `cargo check`
+  (`unavailable` in the list says so before). Use an ordinary edit.
+- For TypeScript only the fixes work; its refactorings are commands of the server, and `act` refuses them.
+- `needs_confirmation`: the server itself doubts the edit. Read the diff twice.
 
 ## Look, then apply
 
 ```bash
 scia preview show prv_0123456789abcdef0123456789abcdef
-scia apply prv_0123456789abcdef0123456789abcdef
+scia apply prv_0123456789abcdef0123456789abcdef --diagnostics
 scia preview discard prv_0123456789abcdef0123456789abcdef
 ```
 
@@ -55,6 +99,12 @@ the edit changes nothing, and there is no preview.
 
 `apply` writes exactly the preview. It is refused (exit code 5) when a file changed since, or the language server was
 restarted: read the symbol again and make a new preview. Never force an old one by hand.
+
+With `--diagnostics` the answer has what the change added (`new`) and removed (`gone`) in the files it wrote. Fix the
+`new` ones first; one on a line you edited is under both. An empty `new` is no build: these are the server's own checks,
+and rust-analyzer finds only a part of the compiler's errors. Nor does it say anything of other files, such as those that
+call a function whose parameters you changed. With a `status` other than `ok` the files under `unchecked` are not known, and empty lists mean nothing for
+them; the apply itself is done all the same.
 
 Let it end by itself: `--timeout` does not bound it, and a killed `apply` leaves some files written and others not.
 

@@ -9,7 +9,8 @@ scia outline src/service.rs --depth 1 --format compact
 ```
 
 `find` takes a part of a name; in a path such as `Type/method` only the last name may be a part. It searches the
-server's index, which leaves out fields and impl blocks: name their file with `--file`. A name that fits several
+server's index, which leaves out fields and, in Rust, impl blocks: name their file with `--file`. In a repository of
+several languages it asks every server whose files hold the name. A name that fits several
 symbols is refused with the candidates (exit code 3), never guessed.
 
 In several projects at once, up to 8, and only with `find`:
@@ -67,7 +68,8 @@ scia diagnostics UserService/create
 ```
 
 `freshness` is `fresh`, `stale` or `unknown`; an empty list proves something only when it is `fresh`. For Rust these are
-rust-analyzer's own checks: `cargo check` finds more, so it has the last word.
+rust-analyzer's own checks: `cargo check` finds more, so it has the last word. For TypeScript up to 6 it is always
+`unknown`: run `tsc` or `svelte-check`.
 
 ## Keep the answer small
 
@@ -87,6 +89,9 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word.
 | `server_indexing` | the index was not finished in time; ask again or raise `--timeout` |
 | `project_not_loaded` | the server could not load the project, so "nothing found" means nothing; the message says what to repair |
 | `project_partly_loaded` | the server loaded it, but complains: uses in macros or of dependencies may be missing. Check with `rg` |
+| `other_languages`, `other_projects` | the server cannot look into the named files, for example components: `rg` there |
+| `callers_missing` | `calls` covers one TypeScript project; `refs` has the uses in the others |
+| `projects_not_searched`, `server_not_searched`, `text_search_failed` | only a part of the projects or languages was searched: give `--file` |
 | `capability_unavailable` | this server cannot do it; `scia doctor --start` lists what it can |
 
 An empty list with `partial` is not "nothing found". When it matters, for example before a deletion, check with `rg` too.

@@ -921,6 +921,350 @@ fn each_part_of_inspect_fails_alone() {
     assert_eq!(inspect(&fake, &whole), [ok(), ok(), unknown]);
 }
 
+/// The answer to `apply --diagnostics` of a new text for `ITSELF`, which is written whatever the diagnostics do.
+/// The server gives `before` until it is asked for them, and `after` from then on.
+#[track_caller]
+fn applied_with(fake: &Fake, before: &Value, after: &Value, options: &[&str]) -> Ran {
+    std::fs::write(fake.path("workspace").join(LIB), ITSELF).unwrap();
+    let mut answers = inspectable(fake);
+    answers[DIAGNOSTICS] = after.clone();
+    let then = json!({"capabilities": fake.capabilities, "answers": answers}).to_string();
+    answers[DIAGNOSTICS] = before.clone();
+    answers[DIAGNOSTICS]["write"] = json!({"file": fake.path("script.json"), "text": then});
+    fake.answers(&answers);
+    let digest = digest(ITSELF);
+    let replace = [
+        "replace",
+        "itself",
+        "--file",
+        LIB,
+        "--expected-digest",
+        &digest,
+        "--stdin",
+    ];
+    let new = "fn itself() {\n    itself(); // new\n}";
+    let preview = fake.scia_with(&replace, new).ok();
+    let id = preview["result"]["previewId"].as_str().unwrap();
+    let ran = fake.scia(&[&["apply", id, "--diagnostics"], options].concat());
+    assert_eq!(fake.text(LIB), format!("{new}\n"));
+    ran
+}
+
+/// On the first line, which the edit of `applied_with` leaves alone.
+fn reported(messages: &[&str]) -> Value {
+    let place = json!({"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 9}});
+    let item = |message| json!({"range": place, "severity": 1, "message": message});
+    let items: Vec<Value> = messages.iter().map(item).collect();
+    json!({"result": {"kind": "full", "items": items}})
+}
+
+#[test]
+fn an_apply_is_told_whatever_becomes_of_the_diagnostics() {
+    let mut fake = Fake::new(&[(LIB, ITSELF)]);
+    fake.configure("2s");
+    let error = json!({"error": {"code": -32603, "message": "broken"}});
+    let late = json!({"silent": "until_cancelled"});
+    let never = json!({"silent": "forever"});
+    let good = reported(&["kept", "cured"]);
+    let messages = |items: &Value| -> Vec<String> {
+        let message = |item: &Value| item["message"].as_str().unwrap().to_owned();
+        items.as_array().unwrap().iter().map(message).collect()
+    };
+    let answer = applied_with(&fake, &good, &reported(&["kept", "caused"]), &[]).ok();
+    let delta = &answer["result"]["diagnostics"];
+    assert_eq!(delta["status"], "ok", "{answer}");
+    assert_eq!(messages(&delta["new"]), ["caused"]);
+    assert_eq!(messages(&delta["gone"]), ["cured"]);
+    assert_eq!(answer["meta"]["completeness"], "complete");
+
+    let unknown = |fake: &Fake, before: &Value, after: &Value, reason: &str| {
+        let answer = applied_with(fake, before, after, &[]).ok();
+        assert_eq!(answer["result"]["outcome"], "applied");
+        assert_eq!(answer["meta"]["completeness"], "partial");
+        let expected = json!({
+            "status": "unavailable",
+            "reason": reason,
+            "new": [],
+            "gone": [],
+            "unchecked": [{"file": LIB, "reason": reason}],
+        });
+        assert_eq!(answer["result"]["diagnostics"], expected);
+    };
+    unknown(&fake, &error, &good, "backend_error");
+    unknown(&fake, &late, &good, "timeout");
+    unknown(&fake, &good, &error, "backend_error");
+    unknown(&fake, &good, &late, "timeout");
+    unknown(&fake, &good, &never, "backend_error");
+
+    // None were published, which is not the same as none.
+    fake.stop();
+    fake.capabilities["diagnosticProvider"] = Value::Null;
+    unknown(&fake, &good, &good, "diagnostics_unknown");
+}
+
+#[test]
+fn an_apply_asks_about_so_many_files_and_only_while_there_is_time() {
+    let text = "fn alpha() {}\n";
+    let files: Vec<String> = (10..31).map(|at| format!("src/f{at}.rs")).collect();
+    let sources: Vec<(&str, &str)> = files.iter().map(|file| (file.as_str(), text)).collect();
+    let mut fake = Fake::new(&sources);
+    fake.capabilities["renameProvider"] = json!(true);
+    fake.configure("2s");
+    let name = range(text, "alpha");
+    let uses = |new: bool| -> Vec<Value> {
+        let place = |file: &String| {
+            let mut place = json!({"uri": fake.uri(file), "range": name});
+            if new {
+                place = json!({"range": name, "newText": "omega"});
+            }
+            place
+        };
+        files.iter().map(place).collect()
+    };
+    let edits: serde_json::Map<String, Value> = files
+        .iter()
+        .zip(uses(true))
+        .map(|(file, edit)| (fake.uri(file), json!([edit])))
+        .collect();
+    let mut answers = json!({
+        DOCUMENT_SYMBOLS: {"result": [symbol(text, "alpha", FUNCTION, text.trim_end(), json!([]))]},
+        REFERENCES: {"result": uses(false)},
+        "textDocument/rename": {"result": {"changes": edits}},
+        DIAGNOSTICS: reported(&[]),
+    });
+    let first = files[0].as_str();
+    let renamed = |answers: &Value, options: &[&str]| {
+        fake.answers(answers);
+        let preview = fake
+            .scia(&["rename", "alpha", "omega", "--file", first])
+            .ok();
+        let id = preview["result"]["previewId"].as_str().unwrap().to_owned();
+        let all = [&["apply", &id, "--diagnostics"], options].concat();
+        fake.asked();
+        let answer = fake.scia(&all).ok();
+        assert_eq!(fake.text(first), "fn omega() {}\n");
+        for file in &files {
+            std::fs::write(fake.path("workspace").join(file), text).unwrap();
+        }
+        answer["result"]["diagnostics"].clone()
+    };
+    let delta = renamed(&answers, &[]);
+    assert_eq!(
+        (&delta["status"], &delta["reason"], &delta["unchecked"]),
+        (
+            &json!("partial"),
+            &json!("file_limit"),
+            &json!([{"file": files[20], "reason": "file_limit"}])
+        )
+    );
+
+    // Each question would take the two seconds the backend gives it.
+    answers[DIAGNOSTICS] = json!({"silent": "until_cancelled"});
+    let delta = renamed(&answers, &["--timeout", "2s"]);
+    assert_eq!(delta["status"], "unavailable");
+    let asked = fake.asked();
+    let asked = asked.iter().filter(|(method, _)| method == DIAGNOSTICS);
+    assert_eq!(asked.count(), 1);
+}
+
+#[test]
+fn an_apply_gives_up_diagnostics_for_its_limit_but_not_its_receipt() {
+    let fake = Fake::new(&[(LIB, ITSELF)]);
+    let long = |name: &str| -> Vec<String> {
+        (0..40)
+            .map(|at| format!("{name} {at} {}", "x".repeat(60)))
+            .collect()
+    };
+    let (cured, caused) = (long("cured"), long("caused"));
+    let [before, after] = [&cured, &caused].map(|messages| {
+        let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
+        reported(&messages)
+    });
+    let ran = applied_with(&fake, &before, &after, &["--max-output-bytes", "4096"]);
+    assert!(ran.stdout().len() <= 4096);
+    let answer = ran.ok();
+    let delta = &answer["result"]["diagnostics"];
+    assert_eq!(delta["gone"], json!([]));
+    assert!((1..40).contains(&delta["new"].as_array().unwrap().len()));
+    assert_eq!(
+        (&delta["status"], &delta["reason"]),
+        (&json!("partial"), &json!("output_budget"))
+    );
+    assert!(answer["result"]["receiptId"].is_string());
+
+    let compact = ["--format", "compact"];
+    let ran = applied_with(
+        &fake,
+        &reported(&["cured"]),
+        &reported(&["caused"]),
+        &compact,
+    );
+    let lines =
+        "diagnostics: ok\nnew  src/lib.rs:1:4  error  caused\ngone  src/lib.rs:1:4  error  cured\n";
+    assert!(ran.stdout().contains(lines), "{}", ran.stdout());
+    let ran = applied_with(&fake, &reported(&[]), &reported(&[]), &compact);
+    let lines = "diagnostics: ok\nno new diagnostics in the changed files\n";
+    assert!(ran.stdout().contains(lines), "{}", ran.stdout());
+}
+
+const ACTIONS: &str = "textDocument/codeAction";
+const RESOLVE: &str = "codeAction/resolve";
+
+#[test]
+fn an_action_is_done_only_when_all_it_does_is_shown() {
+    let other = "src/other.rs";
+    let mut fake = Fake::new(&[(LIB, ITSELF), (other, "fn other() {}\n")]);
+    fake.capabilities["codeActionProvider"] = json!({"resolveProvider": true});
+    let edit = |file: &str| {
+        let start = json!({"line": 0, "character": 0});
+        let edit = json!({"range": {"start": start, "end": start}, "newText": "// new\n"});
+        json!({"documentChanges": [{"textDocument": {"uri": fake.uri(file), "version": null}, "edits": [edit]}]})
+    };
+    let mut both = edit(LIB);
+    both["documentChanges"]
+        .as_array_mut()
+        .unwrap()
+        .extend(edit(other)["documentChanges"].as_array().unwrap().clone());
+    let mut creates = edit(LIB);
+    creates["documentChanges"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind": "create", "uri": fake.uri("src/new.rs")}));
+    let mut asks = edit(LIB);
+    asks["changeAnnotations"] = json!({"1": {"label": "sure?", "needsConfirmation": true}});
+    let command = json!({"title": "c", "command": "server.does"});
+    let offers = json!([
+        {"title": "ready", "kind": "quickfix", "isPreferred": true, "edit": edit(LIB)},
+        {"title": "later", "kind": "refactor.inline", "data": 1},
+        {"title": "twice", "kind": "refactor"},
+        {"title": "twice", "kind": "refactor.extract"},
+        {"title": "off", "disabled": {"reason": "not here"}},
+        {"title": "two\nlines \n", "edit": asks},
+        {"title": "both", "edit": both},
+        {"title": "creates", "edit": creates},
+        {"title": "more", "edit": edit(LIB), "command": command},
+        command,
+    ]);
+    let mut answers = inspectable(&fake);
+    answers[ACTIONS] = json!({"result": offers});
+    answers[RESOLVE] = json!({"result": {"title": "later", "edit": edit(LIB)}});
+    fake.answers(&answers);
+
+    let place = ["--file", LIB, "--text", "itself();"];
+    let listed = fake.scia(&[&["actions"], &place[..]].concat()).ok();
+    assert_eq!(
+        listed["result"]["items"],
+        json!([
+            {"title": "ready", "kind": "quickfix", "preferred": true},
+            {"title": "later", "kind": "refactor.inline"},
+            {"title": "twice", "kind": "refactor"},
+            {"title": "twice", "kind": "refactor.extract"},
+            {"title": "off", "unavailable": "not here"},
+            {"title": "two\nlines \n"},
+            {"title": "both"},
+            {"title": "creates"},
+            {"title": "more"},
+            {"title": "c", "unavailable": "it runs a command of the server's own"},
+        ])
+    );
+    // The server is told what it found wrong there, and gets its own range back.
+    let log = std::fs::read_to_string(fake.path("log")).unwrap();
+    let asked = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|request| request["method"] == ACTIONS)
+        .unwrap();
+    assert_eq!(asked["params"]["range"], range(ITSELF, "itself();"));
+    let diagnostics = &asked["params"]["context"]["diagnostics"];
+    assert_eq!(diagnostics[0]["message"], "endless");
+
+    // A server need not look at the kind.
+    let kind = ["--kind", "refactor.extract"];
+    let narrowed = fake.scia(&[&["actions"], &place[..], &kind].concat()).ok();
+    assert_eq!(narrowed["result"]["items"].as_array().unwrap().len(), 1);
+
+    let act = |title: &str| fake.scia(&[&["act", title], &place[..]].concat());
+    let error = act("both").refused(5, "action_refused");
+    assert_eq!(
+        error["data"]["files"],
+        json!([fake.path("workspace").join(other)])
+    );
+    act("off").refused(5, "action_refused");
+    act("c").refused(5, "action_refused");
+    act("twice").refused(3, "ambiguous_action");
+    act("creates").refused(5, "mutation_refused");
+    assert!(!fake.has_previews());
+
+    let previewed = act("more").ok();
+    assert_eq!(previewed["meta"]["warnings"][0]["code"], "command_not_run");
+    let asking = act("two lines").ok();
+    assert_eq!(asking["meta"]["warnings"][0]["code"], "needs_confirmation");
+    for title in ["ready", "later"] {
+        let preview = act(title).ok();
+        assert_eq!(
+            preview["result"]["files"],
+            json!([{"file": LIB, "edits": 1}]),
+            "{title}"
+        );
+    }
+
+    // The server answers about other bytes than those the place was found in.
+    let file = fake.path("workspace").join(LIB);
+    answers[RESOLVE]["write"] = json!({"file": file, "text": format!("\n{ITSELF}")});
+    fake.answers(&answers);
+    act("later").refused(5, "source_changed");
+    std::fs::write(&file, ITSELF).unwrap();
+
+    answers[DIAGNOSTICS] = json!({"error": {"code": -32603, "message": "broken"}});
+    fake.answers(&answers);
+    let listed = fake.scia(&[&["actions"], &place[..]].concat()).ok();
+    assert_eq!(listed["meta"]["completeness"], "partial");
+
+    let error = act("missing").refused(3, "action_not_found");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("fixes may be missing"), "{message}");
+
+    for resolved in [
+        json!({"title": "later", "command": command}),
+        json!({"title": "later", "edit": edit(LIB), "disabled": {"reason": "no more"}}),
+    ] {
+        answers[RESOLVE] = json!({"result": resolved});
+        fake.answers(&answers);
+        act("later").refused(5, "action_refused");
+    }
+
+    // The second of the two may be on the page that was not given.
+    let many: Vec<Value> = (0..1001)
+        .map(|at| json!({"title": at.to_string(), "edit": edit(LIB)}))
+        .collect();
+    answers[ACTIONS] = json!({"result": many});
+    fake.answers(&answers);
+    act("7").refused(3, "ambiguous_action");
+}
+
+#[test]
+fn an_action_keeps_the_start_and_the_line_ends_of_a_file() {
+    let text = "\u{feff}fn itself() {\r\n    itself();\r\n}\r\n";
+    let mut fake = Fake::new(&[(LIB, text)]);
+    fake.capabilities["codeActionProvider"] = json!(true);
+    let edit = |line: u32| {
+        let start = json!({"line": line, "character": 0});
+        let edit = json!({"range": {"start": start, "end": start}, "newText": "// new\r\n"});
+        json!({"changes": {fake.uri(LIB): [edit]}})
+    };
+    fake.answers(&json!({
+        DIAGNOSTICS: reported(&[]),
+        ACTIONS: {"result": [
+            {"title": "first", "edit": edit(0)},
+            {"title": "second", "edit": edit(1)},
+        ]},
+    }));
+    let act = |title: &str, text: &str| fake.scia(&["act", title, "--file", LIB, "--text", text]);
+    act("first", "itself();\n}").refused(5, "action_refused");
+    act("second", "itself();\n}").ok();
+    act("second", "}\r").refused(2, "invalid_position");
+}
+
 /// Text of which JSON escapes nearly every character, and that is several bytes to one character elsewhere.
 fn escaped(length: usize) -> String {
     "\"\\\t\u{1}\u{7f}🚀".chars().cycle().take(length).collect()

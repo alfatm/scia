@@ -1200,6 +1200,45 @@ fn a_replacement_is_previewed_then_written_exactly_once() {
 }
 
 #[test]
+fn an_apply_tells_which_diagnostics_it_added_and_removed() {
+    let fixture = Fixture::start();
+    // Old, and moved by every edit above it.
+    let old = "\nfn old() -> u32 {\n    \"old\"\n}\n";
+    fixture.write(SERVICE, &(fixture_text(SERVICE) + old));
+    let apply = |new: &str| {
+        let locator = fixture.locator("UserService/create", SERVICE);
+        let preview = fixture.edit(&["replace", "--locator", &locator], new).ok();
+        let id = id(&preview).to_owned();
+        let applied = fixture.scia(&["apply", &id, "--diagnostics"]).ok();
+        assert_eq!(applied["result"]["outcome"], "applied");
+        (id, applied["result"]["diagnostics"].clone())
+    };
+    let broken = NEW_CREATE.replace("self.created = number;", "self.created = \"many\";\n");
+    let (id, delta) = apply(&broken);
+    let text = fixture.text(SERVICE);
+    let at = position(&text, "self.created = \"many\"", "\"");
+    assert_eq!(spots(&delta["new"]), [format!("{SERVICE}:{at}")], "{delta}");
+    assert_eq!(delta["new"][0]["code"], "E0308");
+    let nothing = json!([]);
+    assert_eq!(
+        (&delta["status"], &delta["gone"], &delta["unchecked"]),
+        (&json!("ok"), &nothing, &nothing)
+    );
+
+    // The state before that apply is gone, and "nothing new" would be a lie.
+    let again = fixture.scia(&["apply", &id, "--diagnostics"]).ok();
+    let unknown = &again["result"]["diagnostics"];
+    assert_eq!(
+        (&unknown["status"], &unknown["reason"]),
+        (&json!("unavailable"), &json!("already_applied"))
+    );
+    assert_eq!(again["meta"]["completeness"], "partial");
+
+    let (_, fixed) = apply(NEW_CREATE);
+    assert_eq!((&fixed["new"], &fixed["gone"]), (&nothing, &delta["new"]));
+}
+
+#[test]
 fn edits_keep_every_other_byte() {
     let fixture = Fixture::cold();
     let locator = fixture.locator("windows_line", "src/crlf.rs");
@@ -1386,6 +1425,264 @@ fn edits_reach_the_named_one_of_methods_with_the_same_name() {
     assert_eq!(after, before, "another file has changed");
     // Checks the tests as well as the library, and that the edited methods still do what they did.
     fixture.cargo("test");
+}
+
+#[test]
+fn an_unused_definition_is_deleted_with_its_lines() {
+    let fixture = Fixture::start();
+    let old = fixture_text(SERVICE);
+    let start = old.find("\n#[allow(dead_code)]\nfn never_called").unwrap();
+    let preview = fixture.scia(&["delete", "never_called"]).ok();
+    assert_eq!(fixture.text(SERVICE), old);
+    assert_eq!(preview["meta"]["completeness"], "unknown");
+    assert_eq!(preview["meta"]["warnings"][0]["code"], "delete_scope");
+    fixture.apply(&preview);
+    assert_eq!(fixture.text(SERVICE), old[..start]);
+
+    // A function that only calls itself is unused; the macro's body is no use to the server, but is mentioned.
+    let more = "\npub(crate) fn again(n: u32) -> u32 {\n    again(n)\n}\n\nmacro_rules! hidden {\n    () => {\n        again(1)\n    };\n}\n";
+    fixture.write(SERVICE, &format!("{}{more}", &old[..start]));
+    let error = fixture
+        .scia(&["delete", "again"])
+        .refused(5, "still_mentioned");
+    let text = fixture.text(SERVICE);
+    let line = text[..text.find("        again(1)").unwrap()]
+        .matches('\n')
+        .count()
+        + 1;
+    assert_eq!(
+        error["data"]["mentions"],
+        json!([{"file": SERVICE, "line": line, "text": "again(1)"}])
+    );
+    let preview = fixture
+        .scia(&["delete", "again", "--mentions-checked"])
+        .ok();
+    fixture.apply(&preview);
+    let left = &more[more.find("\nmacro_rules").unwrap()..];
+    assert_eq!(fixture.text(SERVICE), format!("{}{left}", &old[..start]));
+    fixture.cargo("test");
+}
+
+#[test]
+fn what_something_may_still_use_is_not_deleted() {
+    let fixture = Fixture::start_with(|workspace| {
+        let own = "\
+#[cfg(windows)]
+fn inactive() {}
+#[unsafe(no_mangle)]
+extern \"C\" fn exported() {}
+#[test]
+fn tested() {}
+struct Pair {
+    left: u32,
+}
+impl Pair {
+    fn lonely(&self) -> u32 {
+        self.left
+    }
+}
+trait Shape {
+    fn area(&self);
+}
+const SIZE: ( ) = assert!(true);
+const LENGTH: [(); 0] = [(); 1 - 1];
+fn nests() {
+    #[unsafe(no_mangle)]
+    extern \"C\" fn plugin() {}
+}
+fn holder() {
+    impl Shape for Pair {
+        fn area(&self) {}
+    }
+}
+mod inner {}
+fn one() {} fn two() {}
+pub(crate) fn shared() {}
+";
+        std::fs::write(workspace.join("src/own.rs"), own).unwrap();
+        // Both crates of the package have the file, and the server answers for one of them.
+        std::fs::write(
+            workspace.join("src/main.rs"),
+            "mod both;\nfn main() {\n    both::for_main();\n    both::for_lib();\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            workspace.join("src/both.rs"),
+            "pub(crate) fn for_main() {}\npub(crate) fn for_lib() {}\n",
+        )
+        .unwrap();
+        std::fs::write(workspace.join("src/unlinked.rs"), "fn stray() {}\n").unwrap();
+        let lib = workspace.join("src/lib.rs");
+        let text = std::fs::read_to_string(&lib).unwrap();
+        let text = format!("{text}mod both;\nmod own;\nfn uses() {{\n    own::shared();\n}}\n");
+        std::fs::write(lib, text).unwrap();
+    });
+    let before = fixture.digests();
+    let delete = |symbol: &str, file: &str| fixture.scia(&["delete", symbol, "--file", file]);
+    let own = "src/own.rs";
+    for (symbol, file, reason) in [
+        ("register", "src/api.rs", "it is `pub`"),
+        (
+            "impl Repository for UserService/load",
+            SERVICE,
+            "the trait of its impl block",
+        ),
+        ("impl UserService", SERVICE, "only functions"),
+        ("UserService/created", SERVICE, "only functions"),
+        ("inactive", own, "does not list its own definition"),
+        (
+            "stray",
+            "src/unlinked.rs",
+            "does not list its own definition",
+        ),
+        ("exported", own, "the attribute `unsafe`"),
+        ("tested", own, "the attribute `test`"),
+        ("main", "src/main.rs", "a program starts"),
+        ("Shape/area", own, "Shape needs it"),
+        ("holder", own, "it holds other items"),
+        ("nests", own, "it holds other items"),
+        ("SIZE", own, "its type holds `()`"),
+        ("LENGTH", own, "its type holds `()`"),
+        ("inner", own, "only functions"),
+    ] {
+        let error = delete(symbol, file).refused(5, "delete_refused");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains(reason), "{symbol}: {message}");
+    }
+    delete("one", own).refused(5, "shared_line");
+
+    let error = delete("labelled", SERVICE).refused(5, "still_used");
+    let text = fixture_text(SERVICE);
+    let at = position(&text, "        labelled(", "labelled");
+    assert_eq!(error["data"]["total"], 1);
+    assert_eq!(spots(&error["data"]["uses"]), [format!("{SERVICE}:{at}")]);
+    assert_eq!(
+        error["data"]["uses"][0]["symbol"],
+        "impl UserService/create"
+    );
+    let error = delete("shared", own).refused(5, "still_used");
+    assert_eq!(error["data"]["uses"][0]["file"], "src/lib.rs");
+    for symbol in ["for_main", "for_lib"] {
+        let error = delete(symbol, "src/both.rs").json();
+        let code = &error["error"]["code"];
+        assert!(
+            code == "still_used" || code == "still_mentioned",
+            "{symbol}: {error}"
+        );
+    }
+    // The impl blocks use the type.
+    delete("Pair", own).refused(5, "still_used");
+
+    assert_eq!(fixture.previews(), Vec::<PathBuf>::new());
+    assert_eq!(fixture.digests(), before);
+    delete("Pair/lonely", own).ok();
+}
+
+#[test]
+fn an_offer_of_the_server_becomes_a_preview() {
+    let fixture = Fixture::start_with(|workspace| {
+        let own = "// 🦀\nfn total() -> usize {\n    let words: HashMap<u8, u8> = HashMap::new();\n    let sum = 1 + 2;\n    sum + words.len()\n}\n";
+        std::fs::write(workspace.join("src/own.rs"), own).unwrap();
+        let lib = workspace.join("src/lib.rs");
+        let text = std::fs::read_to_string(&lib).unwrap();
+        std::fs::write(lib, format!("{text}mod own;\n")).unwrap();
+    });
+    let own = "src/own.rs";
+    let actions = |place: &[&str]| {
+        let all = [&["actions", "--file", own], place].concat();
+        let answer = fixture.scia(&all).ok();
+        assert_eq!(answer["meta"]["completeness"], "complete", "{answer}");
+        answer["result"]["items"].as_array().unwrap().clone()
+    };
+    let titles = |items: &[Value]| -> Vec<String> {
+        let title = |item: &Value| item["title"].as_str().unwrap().to_owned();
+        items.iter().map(title).collect()
+    };
+    let act = |title: &str, place: &[&str]| {
+        fixture.scia(&[&["act", title, "--file", own], place].concat())
+    };
+
+    // The place of the diagnostic, as `diagnostics` gives it.
+    let import = "Import `std::collections::HashMap`";
+    let fixes = actions(&["--position", "3:16", "--end", "3:23", "--kind", "quickfix"]);
+    assert!(titles(&fixes).contains(&import.to_owned()), "{fixes:?}");
+    assert!(fixes.iter().all(|fix| fix["kind"] == "quickfix"));
+    let before = fixture.text(own);
+    let preview = act(import, &["--position", "3:16", "--end", "3:23"]).ok();
+    assert_eq!(fixture.text(own), before);
+    fixture.apply(&preview);
+    let imported = fixture.text(own);
+    assert!(imported.contains("use std::collections::HashMap;\n"));
+    assert!(imported.ends_with(&before[before.find("fn total").unwrap()..]));
+
+    let extract = ["--text", "1 + 2", "--kind", "refactor.extract"];
+    let offers = titles(&actions(&extract));
+    assert!(
+        offers.contains(&"Extract into function".to_owned()),
+        "{offers:?}"
+    );
+    fixture.apply(&act("Extract into function", &extract).ok());
+    let extracted = fixture.text(own);
+    assert!(extracted.contains("let sum = sum();"), "{extracted}");
+    assert!(extracted.contains("fn sum() -> usize {\n    1 + 2\n}"));
+
+    let name = position(&extracted, "    let sum", "sum");
+    fixture.apply(&act("Inline variable", &["--position", &name]).ok());
+    let inlined = fixture.text(own);
+    assert!(inlined.contains("    sum() + words.len()\n"), "{inlined}");
+    fixture.cargo("check");
+}
+
+#[test]
+fn a_fix_from_an_earlier_cargo_check_is_not_done() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let lib = workspace.join("src/lib.rs");
+        let text = std::fs::read_to_string(&lib).unwrap();
+        let own = "pub fn own() -> u32 {\n    let mut kept = 1;\n    kept\n}\n";
+        std::fs::write(lib, format!("{text}{own}")).unwrap();
+    });
+    let place = ["--file", "src/lib.rs", "--text", "mut kept"];
+    let list = [&["actions", "--kind", "quickfix"], &place[..]].concat();
+    // The server runs the check in the background when it starts.
+    let started = std::time::Instant::now();
+    let mut checked = Vec::new();
+    while checked.is_empty() && started.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let listed = fixture.scia(&list).ok();
+        let items = listed["result"]["items"].as_array().unwrap();
+        let late = items.iter().filter(|item| !item["unavailable"].is_null());
+        checked = late.cloned().collect();
+    }
+    let title = checked[0]["title"].as_str().unwrap();
+    let act = [&["act", title], &place[..]].concat();
+    let error = fixture.scia(&act).refused(5, "action_refused");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("earlier cargo check"), "{message}");
+}
+
+#[test]
+fn a_place_for_actions_is_one_place() {
+    let fixture = Fixture::shared();
+    let actions = |place: &[&str]| fixture.scia(&[&["actions", "--file", SERVICE], place].concat());
+    let error = actions(&["--text", "self.created += 1;"]).refused(3, "ambiguous_text");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("2 times, on the lines 9, 21;"),
+        "{message}"
+    );
+    actions(&["--text", "nowhere"]).refused(3, "text_not_found");
+    actions(&["--position", "9999:1"]).refused(2, "invalid_position");
+    actions(&["--position", "3:5", "--end", "3:4"]).refused(2, "invalid_position");
+    actions(&[]).refused(2, "invalid_arguments");
+    let act = [
+        "act",
+        "Extract into moon",
+        "--file",
+        SERVICE,
+        "--text",
+        "fn labelled(",
+    ];
+    fixture.scia(&act).refused(3, "action_not_found");
 }
 
 #[test]

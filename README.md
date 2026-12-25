@@ -5,7 +5,8 @@ editing on top of language servers: find a symbol, its references and its body; 
 symbol; instead of reading and editing code by lines and grep.
 
 **Status:** early development. The published `0.0.x` releases reserve the name and have no API yet. From source, one
-binary finds, lists, reads and changes symbols and answers questions about them through rust-analyzer.
+binary finds, lists, reads and changes symbols and answers questions about them through language servers. Rust,
+TypeScript and Svelte are tested.
 
 ```console
 $ scia find create --format compact
@@ -47,6 +48,8 @@ A change is a preview first. Nothing is written until `apply`, which writes exac
 $ scia replace --locator "$LOCATOR" --stdin < new.rs    # LOCATOR is result.locator of `scia read`
 $ scia insert --after --locator "$LOCATOR" --from-file more.rs
 $ scia rename UserService/create register
+$ scia delete never_called
+$ scia act 'Extract into function' --file src/service.rs --text '1 + 2'
 $ scia preview show prv_…
 $ scia apply prv_…
 ```
@@ -54,9 +57,12 @@ $ scia apply prv_…
 | Command | What it does |
 |---|---|
 | `replace`, `insert --before`, `insert --after` | need the locator, or the symbol, `--file` and `--expected-digest`; refused when the file is no longer the one that was read |
-| `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server has loaded, not macro bodies, inactive `cfg`, doc links or strings, and says so (`rename_scope`) |
+| `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server has loaded, not macro bodies, inactive `cfg`, doc links or strings, and says so (`rename_scope`). Refused too when the name stands in a file the server does not look into (`still_mentioned` lists the lines; `--mentions-checked` goes on after you have looked) |
+| `actions --file FILE (--text CODE \| --position L:C [--end L:C]) [--kind KIND]` | lists the fixes and refactorings the server offers for that code, such as an import, an extraction or an inlining |
+| `act TITLE`, with the same place | previews one of them. Refused when it changes other files or only runs a command of the server's (`action_refused`) |
+| `delete SYMBOL` | refused when the server knows a use (`still_used` lists them), when the name stands anywhere else in the Rust files (`still_mentioned`; `--mentions-checked` goes on after you have looked), and for what may be used out of its sight: what is `pub`, implements a trait, or has an attribute such as `#[test]` or `#[no_mangle]` (`delete_refused`). Rust only |
 | `preview show ID`, `preview discard ID` | show the diff and why it can no longer be applied; drop it |
-| `apply ID` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing |
+| `apply ID [--diagnostics]` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing; `--diagnostics` tells which ones the change added to and removed from the files it wrote |
 | `receipt show ID`, `recovery status` | tell what an apply did, and which one was interrupted |
 
 The new text gets the line ends of the file. A BOM and its own line end at the end are dropped, and so is the first
@@ -83,6 +89,41 @@ routes = [{ server = "rust", language_id = "rust", extensions = [".rs"] }]
 executable = "/path/that/rustup-which-rust-analyzer/prints"
 ```
 
+With TypeScript and Svelte beside it, one table for each server and a route for its files:
+
+```toml
+version = 1
+default_server = "rust"
+routes = [
+  { server = "rust", language_id = "rust", extensions = [".rs"] },
+  { server = "typescript", language_id = "typescript", extensions = [".ts", ".mts", ".cts"] },
+  { server = "typescript", language_id = "typescriptreact", extensions = [".tsx"] },
+  { server = "typescript", language_id = "javascript", extensions = [".js", ".mjs", ".cjs"] },
+  { server = "svelte", language_id = "svelte", extensions = [".svelte"] },
+]
+
+[servers.rust]
+executable = "/path/to/rust-analyzer"
+
+[servers.typescript]
+executable = "/path/to/typescript-language-server"
+args = ["--stdio"]
+
+[servers.typescript.initialization_options]
+tsserver = { path = "/path/to/typescript-6/lib" }
+plugins = [{ name = "typescript-svelte-plugin", location = "/path/to/the/node_modules/that/holds/it" }]
+
+[servers.svelte]
+executable = "/path/to/svelteserver"
+args = ["--stdio"]
+```
+
+| Choice | What it means |
+|---|---|
+| `typescript-svelte-plugin` | without it, uses in components are missing from every answer about a `.ts` file, scia warns of it (`other_languages`), and a rename stops at them (`still_mentioned`). It works only in a project with `svelte` in its `node_modules`. `scia doctor` tells when either is missing |
+| TypeScript 7 instead: `executable = "/path/to/tsc"`, `args = ["--lsp", "--stdio"]` | faster, with diagnostics that are certain, but it takes no plugin: for projects without components |
+| `default_server` | only decides who is asked first; a name is looked for with every server whose files hold it |
+
 The skill teaches a coding agent when to use scia, and how:
 
 | Command | Where the files go |
@@ -97,7 +138,7 @@ A later install updates the files, but keeps one you have changed and says so (`
 `scia schema` lists the commands, the exit codes and the envelope of every answer; `scia schema COMMAND` gives the
 arguments of one command and the JSON Schema of its result.
 
-`scia backend session list` and `scia backend session stop --workspace .` manage the background server. What scia
+`scia backend session list` and `scia backend session stop --workspace . --server NAME` manage the background server. What scia
 expects from lspctl is in [docs/backend-contract.md](docs/backend-contract.md).
 
 ## Build and package

@@ -66,6 +66,16 @@
               "properties": {
                 "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
                 "candidatesTruncated": {"type": "boolean"},
+                "total": {"type": "integer", "minimum": 1, "description": "how many uses the server knows outside the definition, or how many lines hold its name"},
+                "uses": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}},
+                "usesTruncated": {"type": "boolean"},
+                "mentions": {
+                  "type": "array",
+                  "items": {"$ref": "#/$defs/referenceItem"},
+                  "description": "the lines of the workspace's Rust files that hold the name"
+                },
+                "mentionsTruncated": {"type": "boolean"},
+                "filesTruncated": {"type": "boolean"},
                 "reason": {"type": "string"},
                 "mismatch": {"type": "string"},
                 "delivery": {"type": "string"},
@@ -549,6 +559,60 @@
         }
       ]
     },
+    "actions": {
+      "type": "object",
+      "properties": {
+        "file": {"type": "string"},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {"type": "string", "description": "what `scia act` takes"},
+              "kind": {"type": "string", "description": "a path such as quickfix or refactor.extract"},
+              "preferred": {"const": true, "description": "the server calls it the usual choice"},
+              "unavailable": {"type": "string", "description": "why `scia act` refuses it"}
+            },
+            "required": ["title"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["file", "items"],
+      "additionalProperties": false
+    },
+    "act": {
+      "description": "A new preview, or word that the edit changes nothing",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "previewId": {"type": "string"},
+            "expiresAt": {"type": "string"},
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"file": {"type": "string"}, "edits": {"type": "integer", "minimum": 0}},
+                "required": ["file", "edits"],
+                "additionalProperties": false
+              }
+            },
+            "diff": {"type": "string"},
+            "diffTruncated": {"const": true},
+            "filesTruncated": {"const": true}
+          },
+          "required": ["previewId", "expiresAt", "files", "diff"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"unchanged": {"const": true}},
+          "required": ["unchanged"],
+          "additionalProperties": false
+        }
+      ]
+    },
     "rename": {
       "description": "A new preview, or word that the edit changes nothing",
       "anyOf": [
@@ -580,6 +644,27 @@
           "additionalProperties": false
         }
       ]
+    },
+    "delete": {
+      "type": "object",
+      "properties": {
+        "previewId": {"type": "string"},
+        "expiresAt": {"type": "string"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"file": {"type": "string"}, "edits": {"type": "integer", "minimum": 0}},
+            "required": ["file", "edits"],
+            "additionalProperties": false
+          }
+        },
+        "diff": {"type": "string"},
+        "diffTruncated": {"const": true},
+        "filesTruncated": {"const": true}
+      },
+      "required": ["previewId", "expiresAt", "files", "diff"],
+      "additionalProperties": false
     },
     "preview show": {
       "type": "object",
@@ -627,6 +712,32 @@
         "filesystemState": {"type": "string"},
         "sessionSynchronized": {"type": "boolean"},
         "files": {"type": "array", "items": {"$ref": "#/$defs/fileState"}},
+        "diagnostics": {
+          "type": "object",
+          "description": "with --diagnostics: what changed in the files of this apply, and in no other",
+          "properties": {
+            "status": {"enum": ["ok", "partial", "unavailable"], "description": "`unavailable`: no file was compared, so empty lists say nothing"},
+            "reason": {"type": "string", "description": "why the status is not ok"},
+            "new": {"type": "array", "items": {"$ref": "#/$defs/diagnosticItem"}},
+            "gone": {
+              "type": "array",
+              "items": {"$ref": "#/$defs/diagnosticItem"},
+              "description": "their lines are those before the apply"
+            },
+            "unchecked": {
+              "type": "array",
+              "description": "files whose diagnostics are not known before or after the apply",
+              "items": {
+                "type": "object",
+                "properties": {"file": {"type": "string"}, "reason": {"type": "string"}},
+                "required": ["file", "reason"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["status", "new", "gone", "unchecked"],
+          "additionalProperties": false
+        },
         "filesTruncated": {"const": true}
       },
       "required": ["previewId", "receiptId", "outcome", "filesystemState", "sessionSynchronized", "files"],

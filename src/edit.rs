@@ -10,9 +10,15 @@ use std::path::Path;
 use lspctl::{Evidence, ExpectedTarget, SourcePosition};
 use serde_json::{Value, json};
 
+use crate::actions;
 use crate::backend::{Answer, Gap, Session, SourceFile};
 use crate::cli::{Command, EditArgs, PreviewCommand, ReceiptCommand, TextArgs};
+use crate::delete::delete;
+use crate::delta::Before;
+use crate::mentions::Mentions;
+use crate::navigation::Occurrence;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
+use crate::projects::{COMPONENTS, SCRIPTS, has_extension};
 use crate::resolve::{
     Target, inside, parse_selector, range_unknown, resolve_locator, resolve_target,
 };
@@ -22,7 +28,7 @@ use crate::text::{LspRange, Position, Snapshot, SnapshotError};
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 
 /// The backend's own largest page.
-const MAX_REFERENCES: usize = 1000;
+pub const MAX_REFERENCES: usize = 1000;
 
 /// `command` is one of those that change files or show such changes.
 pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Failure> {
@@ -37,11 +43,27 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
             file,
             kind,
             locator,
+            mentions_checked,
         } => {
             let target = rename_target(session, names, file.as_deref(), *kind, locator.as_ref())?;
             completeness = Completeness::Unknown;
-            warnings.push(rename_scope(target.symbol.name()));
-            rename(session, &target, names.last().map_or("", String::as_str))?
+            warnings.push(rename_scope(&target));
+            let new_name = names.last().map_or("", String::as_str);
+            rename(session, &target, new_name, *mentions_checked)?
+        }
+        Command::Act { title, place } => {
+            let (preview, warning) = actions::choose(session, title, place)?;
+            warnings.extend(warning);
+            preview
+        }
+        Command::Delete {
+            target,
+            mentions_checked,
+        } => {
+            let (preview, scope) = delete(session, target, *mentions_checked)?;
+            completeness = Completeness::Unknown;
+            warnings.push(scope);
+            preview
         }
         Command::Preview {
             command: PreviewCommand::Show { id },
@@ -58,18 +80,31 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
                 "discarded": true,
             })
         }
-        Command::Apply { id } => {
+        Command::Apply { id, diagnostics } => {
+            let before = diagnostics.then(|| {
+                let files = previewed_files(session, id);
+                Before::take(session, files)
+            });
             let answer = session.once(|backend| backend.apply(id));
             let answer = answer.map_err(|failure| apply_failure(id, failure))?;
             warnings = backend_warnings(&answer);
-            applied(session, &answer["result"]).map_err(|failure| Failure {
+            let mut result = applied(session, &answer["result"]).map_err(|failure| Failure {
                 message: format!(
                     "{}; the files may have been written: {}",
                     failure.message,
                     what_happened(id)
                 ),
                 ..failure
-            })?
+            })?;
+            if let Some(before) = before {
+                let outcome = result["outcome"].as_str().unwrap_or_default();
+                let delta = before.compare(session, outcome);
+                if delta["status"] != "ok" {
+                    completeness = Completeness::Partial;
+                }
+                result["diagnostics"] = delta;
+            }
+            result
         }
         Command::Receipt {
             command: ReceiptCommand::Show { id },
@@ -95,7 +130,7 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
 /// written.
 pub fn interrupted(command: &Command, failure: Failure) -> Failure {
     match command {
-        Command::Apply { id } => Failure {
+        Command::Apply { id, .. } => Failure {
             data: failure.data,
             ..unknown_outcome(id, &failure.message, None)
         },
@@ -215,7 +250,7 @@ fn change(
     let text = with_line_ends(input, line_end);
     if text.trim().is_empty() {
         let message = match place {
-            Place::Instead => "the new text is empty, and deleting a definition is not supported",
+            Place::Instead => "the new text is empty; `scia delete` deletes a definition",
             Place::Before | Place::After => "the new text is empty: there is nothing to insert",
         };
         return Err(Failure::new("invalid_input", Exit::Input, message));
@@ -242,7 +277,7 @@ fn change(
     }
 }
 
-fn shared_line(side: &str, code: &str, enclosed: bool) -> Failure {
+pub fn shared_line(side: &str, code: &str, enclosed: bool) -> Failure {
     let advice = if enclosed {
         "replace the enclosing definition"
     } else {
@@ -250,7 +285,7 @@ fn shared_line(side: &str, code: &str, enclosed: bool) -> Failure {
     };
     let shown: String = code.trim().chars().take(40).collect();
     let message = format!(
-        "`{shown}` stands {side} the definition on the same line, and an insertion there would break it; {advice} instead"
+        "`{shown}` stands {side} the definition on the same line, and this edit would break it; {advice} instead"
     );
     Failure::new("shared_line", Exit::Conflict, message)
 }
@@ -277,7 +312,7 @@ fn with_line_ends(input: &str, line_end: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', line_end)
 }
 
-fn range_edit(file: &SourceFile, range: Range<usize>, new_text: String) -> Value {
+pub fn range_edit(file: &SourceFile, range: Range<usize>, new_text: String) -> Value {
     // A place that does not exist becomes null, which the backend refuses.
     let position = |byte| -> Option<Position> {
         file.snapshot
@@ -309,9 +344,15 @@ fn rename_target(
     }
 }
 
-fn rename_scope(name: &str) -> Warning {
+fn rename_scope(target: &Target) -> Warning {
+    let missed = if target.file.file.ends_with(".rs") {
+        "code in macro bodies, behind an inactive cfg, in doc links and doctests, in strings, or in a file or target added since it started"
+    } else {
+        "strings, comments, untyped code, or a file of no project"
+    };
+    let name = target.symbol.name();
     let message = format!(
-        "the server renames only what it has loaded: not code in macro bodies, behind an inactive cfg, in doc links and doctests, in strings, or in a file or target added since it started; after the apply check with `rg -w {name}` and the project's build"
+        "the server renames only what it has loaded: not {missed}; after the apply check with `rg -w {name}` and the project's build"
     );
     Warning {
         code: "rename_scope",
@@ -319,7 +360,13 @@ fn rename_scope(name: &str) -> Warning {
     }
 }
 
-fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Value, Failure> {
+/// `checked` is the caller's word that it has looked at the files that the server does not look into.
+fn rename(
+    session: &mut Session,
+    target: &Target,
+    new_name: &str,
+    checked: bool,
+) -> Result<Value, Failure> {
     if target.symbol.is_impl_block() {
         let message = format!(
             "{} is an impl block and has no name of its own: name the type instead",
@@ -334,9 +381,16 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
     let (line, column) = place.ok_or_else(|| range_unknown(&target.symbol))?;
     let at = SourcePosition { line, column };
     let file = Path::new(&source.file);
-
+    let occurrence = Occurrence::of(target)?;
     // First, because it waits for the index: before that the server knows nothing to rename.
-    let references = session.query(|backend| backend.references(file, at, true, MAX_REFERENCES))?;
+    let references = occurrence.ask_everywhere(session, |backend, file, at| {
+        backend.references(file, at, true, MAX_REFERENCES)
+    })?;
+    if let Some(unsearched) = &references.unsearched {
+        return Err(incomplete(unsearched));
+    }
+    let others = references.others;
+    let references = references.answer;
     complete(&references)?;
     let paged = references.result.page.is_some();
     if !paged {
@@ -349,6 +403,10 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
     let implementations = supported(implementations)?;
     if let Some(implementations) = &implementations {
         complete(implementations)?;
+    }
+
+    if !checked {
+        not_mentioned(session, target, &others)?;
     }
 
     let mut files = BTreeSet::from([source.file.clone()]);
@@ -388,6 +446,32 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
         }
     })?;
     created(session, preview.as_ref())
+}
+
+/// Refuses when a file that the server does not look into holds the name: the rename would leave a use there as it is.
+fn not_mentioned(session: &Session, target: &Target, others: &[String]) -> Result<(), Failure> {
+    let mut mentions = Mentions::default();
+    for file in others {
+        let bytes = std::fs::read(Path::new(session.workspace()).join(file));
+        let bytes = bytes.map_err(|error| incomplete(&format!("{file}: {error}")))?;
+        let text = String::from_utf8_lossy(&bytes);
+        mentions.add(file, &text, target.symbol.name(), None);
+    }
+    if mentions.total == 0 {
+        return Ok(());
+    }
+    let mut message = format!(
+        "the server does not look into every file where {} stands, and the rename would leave {} lines there as they are; look at `mentions`, and run the same command again with --mentions-checked when none of them is a use, or to change those that are by hand after the apply",
+        target.symbol.name(),
+        mentions.total
+    );
+    let components = others.iter().any(|file| has_extension(file, &COMPONENTS));
+    if components && has_extension(&target.file.file, &SCRIPTS) {
+        message.push_str(
+            ". With typescript-svelte-plugin the server finds the uses in Svelte components itself: `scia doctor` tells what is missing",
+        );
+    }
+    Err(mentions.refusal(message))
 }
 
 /// Asks the server whether the symbol can be renamed, when it can say so.
@@ -462,8 +546,8 @@ fn backend_code(failure: &Failure) -> Option<&str> {
     failure.backend.as_ref()?["code"].as_str()
 }
 
-/// Refuses an answer that may lack a place the rename would have to change.
-fn complete(answer: &Answer) -> Result<(), Failure> {
+/// Refuses an answer that may lack a use of the symbol.
+pub fn complete(answer: &Answer) -> Result<(), Failure> {
     let result = &answer.result;
     match &answer.gap {
         None => {}
@@ -471,7 +555,7 @@ fn complete(answer: &Answer) -> Result<(), Failure> {
             return Err(Failure {
                 retry: "safe",
                 ..incomplete(
-                    "the language server is still indexing; retry, or raise --timeout; when it never ends, restart it with `scia backend session stop --workspace PATH`",
+                    "the language server is still indexing; retry, or raise --timeout; when it never ends, restart it with `scia backend session stop --workspace PATH --server NAME`",
                 )
             });
         }
@@ -491,7 +575,7 @@ fn complete(answer: &Answer) -> Result<(), Failure> {
 }
 
 fn incomplete(reason: &str) -> Failure {
-    let message = format!("the files to change are not all known: {reason}");
+    let message = format!("the uses of the symbol are not all known: {reason}");
     Failure::new("incomplete_references", Exit::Unavailable, message)
 }
 
@@ -543,7 +627,7 @@ fn location_uris<'a>(result: &'a Value) -> Result<Vec<&'a str>, Failure> {
 }
 
 /// The answer of a command that asked for a new preview; `None` when the edit changes nothing.
-fn created(session: &Session, preview: Option<&Value>) -> Result<Value, Failure> {
+pub fn created(session: &Session, preview: Option<&Value>) -> Result<Value, Failure> {
     let Some(preview) = preview else {
         return Ok(json!({"unchanged": true}));
     };
@@ -621,6 +705,16 @@ fn preview_head(session: &Session, preview: &Value) -> Result<Value, Failure> {
         "expiresAt": text(preview, "expiresAt")?,
         "files": files,
     }))
+}
+
+/// The files the preview changes, as answers name them.
+fn previewed_files(session: &Session, id: &str) -> Result<Vec<String>, Failure> {
+    let preview = session.once(|backend| backend.preview_show(id));
+    let head = preview_head(session, &preview.map_err(advised)?)?;
+    let files = list(&head, "files")?.iter();
+    files
+        .map(|file| Ok(text(file, "file")?.to_owned()))
+        .collect()
 }
 
 fn applied(session: &Session, result: &Value) -> Result<Value, Failure> {
@@ -802,7 +896,7 @@ fn what_happened(id: &str) -> String {
 }
 
 /// The failure in scia's terms, with what to do next.
-fn advised(failure: lspctl::Failure) -> Failure {
+pub fn advised(failure: lspctl::Failure) -> Failure {
     let advice = advice(&failure);
     let mut failure = Failure::from(failure);
     if let Some(advice) = advice {
@@ -1067,7 +1161,13 @@ mod tests {
         let died = || Failure::new("internal_error", Exit::Internal, "m");
         let timeout = || Failure::new("timeout", Exit::Unavailable, "m");
         let id = "prv_1".to_owned();
-        let apply = interrupted(&Command::Apply { id: id.clone() }, died());
+        let apply = interrupted(
+            &Command::Apply {
+                id: id.clone(),
+                diagnostics: false,
+            },
+            died(),
+        );
         assert_eq!(
             (apply.code, apply.exit),
             ("apply_outcome_unknown", Exit::Recovery)

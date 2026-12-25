@@ -36,6 +36,12 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked
+      - name: Test with TypeScript and Svelte servers
+        run: |
+          mkdir -p target/language-servers
+          cp tests/fixtures/language-servers/*.json target/language-servers/
+          npm ci --ignore-scripts --prefix target/language-servers
+          cargo test --locked --test languages -- --ignored
       - name: Release build
         run: cargo build --release --locked
       - name: Package, and run the packaged binary alone

@@ -237,7 +237,7 @@ impl Report {
         }
     }
 
-    /// The list of candidates is cut first, then what the backend adds, then the message.
+    /// The list of candidates or uses is cut first, then what the backend adds, then the message.
     pub fn failure(
         command: Option<&str>,
         workspace: Option<&str>,
@@ -251,14 +251,17 @@ impl Report {
         };
         let mut cut = failure.clone();
         let mut text = render(&cut);
-        let candidates = failure.data["candidates"].as_array();
-        if let Some(candidates) = candidates.filter(|_| text.len() > max_bytes) {
-            cut.data["candidatesTruncated"] = json!(true);
+        for (list, truncated) in FAILURE_LISTS {
+            let items = failure.data[list].as_array();
+            let Some(items) = items.filter(|_| text.len() > max_bytes) else {
+                continue;
+            };
+            cut.data[truncated] = json!(true);
             let mut with = |count: usize| {
-                cut.data["candidates"] = json!(candidates[..count]);
+                cut.data[list] = json!(items[..count]);
                 render(&cut)
             };
-            let count = largest(candidates.len(), |count| with(count).len() <= max_bytes);
+            let count = largest(items.len(), |count| with(count).len() <= max_bytes);
             text = with(count);
         }
         if text.len() > max_bytes {
@@ -272,6 +275,14 @@ impl Report {
         }
     }
 }
+
+/// The lists in the data of a refusal, each with the field that says it was cut.
+const FAILURE_LISTS: [(&str, &str); 4] = [
+    ("candidates", "candidatesTruncated"),
+    ("uses", "usesTruncated"),
+    ("mentions", "mentionsTruncated"),
+    ("files", "filesTruncated"),
+];
 
 /// A server words its errors itself, at any length. The message of a pending recovery stays whole even over the limit:
 /// it tells how to settle a write that may have happened.
@@ -338,7 +349,16 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
     }
     success.meta.truncate("max_output_bytes");
     let kept = if success.result.get("target").is_some() {
-        shrink_parts(&mut success, max_bytes, render)
+        let parts = [
+            ("refs", "items"),
+            ("diagnostics", "items"),
+            ("source", "source"),
+        ];
+        shrink_parts(&mut success, &parts, max_bytes, render)
+    } else if success.command == "apply" {
+        let parts = ["gone", "unchecked", "new"].map(|field| ("diagnostics", field));
+        shrink_parts(&mut success, &parts, max_bytes, render)
+            .or_else(|| shrink_files(&mut success, max_bytes, render))
     } else if let Some(Value::Array(groups)) = success.result.get("workspaces").cloned() {
         // Each count in turn: a workspace that gets its last item back loses its marks, which may be longer.
         let total: usize = group_sizes(&groups).iter().sum();
@@ -447,17 +467,14 @@ fn line_ends(source: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Cuts the parts of `inspect` one after another, each only when the ones before it are empty and that was not enough.
+/// Cuts the parts of an answer one after another, each only when the ones before it are empty and that was not enough.
 fn shrink_parts(
     success: &mut Success,
+    parts: &[(&str, &str)],
     max_bytes: usize,
     render: impl Fn(&Success) -> String,
 ) -> Option<String> {
-    for (part, field) in [
-        ("refs", "items"),
-        ("diagnostics", "items"),
-        ("source", "source"),
-    ] {
+    for &(part, field) in parts {
         let whole = success.result[part][field].clone();
         let Some(entries) = entries(&whole) else {
             continue;
@@ -504,6 +521,8 @@ fn mark_cut(part: &mut Value) {
     }
     let earlier = part["reason"].as_str();
     part["reason"] = json!(match earlier {
+        // `apply` has several lists in one part.
+        Some(earlier) if earlier.ends_with("output_budget") => earlier.to_owned(),
         Some(earlier) => format!("{earlier},output_budget"),
         None => "output_budget".to_owned(),
     });
@@ -604,7 +623,7 @@ fn failure_json(command: Option<&str>, workspace: Option<&str>, failure: &Failur
 fn changes(text: &mut String, result: &Value, files: &[Value]) {
     let mut rest = result.clone();
     if let Some(rest) = rest.as_object_mut() {
-        rest.retain(|name, _| name != "files" && name != "diff");
+        rest.retain(|name, _| !["files", "diff", "diagnostics"].contains(&name.as_str()));
     }
     fields(text, "", &rest);
     for file in files {
@@ -613,6 +632,30 @@ fn changes(text: &mut String, result: &Value, files: &[Value]) {
         fields(text, name, detail.unwrap_or(&Value::Null));
     }
     text.push_str(result["diff"].as_str().unwrap_or_default());
+    if result["diagnostics"].is_object() {
+        changed_diagnostics(text, &result["diagnostics"]);
+    }
+}
+
+fn changed_diagnostics(text: &mut String, delta: &Value) {
+    let list = |name: &str| delta[name].as_array().map_or(&[][..], Vec::as_slice);
+    let status = delta["status"].as_str().unwrap_or_default();
+    let reason = delta["reason"].as_str();
+    let reason = reason.map_or(String::new(), |reason| format!(" ({reason})"));
+    line(text, &format!("diagnostics: {status}{reason}"));
+    for (name, mark) in [("new", ""), ("gone", ""), ("unchecked", "! ")] {
+        for item in list(name) {
+            let reason = item["reason"].as_str();
+            let reason = reason.map_or(String::new(), |reason| format!("  {reason}"));
+            line(
+                text,
+                &format!("{mark}{name}  {}{reason}", location_line(item)),
+            );
+        }
+    }
+    if status == "ok" && list("new").is_empty() {
+        line(text, "no new diagnostics in the changed files");
+    }
 }
 
 fn success_compact(success: &Success) -> String {
@@ -633,6 +676,7 @@ fn success_compact(success: &Success) -> String {
         "hover" => hover(&mut text, result),
         "diagnostics" => diagnostics(&mut text, result),
         "inspect" => inspected(&mut text, result),
+        "actions" => actions(&mut text, result),
         "doctor" => examined(&mut text, result),
         "schema" => described(&mut text, result),
         "skill install" => installed(&mut text, result),
@@ -883,6 +927,25 @@ fn calls(text: &mut String, result: &Value) {
     }
 }
 
+fn actions(text: &mut String, result: &Value) {
+    let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
+    if items.is_empty() {
+        line(text, "! the server offers nothing there");
+    }
+    for item in items {
+        let field = |name: &str| item[name].as_str();
+        let kind = field("kind").unwrap_or("-");
+        let mut shown = format!("{kind}  {}", field("title").unwrap_or_default());
+        if item["preferred"] == true {
+            shown.push_str("  (preferred)");
+        }
+        if let Some(reason) = field("unavailable") {
+            shown.push_str(&format!("  ! {reason}"));
+        }
+        line(text, &shown);
+    }
+}
+
 fn diagnostics(text: &mut String, result: &Value) {
     let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
     for item in items {
@@ -963,8 +1026,18 @@ fn failure_compact(failure: &Failure) -> String {
     for candidate in failure.data["candidates"].as_array().into_iter().flatten() {
         line(&mut text, &symbol_line(candidate, &Value::Null));
     }
-    if failure.data["candidatesTruncated"] == true {
-        line(&mut text, "! truncated: candidates");
+    for file in failure.data["files"].as_array().into_iter().flatten() {
+        line(&mut text, file.as_str().unwrap_or_default());
+    }
+    for list in ["uses", "mentions"] {
+        for item in failure.data[list].as_array().into_iter().flatten() {
+            line(&mut text, &location_line(item));
+        }
+    }
+    for (list, truncated) in FAILURE_LISTS {
+        if failure.data[truncated] == true {
+            line(&mut text, &format!("! truncated: {list}"));
+        }
     }
     text
 }
@@ -1285,16 +1358,22 @@ mod tests {
     }
 
     #[test]
-    fn the_candidates_of_a_failure_are_cut_too() {
+    fn the_lists_of_a_failure_are_cut_too() {
         let mut failure = Failure::new("ambiguous_symbol", Exit::Resolution, "m");
-        failure.data = json!({"candidates": items(100)["items"], "candidatesTruncated": false});
-        for format in [Format::Json, Format::Compact] {
-            let report = Report::failure(Some("read"), None, &failure, format, 1024);
-            assert!(report.text.len() <= 1024 && report.text.len() > 900);
+        for (list, truncated) in FAILURE_LISTS {
+            let mut entries = items(100)["items"].clone();
+            if list == "files" {
+                entries = json!(vec!["src/a.rs"; 200]);
+            }
+            failure.data = json!({list: entries, truncated: false});
+            for format in [Format::Json, Format::Compact] {
+                let report = Report::failure(Some("read"), None, &failure, format, 1024);
+                assert!(report.text.len() <= 1024 && report.text.len() > 900);
+            }
+            let report = Report::failure(Some("read"), None, &failure, Format::Json, 1024);
+            let envelope: Value = serde_json::from_str(&report.text).unwrap();
+            assert_eq!(envelope["error"]["data"][truncated], true);
         }
-        let report = Report::failure(Some("read"), None, &failure, Format::Json, 1024);
-        let envelope: Value = serde_json::from_str(&report.text).unwrap();
-        assert_eq!(envelope["error"]["data"]["candidatesTruncated"], true);
     }
 
     #[test]

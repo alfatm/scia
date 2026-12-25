@@ -17,8 +17,7 @@ use crate::resolve::{
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
 };
-use crate::text::PositionEncoding;
-use crate::{doctor, edit, schema, skill, workspaces};
+use crate::{actions, doctor, edit, schema, skill, workspaces};
 
 /// The `result` and the `meta`.
 pub type Answer = Result<(Value, Meta), Failure>;
@@ -151,9 +150,7 @@ fn answer(session: &mut Session, command: &Command) -> Answer {
         Command::TypeDefinition { target } => {
             navigation::go_to(session, target, lspctl::Backend::type_definition)
         }
-        Command::Implementations { target } => {
-            navigation::go_to(session, target, lspctl::Backend::implementation)
-        }
+        Command::Implementations { target } => navigation::implementations(session, target),
         Command::Hover { target } => navigation::hover(session, target),
         Command::Diagnostics { target, all, limit } => {
             let scope = if *all {
@@ -184,9 +181,12 @@ fn answer(session: &mut Session, command: &Command) -> Answer {
             });
             Ok(inspect(session, target, *source, refs, *diagnostics))
         }
-        Command::Replace(_)
+        Command::Actions { place } => Ok(actions::list(session, place)?.answer(session)),
+        Command::Act { .. }
+        | Command::Replace(_)
         | Command::Insert { .. }
         | Command::Rename { .. }
+        | Command::Delete { .. }
         | Command::Preview { .. }
         | Command::Apply { .. }
         | Command::Receipt { .. }
@@ -208,7 +208,10 @@ fn asks_about_all_files(command: &Command) -> bool {
         | Command::Implementations { .. }
         | Command::Hover { .. }
         | Command::Diagnostics { .. }
-        | Command::Rename { .. } => true,
+        | Command::Actions { .. }
+        | Command::Act { .. }
+        | Command::Rename { .. }
+        | Command::Delete { .. } => true,
         _ => false,
     }
 }
@@ -246,13 +249,13 @@ impl Find<'_> {
             return Ok((self.items(found, &mut meta), meta));
         }
         let name = self.pattern.rsplit('/').next().unwrap_or_default();
-        let mut search = search_workspace(session, name)?;
+        let mut search = search_workspace(session, name, false)?;
         if search.external > 0 {
             let message = format!("{} symbols outside the workspace", search.external);
             session.warn("external_symbols_omitted", message);
         }
         search.candidates.retain(|(file, _)| self.in_scope(file));
-        let (cut, gap) = (search.cut, search.gap.take());
+        let (cut, gap, servers) = (search.cut.take(), search.gap.take(), search.servers);
         let (items, reasons) = if self.pattern.contains('/') {
             self.nested(session, &search, name)?
         } else {
@@ -262,8 +265,11 @@ impl Find<'_> {
             return Err(gap.refusal());
         }
         let mut meta = session.meta(Completeness::Unknown);
-        if cut {
-            meta.truncate("server_limit");
+        if servers > 1 {
+            meta.server = None;
+        }
+        if let Some(cut) = cut {
+            meta.truncate(cut.reason);
         }
         for reason in reasons {
             meta.truncate(reason);
@@ -356,7 +362,7 @@ impl Find<'_> {
                 None
             };
             let symbol = source.as_deref().and_then(|source| {
-                let symbol = refined(source, candidate, search.encoding)?;
+                let symbol = refined(source, candidate)?;
                 Some((source, symbol))
             });
             let kind = symbol.map_or(candidate.kind, |(_, symbol)| symbol.kind);
@@ -427,17 +433,13 @@ impl Find<'_> {
     }
 }
 
-/// The definition whose name stands exactly where the server put the candidate.
-fn refined<'a>(
-    source: &'a SourceFile,
-    candidate: &WorkspaceCandidate,
-    encoding: PositionEncoding,
-) -> Option<&'a Symbol> {
-    let place = source.snapshot.byte_range(candidate.range?, encoding)?;
-    let mut matches = source
-        .symbols
-        .iter()
-        .filter(|symbol| symbol.selection == place);
+/// The definition the server's candidate stands for: its place is that of the name, or for tsserver of the whole.
+fn refined<'a>(source: &'a SourceFile, candidate: &WorkspaceCandidate) -> Option<&'a Symbol> {
+    let range = candidate.range?;
+    let place = source.snapshot.byte_range(range, candidate.encoding)?;
+    let mut matches = source.symbols.iter().filter(|symbol| {
+        symbol.selection == place || symbol.range == place && symbol.name() == candidate.name
+    });
     let (first, second) = (matches.next(), matches.next());
     first.filter(|_| second.is_none())
 }

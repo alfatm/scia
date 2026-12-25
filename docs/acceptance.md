@@ -65,7 +65,7 @@ MP-T01 to MP-T06 of the [task](scia-multi-project.md); the tests are in `tests/p
 | MP-T05 | `an_owner_that_is_killed_takes_no_other_project_with_it`, `a_workspace_that_was_moved_or_deleted_is_not_found` | **a defect** in lspctl: a project put at the path of a moved one was answered from the files of the old. Fixed in the fork |
 | MP-T07 | `one_find_answers_for_each_workspace_from_its_own_files`, `a_workspace_that_fails_costs_no_other_its_answer`, `only_find_takes_several_workspaces_and_none_is_dropped_in_silence`, `workspaces_share_a_limit_in_turn`, `several_workspaces_fit_one_budget` | that clap keeps only one side of `--workspace` when it stands both before and after the command's name; such a line is refused now. lspctl needed no change: its `Backend`s share no state |
 | MP-T08, Rust | `a_dependency_in_another_repository_is_followed_and_never_changed`, `a_rename_never_leaves_a_workspace_inside_a_larger_one` (two crates of a Cargo workspace, one server) | nothing |
-| MP-T08, TypeScript and Svelte | **blocked**: no server for them is installed here | not tried, and nothing here vouches for it |
+| MP-T08, TypeScript and Svelte | `tests/languages.rs`: one repository with Rust, two TypeScript projects and a component | **defects**: a name was looked for with the default server alone; TypeScript servers did not know projects nobody had opened, and one said that there is nothing; a rename could not reach into components. [All solved](backend-contract.md#typescript-and-svelte) in scia and the fork |
 
 Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at-once-in-two-worktrees).
 
@@ -80,9 +80,10 @@ Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at
 | Required fixtures; writes only by the backend, with recovery; unsupported and blocked made plain | yes, but for the gaps in the table above |
 | Worktree isolation, trust, limits, warm reuse | yes: T12 to T15 and the measurements |
 | Cancellation | a time limit ends every command but `apply`. A signal to scia itself is tested for `apply` only |
-| Budgets checked | measured; **one is missed**, the building of an answer from 1000 references, and those that compare with Serena are met over all runs but not in each task ([performance.md](performance.md#agents-with-scia-lspctl-and-serena)) |
+| Budgets checked | measured; **one is missed**, the building of an answer from 1000 references, which the owner accepted, and those that compare with Serena are met over all runs but not in each task ([performance.md](performance.md#agents-with-scia-lspctl-and-serena)) |
 | `backend-contract.md`, `reuse-leta.md`, skills | present; the contract names the pinned commit |
-| Compatibility matrix | **missing** as a document. The contract has the pin, the server version and what the server cannot do; platforms other than Linux are in neither |
+| Compatibility matrix | [compatibility.md](compatibility.md) |
+| A status for every requirement, and a proof for what is built | [requirements.md](requirements.md) |
 | Licences, notices, licence audit, checksum | yes: the release script writes them, and refuses a crate with a licence it does not know |
 | Offline start with server and dependencies installed | commands here ran with cargo offline; the packed binary of an earlier commit found, read and edited in a network namespace with nothing but a loopback |
 | Nothing pushed or published without the owner | the owner allowed the push of the two branches |
@@ -91,7 +92,7 @@ Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at
 
 | What a user meets | What to do |
 |---|---|
-| A file created or changed by another program can be missing from `find` and `refs` (above) | `scia outline FILE` on it and on the file that declares it, or `scia backend session stop --workspace .`; do not take an empty list as proof |
+| A file created or changed by another program can be missing from `find` and `refs` (above) | `scia outline FILE` on it and on the file that declares it, or `scia backend session stop --workspace . --server NAME`; do not take an empty list as proof |
 | Only rust-analyzer has been tried, on Linux | other servers may work through lspctl; nothing here vouches for it |
 | `refs` and `rename` reach what the server has loaded: no macro bodies, inactive `cfg`, doc links or strings | `rg -w NAME`, and the project's build after an apply |
 | `diagnostics` are rust-analyzer's own checks, and `diagnostics --all` is refused | `cargo check` |
@@ -99,6 +100,6 @@ Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at
 | Each worktree, and each different environment, has an Owner and a language server of its own, of 0.7 to 1.5 GiB here | keep the environment the same; stop sessions that are done |
 | A name without `--file` costs three more round trips, 6 to 8 ms | give `--file` when it is known |
 | `--workspace DIR` takes `DIR` as the root, although its repository begins further up: another Owner and server, uses outside are `external`, and a rename that reaches them is refused | leave the option out to work on the whole repository |
-| `project_not_loaded`: the server could not load the project, for example in a new worktree whose tool configuration is not trusted | make `cargo metadata` work there, then `scia backend session stop --workspace .` |
+| `project_not_loaded`: the server could not load the project, for example in a new worktree whose tool configuration is not trusted | make `cargo metadata` work there, then `scia backend session stop --workspace . --server NAME` |
 | Files over 8 MiB, and those that are not UTF-8, are refused | an ordinary edit |
 | An interrupted `apply` blocks every later one in the workspace | `scia recovery status` names the commands; the choice is the user's |

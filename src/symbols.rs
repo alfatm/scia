@@ -125,6 +125,11 @@ impl Symbol {
         impl_header(self.name()).is_some()
     }
 
+    /// An impl block for a trait, `impl Trait for Type`.
+    pub fn is_trait_impl(&self) -> bool {
+        impl_header(self.name()).is_some_and(|header| split_at_word(header, "for").is_some())
+    }
+
     /// The path joined with `/`.
     pub fn qualified(&self) -> String {
         self.path.join("/")
@@ -194,13 +199,18 @@ impl Source<'_> {
                 return Err(malformed(&at));
             }
             let name = string(item, &at, "name")?;
-            let range = self.bytes(name, lsp_range(item, &at, "range")?)?;
-            let selection = self.bytes(name, lsp_range(item, &at, "selectionRange")?)?;
-            if selection.start < range.start || selection.end > range.end {
-                return Err(SymbolError::InvalidRange {
-                    name: name.to_owned(),
-                });
+            let ranges = self.ranges(name, item, &at);
+            if name.starts_with("$$") && matches!(ranges, Err(SymbolError::InvalidRange { .. })) {
+                // The Svelte server makes such names up, `$$ComponentProps`, and places them outside of the file.
+                continue;
             }
+            let (range, selection) = ranges?;
+            let selection = if selection == range {
+                // The Svelte server gives the whole definition as the place of its name.
+                name_in(self.snapshot.text(), &range, name).unwrap_or(selection)
+            } else {
+                selection
+            };
             let start = own_start(self.snapshot.text(), range.start, selection.start);
             let range = start..range.end;
             let mut path = ancestors.to_vec();
@@ -219,6 +229,23 @@ impl Source<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The definition and the place of its name.
+    fn ranges(
+        &self,
+        name: &str,
+        item: &Value,
+        at: &str,
+    ) -> Result<(Range<usize>, Range<usize>), SymbolError> {
+        let range = self.bytes(name, lsp_range(item, at, "range")?)?;
+        let selection = self.bytes(name, lsp_range(item, at, "selectionRange")?)?;
+        if selection.start < range.start || selection.end > range.end {
+            return Err(SymbolError::InvalidRange {
+                name: name.to_owned(),
+            });
+        }
+        Ok((range, selection))
     }
 
     fn flat(&self, item: &Value, at: &str, file_uri: &str) -> Result<Symbol, SymbolError> {
@@ -260,6 +287,26 @@ impl Source<'_> {
     }
 }
 
+/// Where the word stands in the head of the definition, before any value, parameter or body. `None` when it stands there
+/// twice, as in `get get()`: then nothing tells which one is the name.
+fn name_in(text: &str, range: &Range<usize>, word: &str) -> Option<Range<usize>> {
+    let inside = text.get(range.clone())?;
+    let inside = inside.split(['=', '(', '{', ';', ':']).next()?;
+    let is_word = |character: char| character.is_alphanumeric() || "_$".contains(character);
+    let mut places = inside.match_indices(word).filter(|(at, _)| {
+        let before = inside[..*at].chars().next_back();
+        let after = inside[at + word.len()..].chars().next();
+        !word.is_empty() && ![before, after].into_iter().flatten().any(is_word)
+    });
+    let (at, _) = places.next()?;
+    let again = places.next();
+    if again.is_some() {
+        return None;
+    }
+    let start = range.start + at;
+    Some(start..start + word.len())
+}
+
 /// Where the definition itself starts. rust-analyzer lets it start at a comment that ends the line of the code before
 /// it, `// metres` in `a: u32, // metres`; replacing that would drop the comment and join the lines.
 fn own_start(text: &str, start: usize, name: usize) -> usize {
@@ -299,10 +346,15 @@ pub struct WorkspaceCandidate {
     pub uri: String,
     /// A `WorkspaceSymbol` may carry only a uri.
     pub range: Option<LspRange>,
+    /// Of the range.
+    pub encoding: PositionEncoding,
 }
 
 /// Reads a `workspace/symbol` result: `SymbolInformation[]` or `WorkspaceSymbol[]`; null means none.
-pub fn from_workspace_symbols(result: &Value) -> Result<Vec<WorkspaceCandidate>, SymbolError> {
+pub fn from_workspace_symbols(
+    result: &Value,
+    encoding: PositionEncoding,
+) -> Result<Vec<WorkspaceCandidate>, SymbolError> {
     let candidate = |(index, item): (usize, &Value)| {
         let at = format!("$[{index}]");
         let (uri, range) = location(item, &at)?;
@@ -312,6 +364,7 @@ pub fn from_workspace_symbols(result: &Value) -> Result<Vec<WorkspaceCandidate>,
             kind: kind(item, &at)?,
             uri: uri.to_owned(),
             range,
+            encoding,
         })
     };
     items(result, "$")?
@@ -645,6 +698,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::text::PositionEncoding::Utf8;
 
     const URI: &str = "file:///w/src/lib.rs";
 
@@ -718,6 +772,48 @@ mod tests {
         assert_eq!(symbols[1].detail.as_deref(), Some("fn()"));
         assert_eq!(symbols[1].precision, Precision::Definition);
         assert_eq!((symbols[1].name(), symbols[1].depth()), ("b", 1));
+    }
+
+    #[test]
+    fn a_name_is_looked_for_where_the_server_gives_only_the_definition() {
+        // `[` is where the name is to be found.
+        for marked in [
+            "function [f(of) {}",
+            "$f, [f = 2",
+            "// я\nlet [f = f;",
+            "[f: f",
+            "[f",
+        ] {
+            let at = marked.find('[').unwrap();
+            let text = marked.replace('[', "");
+            assert_eq!(
+                name_in(&text, &(0..text.len()), "f"),
+                Some(at..at + 1),
+                "{marked}"
+            );
+        }
+        assert_eq!(name_in("f of", &(1..4), "f"), None);
+        for text in ["of", "f f()", "// f\nlet f", "{ f: f }", "a = f"] {
+            assert_eq!(name_in(text, &(0..text.len()), "f"), None, "{text}");
+        }
+        assert_eq!(name_in("f", &(0..1), ""), None);
+    }
+
+    #[test]
+    fn a_made_up_symbol_outside_of_the_file_is_left_out() {
+        let outside = |name| {
+            read(&json!([
+                {"name": name, "kind": 5, "range": span(0, 9000), "selectionRange": span(0, 9000)},
+                {"name": "c", "kind": 12, "range": span(60, 70), "selectionRange": span(61, 62)},
+            ]))
+        };
+        let symbols = outside("$$ComponentProps").unwrap();
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].name(), "c");
+        assert!(matches!(
+            outside("Props"),
+            Err(SymbolError::InvalidRange { .. })
+        ));
     }
 
     #[test]
@@ -872,10 +968,13 @@ mod tests {
 
     #[test]
     fn a_workspace_symbol_may_have_no_range_but_not_a_broken_one() {
-        let candidates = from_workspace_symbols(&json!([
-            {"name": "f", "kind": 12, "containerName": "m", "location": {"uri": URI}},
-            {"name": "g", "kind": 12, "location": {"uri": URI, "range": span(1, 2)}},
-        ]))
+        let candidates = from_workspace_symbols(
+            &json!([
+                {"name": "f", "kind": 12, "containerName": "m", "location": {"uri": URI}},
+                {"name": "g", "kind": 12, "location": {"uri": URI, "range": span(1, 2)}},
+            ]),
+            Utf8,
+        )
         .unwrap();
         assert_eq!(candidates[0].range, None);
         assert_eq!(candidates[0].container.as_deref(), Some("m"));
@@ -885,7 +984,8 @@ mod tests {
         );
         assert_eq!(
             from_workspace_symbols(
-                &json!([{"name": "f", "kind": 12, "location": {"uri": URI, "range": {}}}])
+                &json!([{"name": "f", "kind": 12, "location": {"uri": URI, "range": {}}}]),
+                Utf8
             ),
             Err(malformed("$[0].location.range.start.line"))
         );

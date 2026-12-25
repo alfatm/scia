@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use lspctl::{ServerSetup, ServerStatus};
 use serde::Deserialize;
@@ -14,7 +15,11 @@ use crate::backend::{
 };
 use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta};
+use crate::projects::{PROJECT_FILES, named, svelte_projects};
 use crate::schema;
+
+/// What makes a TypeScript server read Svelte components.
+const SVELTE_PLUGIN: &str = "typescript-svelte-plugin";
 
 const PROJECT_CONFIG: &str = ".lspctl.toml";
 
@@ -95,6 +100,9 @@ pub fn examine(
     let chosen = chosen(&servers, options.server.as_deref());
     if !servers.is_empty() && chosen.is_none() {
         problems.push(no_choice(&servers, options.server.as_deref(), &files));
+    }
+    if in_workspace {
+        problems.extend(svelte_problem(&root, &servers, &files, options.timeout));
     }
     let mut startable = in_workspace && chosen.is_some_and(|server| server.refusal.is_none());
 
@@ -267,6 +275,76 @@ fn configuration(
         .map(|server| examined(server, &files, problems))
         .collect();
     (files, servers)
+}
+
+/// Why the TypeScript server does not know what the Svelte components use. It says nothing about it itself.
+fn svelte_problem(
+    root: &Path,
+    servers: &[Server],
+    files: &Files,
+    time: Duration,
+) -> Option<Problem> {
+    let scripts = servers.iter().find(|server| {
+        let mut extensions = server.extensions.iter();
+        extensions.any(|extension| extension.eq_ignore_ascii_case(".ts"))
+    })?;
+    // Without git the other commands say so.
+    let projects = svelte_projects(root, time).ok()?;
+    if projects.is_empty() {
+        return None;
+    }
+    let configured = |path: &Path| {
+        let text = std::fs::read_to_string(path);
+        text.is_ok_and(|text| text.contains(SVELTE_PLUGIN))
+    };
+    let lacking = |project: &&String| {
+        let directory = root.join(project);
+        !PROJECT_FILES
+            .iter()
+            .any(|name| configured(&directory.join(name)))
+    };
+    let in_config = files.user.iter().chain([&files.project]);
+    if !in_config.into_iter().any(|path| configured(path))
+        && projects.iter().any(|project| lacking(&project))
+    {
+        return Some(Problem::new(
+            "svelte_plugin_missing",
+            format!(
+                "{} finds no uses in Svelte components without {SVELTE_PLUGIN}, so a rename in a script stops at each component that holds the name",
+                scripts.name
+            ),
+            format!(
+                "install {SVELTE_PLUGIN} and name it in `plugins` of the initialization_options of {} in {}; the server of TypeScript 7 takes no plugins, use typescript-language-server",
+                scripts.name,
+                files.named()
+            ),
+        ));
+    }
+    let uninstalled: Vec<String> = projects
+        .into_iter()
+        .filter(|project| {
+            let directory = root.join(project);
+            let mut above = directory.ancestors();
+            !above.any(|directory| directory.join("node_modules/svelte").is_dir())
+        })
+        .map(|project| {
+            if project.is_empty() {
+                ".".to_owned()
+            } else {
+                project
+            }
+        })
+        .collect();
+    (!uninstalled.is_empty()).then(|| {
+        Problem::new(
+            "svelte_not_installed",
+            format!(
+                "{SVELTE_PLUGIN} does nothing in a project without `svelte` in its node_modules: {}",
+                named(&uninstalled)
+            ),
+            "install the dependencies of the project",
+        )
+    })
 }
 
 /// What the backend says about a server, and what it cannot see: that the executable is a proxy.
@@ -472,7 +550,8 @@ fn needs(command: &str) -> Option<&'static [&'static str]> {
         "outline" | "read" | "inspect" | "diagnostics" | "replace" | "insert" => {
             &["documentSymbols"]
         }
-        "refs" => &["documentSymbols", "references"],
+        "refs" | "delete" => &["documentSymbols", "references"],
+        "actions" | "act" => &["documentSymbols", "codeActions"],
         "calls" => &["documentSymbols", "callHierarchy"],
         "definition" => &["documentSymbols", "definition"],
         "declaration" => &["documentSymbols", "declaration"],

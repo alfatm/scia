@@ -32,7 +32,7 @@ fn main() -> ExitCode {
     match cli::parse(&arguments) {
         Parsed::Run(cli) => {
             let applied = match &cli.command {
-                Command::Apply { id } => Some(id.clone()),
+                Command::Apply { id, .. } => Some(id.clone()),
                 _ => None,
             };
             let report = watched(*cli);
