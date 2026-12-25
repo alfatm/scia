@@ -587,7 +587,7 @@ fn a_second_definition_is_never_overlooked_when_the_server_cuts_its_list() {
         std::fs::write(
             workspace.join("src/ignored.rs"),
             format!(
-                "use crate::crlf::*;\npub enum Shape {\n    Circle { create: u8 },\n}\n{other}"
+                "use crate::crlf::*;\npub enum Shape {{\n    Circle {{ create: u8 }},\n}}\n{other}"
             ),
         )
         .unwrap();
