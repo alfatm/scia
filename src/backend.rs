@@ -126,7 +126,7 @@ fn not_loaded(told: &str) -> String {
     )
 }
 
-pub const NOT_LOADED_FIX: &str = "Make the project's own tool work in this directory and environment, for Rust `cargo metadata`, then run `scia backend session stop --workspace .` and ask again";
+pub const NOT_LOADED_FIX: &str = "Make the project's own tool work in this directory and environment, for Rust `cargo metadata`, then run `scia backend session stop --workspace . --server NAME` and ask again";
 
 pub struct Answer {
     pub result: QueryResult,
@@ -193,12 +193,12 @@ impl Session {
         Ok(lspctl::Backend::open(&self.root, Some(server), self.limit)?)
     }
 
-    /// Opens a file with the server. One that it cannot take is left out: the question it was to help says what is
-    /// missing.
-    pub fn show(&mut self, backend: &lspctl::Backend, file: &str) {
+    /// Opens a file with the server. False when it does not take it.
+    pub fn show(&mut self, backend: &lspctl::Backend, file: &str) -> bool {
         // Any question does. The Svelte server answers one for symbols only after a second.
         let start = SourcePosition { line: 0, column: 0 };
-        let _ = self.call(&|_| backend.hover(Path::new(file), start));
+        let shown = self.call(&|_| backend.hover(Path::new(file), start));
+        shown.is_ok()
     }
 
     /// The canonical root, as answers and locators name it.
@@ -485,6 +485,12 @@ impl Session {
     /// Whether there is time for another question, with some kept back for the answer itself.
     pub fn has_time(&self) -> bool {
         Instant::now() + RESERVE < self.deadline
+    }
+
+    /// The time for work before the answer.
+    pub fn time_left(&self) -> Duration {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        left.saturating_sub(RESERVE)
     }
 
     /// Looks which Owners are idle, once in a command: one that is not seen here has to settle. A command that depends on

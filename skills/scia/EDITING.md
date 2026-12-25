@@ -38,8 +38,9 @@ doc links and doctests, comments and strings, and any file or target added since
 for the old name with `rg -w OLD_NAME`, and build. To rename a method of a trait, name the trait's method and not one
 implementation.
 
-- `incomplete_references`: the server does not know all uses yet. Retry, or raise `--timeout`.
-- `other_languages`: uses in the named files stay as they are, for example in Svelte components without the plugin. Change
+- `incomplete_references`: the server does not know all uses yet: retry, or raise `--timeout`. When the message names
+  files that were not searched, this rename cannot be done by scia: change the uses there by hand.
+- `other_languages`, `other_projects`: uses in the named files stay as they are, for example in Svelte components without the plugin. Change
   them yourself, or do not apply.
 - `external_references`: the symbol is also used or declared outside the workspace.
 - `rename_refused`: the message says why, for example that the new name is not valid, or that an impl block has no name.

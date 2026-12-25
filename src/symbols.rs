@@ -199,16 +199,15 @@ impl Source<'_> {
                 return Err(malformed(&at));
             }
             let name = string(item, &at, "name")?;
-            let range = self.bytes(name, lsp_range(item, &at, "range")?)?;
-            let selection = self.bytes(name, lsp_range(item, &at, "selectionRange")?)?;
-            if selection.start < range.start || selection.end > range.end {
-                return Err(SymbolError::InvalidRange {
-                    name: name.to_owned(),
-                });
+            let ranges = self.ranges(name, item, &at);
+            if name.starts_with("$$") && matches!(ranges, Err(SymbolError::InvalidRange { .. })) {
+                // The Svelte server makes such names up, `$$ComponentProps`, and places them outside of the file.
+                continue;
             }
+            let (range, selection) = ranges?;
             let selection = if selection == range {
                 // The Svelte server gives the whole definition as the place of its name.
-                word_in(self.snapshot.text(), &range, name).unwrap_or(selection)
+                name_in(self.snapshot.text(), &range, name).unwrap_or(selection)
             } else {
                 selection
             };
@@ -230,6 +229,23 @@ impl Source<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The definition and the place of its name.
+    fn ranges(
+        &self,
+        name: &str,
+        item: &Value,
+        at: &str,
+    ) -> Result<(Range<usize>, Range<usize>), SymbolError> {
+        let range = self.bytes(name, lsp_range(item, at, "range")?)?;
+        let selection = self.bytes(name, lsp_range(item, at, "selectionRange")?)?;
+        if selection.start < range.start || selection.end > range.end {
+            return Err(SymbolError::InvalidRange {
+                name: name.to_owned(),
+            });
+        }
+        Ok((range, selection))
     }
 
     fn flat(&self, item: &Value, at: &str, file_uri: &str) -> Result<Symbol, SymbolError> {
@@ -271,9 +287,11 @@ impl Source<'_> {
     }
 }
 
-/// Where the word first stands in the range.
-fn word_in(text: &str, range: &Range<usize>, word: &str) -> Option<Range<usize>> {
+/// Where the word stands in the head of the definition, before any value, parameter or body. `None` when it stands there
+/// twice, as in `get get()`: then nothing tells which one is the name.
+fn name_in(text: &str, range: &Range<usize>, word: &str) -> Option<Range<usize>> {
     let inside = text.get(range.clone())?;
+    let inside = inside.split(['=', '(', '{', ';', ':']).next()?;
     let is_word = |character: char| character.is_alphanumeric() || "_$".contains(character);
     let mut places = inside.match_indices(word).filter(|(at, _)| {
         let before = inside[..*at].chars().next_back();
@@ -281,6 +299,10 @@ fn word_in(text: &str, range: &Range<usize>, word: &str) -> Option<Range<usize>>
         !word.is_empty() && ![before, after].into_iter().flatten().any(is_word)
     });
     let (at, _) = places.next()?;
+    let again = places.next();
+    if again.is_some() {
+        return None;
+    }
     let start = range.start + at;
     Some(start..start + word.len())
 }
@@ -757,21 +779,41 @@ mod tests {
         // `[` is where the name is to be found.
         for marked in [
             "function [f(of) {}",
-            "$f = 1, [f = 2",
+            "$f, [f = 2",
             "// я\nlet [f = f;",
+            "[f: f",
             "[f",
         ] {
             let at = marked.find('[').unwrap();
             let text = marked.replace('[', "");
             assert_eq!(
-                word_in(&text, &(0..text.len()), "f"),
+                name_in(&text, &(0..text.len()), "f"),
                 Some(at..at + 1),
                 "{marked}"
             );
         }
-        assert_eq!(word_in("of", &(0..2), "f"), None);
-        assert_eq!(word_in("f of", &(1..4), "f"), None);
-        assert_eq!(word_in("f", &(0..1), ""), None);
+        assert_eq!(name_in("f of", &(1..4), "f"), None);
+        for text in ["of", "f f()", "// f\nlet f", "{ f: f }", "a = f"] {
+            assert_eq!(name_in(text, &(0..text.len()), "f"), None, "{text}");
+        }
+        assert_eq!(name_in("f", &(0..1), ""), None);
+    }
+
+    #[test]
+    fn a_made_up_symbol_outside_of_the_file_is_left_out() {
+        let outside = |name| {
+            read(&json!([
+                {"name": name, "kind": 5, "range": span(0, 9000), "selectionRange": span(0, 9000)},
+                {"name": "c", "kind": 12, "range": span(60, 70), "selectionRange": span(61, 62)},
+            ]))
+        };
+        let symbols = outside("$$ComponentProps").unwrap();
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].name(), "c");
+        assert!(matches!(
+            outside("Props"),
+            Err(SymbolError::InvalidRange { .. })
+        ));
     }
 
     #[test]

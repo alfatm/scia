@@ -70,20 +70,32 @@ typescript-language-server 6.1.0 with TypeScript 6.0.3 and typescript-svelte-plu
 | it publishes diagnostics without the version of the file | `freshness` is `unknown`, and `apply --diagnostics` cannot compare them. TypeScript 7 and the Svelte server are asked for them, and are `fresh` |
 | extractions and other refactorings come as a command of its own | `act` refuses them with `action_refused`; its quick fixes work. TypeScript 7 offers no refactorings |
 | the Svelte server waits a second before it answers `documentSymbol` | uses `hover` to show it a file; every command about a component still takes that second for each |
-| it gives the whole definition as the place of its name | looks for the name in it |
+| it gives the whole definition as the place of its name | looks for the name in its head. When that holds the word twice or not at all, `refs`, `calls` and `rename` refuse with `name_position_unknown`: a question about another word would get an answer that looks right |
+| it looks for uses only in the project of the component, whatever else it was shown | warns `other_projects` with the files of the others that hold the name |
+| for typed `$props()` it lists a `$$ComponentProps` that lies outside of the file | leaves out a symbol whose name starts with `$$` and whose range is invalid; any other such range makes the file unreadable |
 
 ## What a server is shown first
 
 rust-analyzer loads the workspace by itself. To any other server scia first shows the files that hold the name as text,
-at most 20, one of each project (`tsconfig.json`, `jsconfig.json`) before the second of any: that loads the projects the
-answer has to come from, and also finds uses in files that no project includes, such as tests. With more than 20
-projects the answer is `partial` (`projects_not_searched`), and a rename is refused.
+one of each project (`tsconfig.json`, `jsconfig.json`) before the second of any: that loads the projects the answer has
+to come from, and also finds uses in files that no project includes, such as tests.
 
-The search is `git grep`, because it leaves out what git ignores. Without git nothing but Rust can be searched without
-`--file`.
+| Case | Behaviour |
+|---|---|
+| more than 20 files hold the name | 20 are shown first. Those that the answer leaves out are shown next, up to 80, and the question is asked again |
+| some were still not shown | `partial` (`projects_not_searched`), and a rename is refused |
+| a project uses the name only in files of another server | one of the project's own files is shown, which loads it |
+| the file has a default export | the files that hold the name of its module are shown too, since an importer chooses the name |
+| a name exported again under another one (`export { a as b }`) | not followed: a project that knows only the new name may be missing |
+| submodules | searched, when `.gitmodules` is in the workspace's own directory; what is new and not yet added there is not |
+| the text search fails or takes longer than `--timeout` (`text_search_failed`) | a search by name asks the default server alone; uses are `partial`; a rename is refused |
+
+The search is `git grep`, because it leaves out what git ignores.
 
 When a name is given without a file, and several servers are configured, each one whose files hold the name is asked, and
-answers for its own files only. A server that does not start costs the answer its part: `server_not_searched`.
+answers for its own files only. One that fails costs the answer its part (`server_not_searched`), and a single match is
+then no proof that there is no other: it is refused as ambiguous until `--file` says which is meant. Only when none
+answers is the failure the answer.
 
 ## The state before a question
 

@@ -372,13 +372,14 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
     let at = SourcePosition { line, column };
     let file = Path::new(&source.file);
     let occurrence = Occurrence::of(target)?;
-    let shown = occurrence.show_uses(session)?;
-    if !shown {
-        return Err(incomplete("more projects hold its name than are searched"));
-    }
-
     // First, because it waits for the index: before that the server knows nothing to rename.
-    let references = session.query(|backend| backend.references(file, at, true, MAX_REFERENCES))?;
+    let references = occurrence.ask_everywhere(session, true, |backend, file, at| {
+        backend.references(file, at, true, MAX_REFERENCES)
+    })?;
+    if let Some(unsearched) = &references.unsearched {
+        return Err(incomplete(unsearched));
+    }
+    let references = references.answer;
     complete(&references)?;
     let paged = references.result.page.is_some();
     if !paged {
@@ -401,7 +402,6 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
             files.insert(file);
         }
     }
-    occurrence.warn_of_others(session, &files)?;
     let mut digests = BTreeMap::new();
     for file in files {
         let digest = if file == source.file {
@@ -514,7 +514,7 @@ pub fn complete(answer: &Answer) -> Result<(), Failure> {
             return Err(Failure {
                 retry: "safe",
                 ..incomplete(
-                    "the language server is still indexing; retry, or raise --timeout; when it never ends, restart it with `scia backend session stop --workspace PATH`",
+                    "the language server is still indexing; retry, or raise --timeout; when it never ends, restart it with `scia backend session stop --workspace PATH --server NAME`",
                 )
             });
         }

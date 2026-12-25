@@ -138,7 +138,7 @@ A later install updates the files, but keeps one you have changed and says so (`
 `scia schema` lists the commands, the exit codes and the envelope of every answer; `scia schema COMMAND` gives the
 arguments of one command and the JSON Schema of its result.
 
-`scia backend session list` and `scia backend session stop --workspace .` manage the background server. What scia
+`scia backend session list` and `scia backend session stop --workspace . --server NAME` manage the background server. What scia
 expects from lspctl is in [docs/backend-contract.md](docs/backend-contract.md).
 
 ## Build and package

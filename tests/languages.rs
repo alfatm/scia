@@ -105,14 +105,24 @@ impl Fixture {
         self.directory.path().canonicalize().unwrap().join(name)
     }
 
+    fn write(&self, file: &str, text: &str) {
+        let path = self.path("mono").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
     fn text(&self, file: &str) -> String {
         std::fs::read_to_string(self.path("mono").join(file)).unwrap()
     }
 
     fn run(&self, arguments: &[&str]) -> Output {
+        self.run_in("mono", arguments)
+    }
+
+    fn run_in(&self, directory: &str, arguments: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_scia"))
             .args(arguments)
-            .current_dir(self.path("mono"))
+            .current_dir(self.path(directory))
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("XDG_STATE_HOME", self.path("state"))
             .stdin(Stdio::null())
@@ -153,7 +163,16 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        self.run(&["backend", "session", "stop", "--workspace", "."]);
+        for server in ["rust", "typescript", "svelte"] {
+            let session = ["backend", "session", "stop", "--workspace", "."];
+            // One that was not started cannot be stopped.
+            self.run(&[&session[..], &["--server", server]].concat());
+        }
+        let left = self.run(&["backend", "session", "list"]);
+        let left: Value = serde_json::from_slice(&left.stdout).unwrap_or_default();
+        if !std::thread::panicking() {
+            assert_eq!(left["result"], json!([]), "{left}");
+        }
     }
 }
 
@@ -304,11 +323,10 @@ fn callers_in_other_projects_are_pointed_to() {
         (TypeScript::Seven, "create"),
     ] {
         let fixture = Fixture::new(typescript);
-        std::fs::write(
-            fixture.path("mono/packages/api/src/near.ts"),
+        fixture.write(
+            "packages/api/src/near.ts",
             "import { UserService } from \"./service\";\nnew UserService().create(\"near\");\n",
-        )
-        .unwrap();
+        );
         if method != "create" {
             fixture.rename(&["UserService/create", method, "--file", SERVICE]);
         }
@@ -326,4 +344,132 @@ fn callers_in_other_projects_are_pointed_to() {
             assert!(listed(file) || told.contains(file), "{calls}");
         }
     }
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn more_files_than_are_shown_at_once_are_all_searched_and_renamed() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    // No project includes them, so the server knows only those it was shown.
+    let tests: Vec<String> = (0..30)
+        .map(|index| format!("packages/api/tests/more{index:02}.test.ts"))
+        .collect();
+    for file in &tests {
+        fixture.write(file, &fixture.text(TEST));
+    }
+    let create = ["refs", "UserService/create", "--file", SERVICE];
+
+    let found = fixture.places(&[&create[..], &["--limit", "100"]].concat());
+    for file in &tests {
+        assert!(found.contains(&format!("{file}:2")), "{file}: {found:?}");
+    }
+
+    fixture.rename(&["UserService/create", "make", "--file", SERVICE]);
+    for file in &tests {
+        assert!(fixture.text(file).contains(".make("), "{file}");
+    }
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn uses_across_projects_and_languages_are_found_or_pointed_to() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    fixture.write(USE, "export const other = 1;\n");
+    let create = ["refs", "UserService/create", "--file", SERVICE];
+    assert_eq!(
+        fixture.places(&create),
+        [format!("{TEST}:2"), format!("{APP}:4"), format!("{APP}:6")]
+    );
+
+    // The Svelte server looks only in the project of the component, and scia says so.
+    fixture.write(
+        "packages/ui/src/Lib.svelte",
+        "<script module lang=\"ts\">\n  export function shared() {\n    return 1;\n  }\n</script>\n",
+    );
+    fixture.write("packages/web/tsconfig.json", TSCONFIG);
+    fixture.write(
+        "packages/web/src/page.ts",
+        "import { shared } from \"../../ui/src/Lib.svelte\";\nshared();\n",
+    );
+    let shared = fixture.scia(&["refs", "shared", "--file", "packages/ui/src/Lib.svelte"]);
+    assert_eq!(warnings(&shared), ["other_projects"]);
+    let told = shared["meta"]["warnings"][0]["message"].as_str().unwrap();
+    assert!(told.contains("packages/web/src/page.ts"), "{told}");
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn uses_of_a_default_export_are_found_under_another_name() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    fixture.write(
+        "packages/api/src/maker.ts",
+        "export default function produce() {}\n",
+    );
+    fixture.write(
+        "packages/ui/src/use.ts",
+        "import other from \"../../api/src/maker\";\nother();\n",
+    );
+    let found = fixture.places(&["refs", "produce", "--file", "packages/api/src/maker.ts"]);
+    assert!(found.contains(&format!("{USE}:2")), "{found:?}");
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn a_server_that_does_not_start_spoils_only_its_own_answers() {
+    let fixture = Fixture::new(TypeScript::Seven);
+    let path = fixture.path("config/lspctl/config.toml");
+    let configuration = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        configuration.replace("typescript-7/bin/tsc", "missing"),
+    )
+    .unwrap();
+
+    // No TypeScript file holds this name.
+    assert_eq!(fixture.places(&["find", "only_rust"]), ["src/lib.rs:3"]);
+    let answer = fixture.scia(&["find", "UserService"]);
+    assert_eq!(answer["result"]["items"][0]["file"], "src/lib.rs");
+    assert_eq!(answer["meta"]["completeness"], "partial");
+    assert_eq!(warnings(&answer), ["server_not_searched"]);
+
+    // One match of what was searched may not be the only one.
+    let refused = fixture.run(&["read", "UserService"]);
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(refused["error"]["code"], "ambiguous_symbol", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.contains("typescript"), "{message}");
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn a_component_with_typed_properties_is_readable() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let component = "packages/ui/src/Typed.svelte";
+    fixture.write(
+        component,
+        "<script lang=\"ts\">\n  let { label }: { label: string } = $props();\n  function shout() {\n    return label;\n  }\n</script>\n\n<p>{shout()}</p>\n",
+    );
+    let read = fixture.scia(&["read", "shout", "--file", component]);
+    let source = read["result"]["source"].as_str().unwrap();
+    assert!(source.starts_with("function shout"), "{read}");
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn a_workspace_may_be_deep_in_its_repository() {
+    let fixture = Fixture::new(TypeScript::Seven);
+    let find = ["find", "UserService", "--workspace", ".", "--timeout", "2m"];
+    let output = fixture.run_in("mono/packages/api", &find);
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let stop = ["backend", "session", "stop", "--workspace", "."];
+    for server in ["rust", "typescript", "svelte"] {
+        fixture.run_in(
+            "mono/packages/api",
+            &[&stop[..], &["--server", server]].concat(),
+        );
+    }
+    assert_eq!(
+        answer["result"]["items"][0]["file"], "src/service.ts",
+        "{answer}"
+    );
 }

@@ -255,7 +255,7 @@ impl Find<'_> {
             session.warn("external_symbols_omitted", message);
         }
         search.candidates.retain(|(file, _)| self.in_scope(file));
-        let (cut, gap, servers) = (search.cut, search.gap.take(), search.servers);
+        let (cut, gap, servers) = (search.cut.take(), search.gap.take(), search.servers);
         let (items, reasons) = if self.pattern.contains('/') {
             self.nested(session, &search, name)?
         } else {
@@ -268,8 +268,8 @@ impl Find<'_> {
         if servers > 1 {
             meta.server = None;
         }
-        if cut {
-            meta.truncate("server_limit");
+        if let Some(cut) = cut {
+            meta.truncate(cut.reason);
         }
         for reason in reasons {
             meta.truncate(reason);

@@ -92,7 +92,7 @@ Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at
 
 | What a user meets | What to do |
 |---|---|
-| A file created or changed by another program can be missing from `find` and `refs` (above) | `scia outline FILE` on it and on the file that declares it, or `scia backend session stop --workspace .`; do not take an empty list as proof |
+| A file created or changed by another program can be missing from `find` and `refs` (above) | `scia outline FILE` on it and on the file that declares it, or `scia backend session stop --workspace . --server NAME`; do not take an empty list as proof |
 | Only rust-analyzer has been tried, on Linux | other servers may work through lspctl; nothing here vouches for it |
 | `refs` and `rename` reach what the server has loaded: no macro bodies, inactive `cfg`, doc links or strings | `rg -w NAME`, and the project's build after an apply |
 | `diagnostics` are rust-analyzer's own checks, and `diagnostics --all` is refused | `cargo check` |
@@ -100,6 +100,6 @@ Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at
 | Each worktree, and each different environment, has an Owner and a language server of its own, of 0.7 to 1.5 GiB here | keep the environment the same; stop sessions that are done |
 | A name without `--file` costs three more round trips, 6 to 8 ms | give `--file` when it is known |
 | `--workspace DIR` takes `DIR` as the root, although its repository begins further up: another Owner and server, uses outside are `external`, and a rename that reaches them is refused | leave the option out to work on the whole repository |
-| `project_not_loaded`: the server could not load the project, for example in a new worktree whose tool configuration is not trusted | make `cargo metadata` work there, then `scia backend session stop --workspace .` |
+| `project_not_loaded`: the server could not load the project, for example in a new worktree whose tool configuration is not trusted | make `cargo metadata` work there, then `scia backend session stop --workspace . --server NAME` |
 | Files over 8 MiB, and those that are not UTF-8, are refused | an ordinary edit |
 | An interrupted `apply` blocks every later one in the workspace | `scia recovery status` names the commands; the choice is the user's |

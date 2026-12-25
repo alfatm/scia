@@ -10,7 +10,7 @@ use crate::backend::{Gap, Session, SourceFile, malformed};
 use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
 use crate::output::{Exit, Failure};
-use crate::projects::{Searched, servers_for};
+use crate::projects::{PROJECTS_NOT_SEARCHED, prepare, servers_for};
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     from_workspace_symbols, resolve,
@@ -32,14 +32,19 @@ pub struct Target {
     pub locator: Option<SourceLocator>,
 }
 
+/// Why a search may lack something.
+pub struct Cut {
+    pub reason: &'static str,
+    pub message: String,
+}
+
 /// A `workspace/symbol` answer: hints where to look.
 pub struct Search {
     /// With the workspace-relative file of each.
     pub candidates: Vec<(String, WorkspaceCandidate)>,
     /// How many lie outside the workspace.
     pub external: usize,
-    /// The server or the backend held something back.
-    pub cut: bool,
+    pub cut: Option<Cut>,
     pub gap: Option<Gap>,
     /// How many servers were asked.
     pub servers: usize,
@@ -47,26 +52,46 @@ pub struct Search {
 
 pub fn search_workspace(session: &mut Session, name: &str) -> Result<Search, Failure> {
     session.look_for_idle()?;
-    let (servers, all) = servers_for(session, bare(name))?;
+    let servers = servers_for(session, bare(name))?;
+    let several = servers.len() > 1;
     let mut search = Search {
         candidates: Vec::new(),
         external: 0,
-        cut: !all,
+        cut: None,
         gap: None,
-        servers: servers.len(),
+        servers: 0,
     };
-    for server in &servers {
-        search_server(session, name, server, &mut search)?;
+    let mut failed: Option<Failure> = None;
+    for (server, files) in servers {
+        let searched = search_server(session, name, server.clone(), files, several, &mut search);
+        if let Err(failure) = searched {
+            let message = format!("{server} may know more, but failed: {}", failure.message);
+            session.warn("server_not_searched", message.clone());
+            search.cut = Some(Cut {
+                reason: "server_not_searched",
+                message,
+            });
+            // That of the default server, which comes first.
+            failed.get_or_insert(failure);
+        }
     }
-    Ok(search)
+    match failed {
+        Some(failure) if search.servers == 0 => Err(failure),
+        _ => Ok(search),
+    }
 }
 
 fn search_server(
     session: &mut Session,
     name: &str,
-    server: &Searched,
+    server: String,
+    files: Vec<String>,
+    several: bool,
     search: &mut Search,
 ) -> Result<(), Failure> {
+    let Some(server) = prepare(session, server, files, several)? else {
+        return Ok(());
+    };
     let rust_analyzer = server.rust_analyzer;
     // rust-analyzer drops every `#`, so a raw identifier is asked for without its prefix. The `#` at the end makes it
     // return functions even when a type matches.
@@ -81,8 +106,20 @@ fn search_server(
         answer.result.evidence.position_encoding,
     )
     .map_err(|error| malformed(&error))?;
-    search.cut |= answer.result.page.is_some_and(|page| !page.complete)
+    search.servers += 1;
+    let limited = answer.result.page.is_some_and(|page| !page.complete)
         || (rust_analyzer && found.len() >= RUST_ANALYZER_LIMIT);
+    if limited {
+        search.cut = Some(Cut {
+            reason: "server_limit",
+            message: "the server's list was cut".to_owned(),
+        });
+    } else if !server.all {
+        search.cut = Some(Cut {
+            reason: PROJECTS_NOT_SEARCHED,
+            message: "more projects hold the name than are searched".to_owned(),
+        });
+    }
     let routes = session.routes()?;
     let mut files: BTreeMap<String, Option<String>> = BTreeMap::new();
     for candidate in found {
@@ -147,7 +184,7 @@ pub fn resolve_target(
 ) -> Result<Target, Failure> {
     let parsed = parse_selector(selector)?;
     let mut names = BTreeSet::new();
-    let mut incomplete = false;
+    let mut cut = None;
     let mut gap = None;
     if let Some(file) = file {
         names.insert(session.argument(file)?);
@@ -160,7 +197,13 @@ pub fn resolve_target(
                 .filter(|(_, candidate)| bare(&candidate.name) == bare(parsed.name()))
                 .map(|(file, _)| file),
         );
-        incomplete = search.cut || names.len() > MAX_FILES;
+        let too_many = names.len() > MAX_FILES;
+        cut = search.cut.or_else(|| {
+            too_many.then(|| Cut {
+                reason: "file_limit",
+                message: format!("only {MAX_FILES} of {} files are read", names.len()),
+            })
+        });
         gap = search.gap;
     }
     let mut matches = Vec::new();
@@ -178,14 +221,14 @@ pub fn resolve_target(
     }
     match matches.len() {
         0 => Err(gap.map_or_else(
-            || not_found(selector, file.is_some(), incomplete),
+            || not_found(selector, file.is_some(), cut.as_ref()),
             |gap| gap.refusal(),
         )),
-        1 if !incomplete => {
+        1 if cut.is_none() => {
             let (file, symbol) = matches.remove(0);
             Ok(target(session, file, symbol))
         }
-        _ => Err(ambiguous(selector, &matches, incomplete)),
+        _ => Err(ambiguous(selector, &matches, cut.as_ref())),
     }
 }
 
@@ -236,16 +279,17 @@ pub fn range_unknown(symbol: &Symbol) -> Failure {
     Failure::new("definition_range_unknown", Exit::Unavailable, message)
 }
 
-fn not_found(selector: &str, in_file: bool, incomplete: bool) -> Failure {
+fn not_found(selector: &str, in_file: bool, cut: Option<&Cut>) -> Failure {
     let mut failure = Failure::new(
         "symbol_not_found",
         Exit::Resolution,
         format!("no symbol matches {selector:?}"),
     );
-    if incomplete {
-        failure
-            .message
-            .push_str(" in what the server returned, which was cut; narrow it with --file FILE");
+    if let Some(cut) = cut {
+        let message = &cut.message;
+        failure.message.push_str(&format!(
+            " in what was searched, which is not all: {message}; narrow it with --file FILE"
+        ));
         failure.data = json!({"reason": "incomplete_search"});
     } else if !in_file {
         failure.message.push_str(
@@ -264,7 +308,7 @@ fn twins(matches: &[(Rc<SourceFile>, Symbol)]) -> Option<&str> {
         .map(|(file, _)| file.file.as_str())
 }
 
-fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], incomplete: bool) -> Failure {
+fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], cut: Option<&Cut>) -> Failure {
     let candidate = |(file, symbol): &(Rc<SourceFile>, Symbol)| -> Value {
         let lines = file.snapshot.display_lines(&symbol.range);
         json!({
@@ -280,9 +324,9 @@ fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], incomplete: b
         "candidatesTruncated": matches.len() > MAX_CANDIDATES,
     });
     let mut message = format!("{selector:?} matches {} symbols", matches.len());
-    if incomplete {
+    if let Some(cut) = cut {
         data["reason"] = json!("incomplete_search");
-        message.push_str(" in a search that was cut, so there may be more");
+        message.push_str(&format!(", and there may be more: {}", cut.message));
     }
     message.push_str(
         "; narrow it with --file FILE, Type/method, the full `impl …/method`, or /name for the top level",

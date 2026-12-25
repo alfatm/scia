@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use crate::backend::{Answer, Session, SourceFile};
 use crate::navigation::{
-    Found, Items, Location, Occurrence, Part, Spot, lsp_range, malformed, place,
+    Everywhere, Found, Items, Location, Occurrence, PAGE, Part, Spot, lsp_range, malformed, place,
 };
 use crate::output::{Completeness, Exit, Failure};
-use crate::projects::{PROJECTS_NOT_SEARCHED, named};
+use crate::projects::{PROJECTS_NOT_SEARCHED, is_rust, named};
 use crate::resolve::MAX_FILES;
 use crate::symbols::SymbolKind;
 
@@ -47,7 +47,8 @@ struct Node {
 
 impl Calls {
     pub fn of(&self, session: &mut Session, target: &Occurrence) -> Result<Part, Failure> {
-        let shown = self.outgoing || target.show_uses(session)?;
+        // First, because it lets the server load the projects that may hold a caller.
+        let uses = self.uses(session, target)?;
         let answer = target.ask(session, lspctl::Backend::call_hierarchy)?;
         let roots = functions(session, &answer.result.result, None)?;
         if roots.is_empty() {
@@ -55,9 +56,6 @@ impl Calls {
         }
         let mut symbol = target.path.clone();
         let mut part = Part::new(Value::Null, Completeness::Unknown, &answer);
-        if !shown {
-            part.lacks(PROJECTS_NOT_SEARCHED);
-        }
 
         let mut seen = BTreeSet::new();
         let mut waiting = VecDeque::new();
@@ -146,8 +144,8 @@ impl Calls {
             session.warn("calls_not_followed", message);
             part.lacks("calls_not_followed");
         }
-        if !self.outgoing && part.truncated.is_none() {
-            self.warn_of_unlisted(session, target, &answer, &items, &mut part)?;
+        if let Some(uses) = uses.filter(|_| part.truncated.is_none()) {
+            unlisted(session, target, &uses, &items, &mut part);
         }
         let direction = if self.outgoing {
             "outgoing"
@@ -158,33 +156,23 @@ impl Calls {
         Ok(part)
     }
 
-    /// tsserver looks for callers only in the project of the function, and does not say so. The references come from all
-    /// projects, so a file that only they name may hold a caller.
-    fn warn_of_unlisted(
+    /// The references to a function whose callers are asked for. `None` for Rust, where the server lists all callers it
+    /// knows, and when the server cannot tell them.
+    fn uses(
         &self,
         session: &mut Session,
         target: &Occurrence,
-        answer: &Answer,
-        items: &Items,
-        part: &mut Part,
-    ) -> Result<(), Failure> {
-        let rust_analyzer = session.is_rust_analyzer(&answer.result.evidence.server)?;
-        if rust_analyzer {
-            return Ok(());
+    ) -> Result<Option<Everywhere>, Failure> {
+        if self.outgoing || is_rust(&target.file.file) {
+            return Ok(None);
         }
-        let mut files = target.files_that_use(session)?;
-        files.remove(&target.file.file);
-        files.retain(|file| items.items.iter().all(|item| item["file"] != **file));
-        if files.is_empty() {
-            return Ok(());
+        let uses = target.ask_everywhere(session, true, |backend, file, at| {
+            backend.references(file, at, false, PAGE)
+        });
+        match uses {
+            Err(failure) if failure.code == "capability_unavailable" => Ok(None),
+            uses => uses.map(Some),
         }
-        let named = named(&files.into_iter().collect::<Vec<_>>());
-        let message = format!(
-            "the server lists no caller in {named}, which use the function too: it may look only in the project of the function; `scia refs` lists the uses in all"
-        );
-        session.warn("callers_missing", message);
-        part.lacks("callers_missing");
-        Ok(())
     }
 
     fn end(&self) -> &'static str {
@@ -235,6 +223,32 @@ impl Called {
             depth,
         })
     }
+}
+
+/// tsserver looks for callers only in the project of the function, and does not say so. The references come from all
+/// projects, so a file that only they name may hold a caller.
+fn unlisted(
+    session: &mut Session,
+    target: &Occurrence,
+    uses: &Everywhere,
+    items: &Items,
+    part: &mut Part,
+) {
+    if uses.unsearched.is_some() || !uses.whole_page() {
+        part.lacks(PROJECTS_NOT_SEARCHED);
+    }
+    let mut files = uses.files();
+    files.remove(&target.file.file);
+    files.retain(|file| items.items.iter().all(|item| item["file"] != **file));
+    if files.is_empty() {
+        return;
+    }
+    let named = named(&files.into_iter().collect::<Vec<_>>());
+    let message = format!(
+        "the server lists no caller in {named}, which use the function too: it may look only in the project of the function; `scia refs` lists the uses in all"
+    );
+    session.warn("callers_missing", message);
+    part.lacks("callers_missing");
 }
 
 fn spots(found: &[Called]) -> Vec<Spot> {
