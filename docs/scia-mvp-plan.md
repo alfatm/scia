@@ -124,9 +124,9 @@ Pinned Leta 0.13.0; source paths/functions, provenance и ограничения
 | C05 | S07 | Лимиты и честная truncation, single resolve в inspect | Части inspect `unsupported`/`stale`/`unavailable` (gap T15) |
 | C06 | F03, S05/S06 | Точные байты вокруг правки, multi-file rename, stale/foreign preview, прерванный apply | Generic/trait impl, соседние definitions, пересекающиеся edits, просроченный preview (gap T10), успешный rollback (gap T11) |
 | C07 | F02/F04, S01 | 1/4/8 клиентов, один Owner, отдельные worktrees | A меняет файл, B видит изменение; внешняя правка неоткрытого файла (gap T18: на tmpfs она теряется без предупреждения) |
-| C08/C09 | После MVP | — | Deferred: полнота references, call graph; нужны отдельное решение и согласование CLI |
+| C08/C09 | После MVP | — | C08 — skipped: расхождения references и call hierarchy не найдено. C09 — deferred: нужно согласование CLI |
 
-Выполнено 25.12.2026: C01–C07 закрыты тестами, найдены и исправлены три дефекта (C01, C05); таблица выше — состояние до работ, итог — в [reuse-codescout.md](reuse-codescout.md). C08/C09 deferred.
+Выполнено 25.12.2026: C01–C07 закрыты тестами, найдены и исправлены три дефекта (C01, C05); таблица выше — состояние до работ, итог — в [reuse-codescout.md](reuse-codescout.md). C08 проверена и закрыта как skipped, C09 deferred.
 
 ### 5.3. Упрощение архитектуры (A01–A05)
 
@@ -168,9 +168,9 @@ Pinned Leta 0.13.0; source paths/functions, provenance и ограничения
 | MP-T04 · MP-F02/F03, MP-S03 | Чужой preview, stale locator, symlink наружу | Locator другого workspace; rename с целью вне workspace |
 | MP-T05 · MP-F04 | Отказ и остановка одного Owner, idle shutdown | Падение одного Owner при активном запросе в другом; удалённый или перемещённый workspace |
 | MP-T06 · MP-S04/MP-F04 | Прогоны Claude Code в worktree, без lspctl в PATH | Два агента в двух worktrees одновременно; прогон внутри T3 Code |
-| MP-T07/T08 · MP-P01–04 | Повторный `--workspace` отклоняется до запроса | Deferred: P1 |
+| MP-T07/T08 · MP-P01–04 | Повторный `--workspace` отклоняется до запроса | P1, после MVP |
 
-Поиск корня остаётся в SCIA: library форка принимает только готовый путь, поэтому второго discovery нет. Выполнено 25.12.2026: MP-T01–T06 закрыты, исправлены два дефекта (SCIA и форк); таблица выше — состояние до работ, итог — в [acceptance](acceptance.md#several-projects-and-worktrees). OpenCode в двух worktrees и прогон внутри T3 Code проверены; последний нашёл третий дефект (незагруженный проект назывался готовым), исправлен. MP-T07/T08 deferred.
+Поиск корня остаётся в SCIA: library форка принимает только готовый путь, поэтому второго discovery нет. Выполнено 25.12.2026: MP-T01–T06 закрыты, исправлены два дефекта (SCIA и форк); таблица выше — состояние до работ, итог — в [acceptance](acceptance.md#several-projects-and-worktrees). OpenCode в двух worktrees и прогон внутри T3 Code проверены; последний нашёл третий дефект (незагруженный проект назывался готовым), исправлен. MP-T07 сделан после MVP: `find` с повторным `--workspace`. MP-T08: часть про Rust закрыта тестами без изменения кода, TS/Svelte — blocked (нет серверов).
 
 ## 6. Milestones
 

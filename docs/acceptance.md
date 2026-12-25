@@ -54,7 +54,7 @@ By hand: a use of `create` was appended to `src/api.rs`, which nobody had asked 
 
 ## Several projects and worktrees
 
-MP-T01 to MP-T06 of the [task](scia-multi-project.md); the tests are in `tests/projects.rs`. MP-T07 and MP-T08 are after the MVP.
+MP-T01 to MP-T06 of the [task](scia-multi-project.md); the tests are in `tests/projects.rs`. MP-T07 and MP-T08 came after the MVP.
 
 | ID | Proof | What it found |
 |---|---|---|
@@ -63,6 +63,9 @@ MP-T01 to MP-T06 of the [task](scia-multi-project.md); the tests are in `tests/p
 | MP-T03, MP-T06 | `projects_asked_at_once_answer_from_their_own_files`; two Claude Code agents at once | **a defect**: a command on a server that had just started could answer "nothing found" without a warning. Fixed: [the server itself says when it is done](backend-contract.md#the-state-before-a-question) |
 | MP-T04 | `a_locator_of_another_project_is_refused`, `a_rename_never_leaves_a_workspace_inside_a_larger_one`, `a_preview_is_refused_after_a_checkout_in_its_worktree` | nothing |
 | MP-T05 | `an_owner_that_is_killed_takes_no_other_project_with_it`, `a_workspace_that_was_moved_or_deleted_is_not_found` | **a defect** in lspctl: a project put at the path of a moved one was answered from the files of the old. Fixed in the fork |
+| MP-T07 | `one_find_answers_for_each_workspace_from_its_own_files`, `a_workspace_that_fails_costs_no_other_its_answer`, `only_find_takes_several_workspaces_and_none_is_dropped_in_silence`, `workspaces_share_a_limit_in_turn`, `several_workspaces_fit_one_budget` | that clap keeps only one side of `--workspace` when it stands both before and after the command's name; such a line is refused now. lspctl needed no change: its `Backend`s share no state |
+| MP-T08, Rust | `a_dependency_in_another_repository_is_followed_and_never_changed`, `a_rename_never_leaves_a_workspace_inside_a_larger_one` (two crates of a Cargo workspace, one server) | nothing |
+| MP-T08, TypeScript and Svelte | **blocked**: no server for them is installed here | not tried, and nothing here vouches for it |
 
 Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at-once-in-two-worktrees).
 

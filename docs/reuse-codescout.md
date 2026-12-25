@@ -17,8 +17,8 @@ began with the missing test, and the code changed only where one failed.
 | C05, bounded output | algorithm only | `each_part_of_inspect_fails_alone`, `no_answer_is_longer_than_its_limit`, `no_refusal_is_longer_than_its_limit` | **two defects**: a refusal ignored `--max-output-bytes` (28 KB at a limit of 1024), and a place gone from a changed file was called the caller's mistake (`invalid_source_position`, exit code 2) instead of `source_changed`, 5 |
 | C06, edits | algorithm only | `edits_reach_the_named_one_of_methods_with_the_same_name`, `neighbours_in_a_windows_file_with_wide_characters_keep_their_bytes`, `an_apply_killed_between_two_files_is_rolled_back`; lspctl: `preview_edit_refuses_ranges_the_text_does_not_have`, `expired_preview_is_refused_at_apply` | nothing |
 | C07, clients that share an Owner | algorithm only | `a_client_sees_what_another_client_or_program_wrote`, `what_a_client_prepared_before_another_clients_apply_is_refused`, `a_write_to_a_file_nobody_opened_is_found_or_not_ruled_out`, `answers_during_applies_are_about_one_state_of_the_file` | nothing new; the last but one pins the known limit of [files nobody opened](acceptance.md#files-changed-behind-the-servers-back) |
-| C08, references the server left out | deferred | | after the MVP; needs a flag of its own, which the owner decides |
-| C09, call graph | deferred | | after the MVP |
+| C08, references the server left out | skipped | a probe of rust-analyzer 1.102.0-nightly (2026-12-05), no test | nothing to verify with: `references` and `incomingCalls` gave the same places for a function used in 8, and both left out the call inside a macro's body. A `refs --verify` would confirm a list with its own source |
+| C09, call graph | deferred | the same probe | `incomingCalls` is there and counts a function named without a call too; one level of it is what `refs --group-by symbol` gives. Needs new operations in lspctl and a command the owner decides |
 
 ## Never
 

@@ -8,44 +8,45 @@
         "schemaVersion": {"const": 1},
         "ok": {"const": true},
         "command": {"type": "string"},
-        "workspace": {"type": ["string", "null"], "description": "the canonical root"},
+        "workspace": {"type": ["string", "null"], "description": "the canonical root; null when there is none, or several"},
         "result": {"description": "see `scia schema COMMAND`"},
-        "meta": {
+        "meta": {"$ref": "#/$defs/meta"}
+      },
+      "required": ["schemaVersion", "ok", "command", "workspace", "result", "meta"],
+      "additionalProperties": false
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "server": {"type": ["string", "null"]},
+        "completeness": {
+          "enum": ["complete", "partial", "unknown"],
+          "description": "unknown: the server knows only the code it has loaded"
+        },
+        "truncated": {"type": "boolean"},
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
+            "required": ["code", "message"],
+            "additionalProperties": false
+          }
+        },
+        "truncationReason": {"type": "string", "description": "one or more, joined by a comma"},
+        "timings": {
           "type": "object",
           "properties": {
-            "server": {"type": ["string", "null"]},
-            "completeness": {
-              "enum": ["complete", "partial", "unknown"],
-              "description": "unknown: the server knows only the code it has loaded"
-            },
-            "truncated": {"type": "boolean"},
-            "warnings": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
-                "required": ["code", "message"],
-                "additionalProperties": false
-              }
-            },
-            "truncationReason": {"type": "string", "description": "one or more, joined by a comma"},
-            "timings": {
-              "type": "object",
-              "properties": {
-                "backendCalls": {"type": "integer", "minimum": 0},
-                "filesRead": {"type": "integer", "minimum": 0},
-                "waitedForIndexMs": {"type": "integer", "minimum": 0},
-                "elapsedMs": {"type": "integer", "minimum": 0}
-              },
-              "required": ["backendCalls", "filesRead", "waitedForIndexMs", "elapsedMs"],
-              "additionalProperties": false
-            }
+            "backendCalls": {"type": "integer", "minimum": 0},
+            "filesRead": {"type": "integer", "minimum": 0},
+            "waitedForIndexMs": {"type": "integer", "minimum": 0},
+            "elapsedMs": {"type": "integer", "minimum": 0}
           },
-          "required": ["server", "completeness", "truncated", "warnings"],
+          "required": ["backendCalls", "filesRead", "waitedForIndexMs", "elapsedMs"],
           "additionalProperties": false
         }
       },
-      "required": ["schemaVersion", "ok", "command", "workspace", "result", "meta"],
+      "required": ["server", "completeness", "truncated", "warnings"],
       "additionalProperties": false
     },
     "failure": {
@@ -244,8 +245,38 @@
     },
     "find": {
       "type": "object",
-      "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/foundItem"}}},
-      "required": ["items"],
+      "description": "`items`, or `workspaces` when --workspace was given more than once",
+      "properties": {
+        "items": {"type": "array", "items": {"$ref": "#/$defs/foundItem"}},
+        "workspaces": {
+          "type": "array",
+          "description": "in the order of the command line; several paths to one root are one",
+          "items": {"$ref": "#/$defs/foundWorkspace"}
+        }
+      },
+      "oneOf": [{"required": ["items"]}, {"required": ["workspaces"]}],
+      "additionalProperties": false
+    },
+    "foundWorkspace": {
+      "type": "object",
+      "properties": {
+        "workspace": {"type": "string", "description": "the canonical root, or the path as given when it cannot be opened; `file` in the items is relative to it"},
+        "status": {"enum": ["ok", "partial", "failed"]},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/foundItem"}},
+        "meta": {"$ref": "#/$defs/meta"},
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {"type": "string"},
+            "message": {"type": "string"},
+            "retry": {"enum": ["never", "safe", "after_change"]}
+          },
+          "required": ["code", "message", "retry"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["workspace", "status"],
+      "oneOf": [{"required": ["items", "meta"]}, {"required": ["error"]}],
       "additionalProperties": false
     },
     "outline": {

@@ -315,7 +315,7 @@ fn shrink_messages(
 }
 
 /// `count` characters of the text. The end is kept as well as the start, because that is where the advice stands.
-fn without_middle(text: &str, count: usize) -> String {
+pub fn without_middle(text: &str, count: usize) -> String {
     let length = text.chars().count();
     if count >= length {
         return text.to_owned();
@@ -339,6 +339,14 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
     success.meta.truncate("max_output_bytes");
     let kept = if success.result.get("target").is_some() {
         shrink_parts(&mut success, max_bytes, render)
+    } else if let Some(Value::Array(groups)) = success.result.get("workspaces").cloned() {
+        // Each count in turn: a workspace that gets its last item back loses its marks, which may be longer.
+        let total: usize = group_sizes(&groups).iter().sum();
+        let mut counts = (1..=total).rev().map(|count| {
+            success.result["workspaces"] = json!(share(&groups, count, "max_output_bytes"));
+            render(&success)
+        });
+        counts.find(|text| text.len() <= max_bytes)
     } else if let Some(Value::Array(items)) = success.result.get("items").cloned() {
         shrink(items.len(), max_bytes, |count| {
             success.result["items"] = json!(items[..count]);
@@ -382,6 +390,52 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
             format!("the answer does not fit {max_bytes} bytes; raise --max-output-bytes"),
         )
     })
+}
+
+/// `count` items of the workspaces of one answer, taken from each in turn, so that one with many does not push out the rest.
+pub fn share(groups: &[Value], count: usize, reason: &str) -> Vec<Value> {
+    let sizes = group_sizes(groups);
+    let mut kept = vec![0; groups.len()];
+    let mut left = count;
+    for round in 0..sizes.iter().copied().max().unwrap_or_default() {
+        for (kept, size) in kept.iter_mut().zip(&sizes) {
+            if round < *size && left > 0 {
+                *kept += 1;
+                left -= 1;
+            }
+        }
+    }
+    let mut groups = groups.to_vec();
+    for ((group, kept), size) in groups.iter_mut().zip(kept).zip(sizes) {
+        if kept < size {
+            group["items"] = first(&group["items"], kept);
+            mark_group_cut(group, reason);
+        }
+    }
+    groups
+}
+
+/// How many items each workspace has; one that failed has none.
+fn group_sizes(groups: &[Value]) -> Vec<usize> {
+    let size = |group: &Value| group["items"].as_array().map_or(0, Vec::len);
+    groups.iter().map(size).collect()
+}
+
+fn mark_group_cut(group: &mut Value, reason: &str) {
+    group["status"] = json!("partial");
+    let meta = &mut group["meta"];
+    meta["completeness"] = json!(Completeness::Partial);
+    meta["truncated"] = json!(true);
+    let earlier = meta["truncationReason"].as_str().unwrap_or_default();
+    let mut reasons: Vec<&str> = earlier
+        .split(',')
+        .filter(|known| !known.is_empty())
+        .collect();
+    if !reasons.contains(&reason) {
+        reasons.push(reason);
+    }
+    let reasons = reasons.join(",");
+    meta["truncationReason"] = json!(reasons);
 }
 
 /// Where a source can be cut: after each of its lines but the last.
@@ -500,27 +554,31 @@ fn largest(entries: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
 }
 
 fn success_json(success: &Success) -> String {
-    let meta = &success.meta;
-    let mut envelope = json!({
+    let envelope = json!({
         "schemaVersion": SCHEMA_VERSION,
         "ok": true,
         "command": success.command,
         "workspace": success.workspace,
         "result": success.result,
-        "meta": {
-            "server": meta.server,
-            "completeness": meta.completeness,
-            "truncated": meta.truncated.is_some(),
-            "warnings": meta.warnings,
-        },
+        "meta": meta_json(&success.meta),
+    });
+    format!("{envelope}\n")
+}
+
+pub fn meta_json(meta: &Meta) -> Value {
+    let mut shown = json!({
+        "server": meta.server,
+        "completeness": meta.completeness,
+        "truncated": meta.truncated.is_some(),
+        "warnings": meta.warnings,
     });
     if let Some(reason) = &meta.truncated {
-        envelope["meta"]["truncationReason"] = json!(reason);
+        shown["truncationReason"] = json!(reason);
     }
     if let Some(timings) = &meta.timings {
-        envelope["meta"]["timings"] = timings.clone();
+        shown["timings"] = timings.clone();
     }
-    format!("{envelope}\n")
+    shown
 }
 
 fn failure_json(command: Option<&str>, workspace: Option<&str>, failure: &Failure) -> String {
@@ -577,26 +635,56 @@ fn success_compact(success: &Success) -> String {
         "doctor" => examined(&mut text, result),
         "schema" => described(&mut text, result),
         "skill install" => installed(&mut text, result),
+        "find" if result["workspaces"].is_array() => {
+            let groups = result["workspaces"].as_array();
+            workspaces(&mut text, groups.map_or(&[][..], Vec::as_slice));
+        }
         _ if result["files"].is_array() => {
             let files = result["files"].as_array().map_or(&[][..], Vec::as_slice);
             changes(&mut text, result, files);
         }
         _ => symbols(&mut text, result),
     }
-    for warning in &success.meta.warnings {
-        let warning = format!("! warning {}: {}", warning.code, warning.message);
-        line(&mut text, &warning);
-    }
-    if success.meta.completeness == Completeness::Partial {
-        line(&mut text, "! partial");
-    }
-    if let Some(reason) = &success.meta.truncated {
-        line(&mut text, &format!("! truncated: {reason}"));
-    }
-    if let Some(timings) = &success.meta.timings {
-        line(&mut text, &format!("timings  {timings}"));
-    }
+    meta_lines(&mut text, &meta_json(&success.meta));
     text
+}
+
+fn meta_lines(text: &mut String, meta: &Value) {
+    for warning in meta["warnings"].as_array().into_iter().flatten() {
+        let field = |name: &str| warning[name].as_str().unwrap_or_default();
+        let warning = format!("! warning {}: {}", field("code"), field("message"));
+        line(text, &warning);
+    }
+    if meta["completeness"] == "partial" {
+        line(text, "! partial");
+    }
+    if let Some(reason) = meta["truncationReason"].as_str() {
+        line(text, &format!("! truncated: {reason}"));
+    }
+    if let Some(timings) = meta.get("timings") {
+        line(text, &format!("timings  {timings}"));
+    }
+}
+
+/// Each workspace under its own root, because the files in the lines are relative to it.
+fn workspaces(text: &mut String, groups: &[Value]) {
+    for group in groups {
+        let field = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        line(text, &format!("workspace {}", field(&group["workspace"])));
+        if group["status"] == "failed" {
+            let error = &group["error"];
+            let told = format!("! {}: {}", field(&error["code"]), field(&error["message"]));
+            line(text, &told);
+            continue;
+        }
+        let cut = group["meta"]["truncated"] == true;
+        if cut && group["items"].as_array().is_none_or(Vec::is_empty) {
+            line(text, "! no symbols shown");
+        } else {
+            symbols(text, group);
+        }
+        meta_lines(text, &group["meta"]);
+    }
 }
 
 fn symbols(text: &mut String, result: &Value) {
@@ -991,6 +1079,90 @@ mod tests {
         one_more.result["items"] = json!(one_more.result["items"].as_array().unwrap()[..=kept]);
         one_more.meta.truncate("max_output_bytes");
         assert!(success_json(&one_more).len() > max);
+    }
+
+    fn groups(sizes: &[usize]) -> Value {
+        let group = |(at, size): (usize, &usize)| {
+            let meta = json!({"server": "rust", "completeness": "unknown", "truncated": false, "warnings": []});
+            json!({"workspace": format!("/{at}"), "status": "ok", "items": items(*size)["items"], "meta": meta})
+        };
+        let mut groups: Vec<Value> = sizes.iter().enumerate().map(group).collect();
+        let error = json!({"code": "timeout", "message": "m", "retry": "safe"});
+        groups.push(json!({"workspace": "/failed", "status": "failed", "error": error}));
+        json!({"workspaces": groups})
+    }
+
+    #[test]
+    fn workspaces_share_a_limit_in_turn() {
+        let whole = groups(&[5, 1, 0, 5]);
+        let whole = whole["workspaces"].as_array().unwrap();
+        assert_eq!(&share(whole, 11, "limit"), whole);
+        let cut = share(whole, 6, "limit");
+        assert_eq!(group_sizes(&cut), [3, 1, 0, 2, 0]);
+        let statuses: Vec<_> = cut.iter().map(|group| &group["status"]).collect();
+        assert_eq!(statuses, ["partial", "ok", "ok", "partial", "failed"]);
+        assert_eq!(cut[4], whole[4]);
+        assert_eq!(cut[0]["meta"]["truncated"], true);
+        assert_eq!(cut[0]["meta"]["completeness"], "partial");
+        // A second cut adds its reason, and the same one only once.
+        let again = share(&share(&cut, 4, "limit"), 2, "max_output_bytes");
+        let reason = |group: usize| &again[group]["meta"]["truncationReason"];
+        assert_eq!(reason(0), "limit,max_output_bytes");
+    }
+
+    #[test]
+    fn several_workspaces_fit_one_budget() {
+        for format in [Format::Json, Format::Compact] {
+            let cut = Report::success(success(groups(&[100, 2])), format, 1500);
+            assert_eq!(cut.exit, 0);
+            assert!((1200..=1500).contains(&cut.text.len()), "{}", cut.text);
+            // The workspace with few items keeps them, and the failure stays told.
+            assert_eq!(cut.text.matches("timeout").count(), 1);
+            if format == Format::Json {
+                let envelope: Value = serde_json::from_str(&cut.text).unwrap();
+                let groups = envelope["result"]["workspaces"].as_array().unwrap();
+                assert_eq!(group_sizes(groups)[1], 2);
+                assert_eq!(envelope["meta"]["truncationReason"], "max_output_bytes");
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_that_fits_is_found_although_more_items_may_be_shorter() {
+        let mut whole = success(groups(&[41, 1, 1, 1, 1, 1, 1, 1]));
+        whole.meta.truncate("max_output_bytes");
+        let whole_groups = whole.result["workspaces"].as_array().unwrap().clone();
+        let mut length = |count: usize| {
+            whole.result["workspaces"] = json!(share(&whole_groups, count, "max_output_bytes"));
+            success_compact(&whole).len()
+        };
+        let max = length(8);
+        assert!(length(7) > max);
+        let groups = success(groups(&[41, 1, 1, 1, 1, 1, 1, 1]));
+        let cut = Report::success(groups, Format::Compact, max);
+        assert_eq!((cut.exit, cut.text.len()), (0, max));
+    }
+
+    #[test]
+    fn compact_never_shows_a_workspace_that_was_cut_as_empty() {
+        let mut whole = success(groups(&[1, 2]));
+        let cut = share(whole.result["workspaces"].as_array().unwrap(), 1, "limit");
+        whole.result["workspaces"] = json!(cut);
+        let shown = success_compact(&whole);
+        assert!(
+            shown.contains("workspace /1\n! no symbols shown\n! partial\n! truncated: limit\n")
+        );
+    }
+
+    #[test]
+    fn compact_puts_the_files_of_each_workspace_under_its_root() {
+        let shown = success_compact(&success(groups(&[1, 0])));
+        assert_eq!(
+            shown,
+            "workspace /0\nf1  function  a.rs:1-1\n\
+             workspace /1\n! no symbols\n\
+             workspace /failed\n! timeout: m\n"
+        );
     }
 
     #[test]
