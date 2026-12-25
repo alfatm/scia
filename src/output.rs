@@ -601,6 +601,9 @@ fn success_compact(success: &Success) -> String {
 
 fn symbols(text: &mut String, result: &Value) {
     if let Some(items) = result["items"].as_array() {
+        if items.is_empty() {
+            line(text, "! no symbols");
+        }
         for item in items {
             line(text, &symbol_line(item, &result["file"]));
         }

@@ -702,6 +702,11 @@ fn compact_answers_are_lines_with_relative_paths() {
         "impl UserService/create  method  src/service.rs:8-11\n\
          impl OrderService/create  method  src/service.rs:20-23\n"
     );
+    let none = fixture.scia(&["find", "no_such_name", "--format", "compact"]);
+    assert_eq!(
+        (none.exit(), none.stdout().lines().next()),
+        (0, Some("! no symbols"))
+    );
     let refused = fixture.scia(&["read", "create", "--format", "compact"]);
     let lines: Vec<&str> = refused.stdout().lines().collect();
     assert_eq!((refused.exit(), lines.len()), (3, 3));
