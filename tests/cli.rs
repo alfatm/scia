@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -1657,6 +1658,218 @@ fn clients_that_start_together_share_one_owner() {
         );
     }
     assert_eq!(fixture.generations().len(), 1);
+}
+
+/// `src/service.rs` after `count` edits of `UserService/create`. Each adds a use of `labelled` and with it a line, so
+/// an answer tells which of these texts it is about. Every second one has an error.
+fn service_after(count: usize) -> String {
+    let old = fixture_text(SERVICE);
+    let create = definition(&old, "pub fn create(&mut self, name", "    ");
+    let more = "        let _ = labelled(\"🚀\", name, 0);\n".repeat(count);
+    let error = ["", "        let _: u32 = \"🦀\";\n"][count % 2];
+    let body = "        self.created += 1;\n";
+    old.replace(
+        create,
+        &create.replace(body, &format!("{more}{error}{body}")),
+    )
+}
+
+/// The questions about `UserService/create`, each with what its answer has to say while the file holds `text`.
+fn truths(text: &str) -> [(&'static [&'static str], Value); 4] {
+    let create = definition(text, "pub fn create(&mut self, name", "    ");
+    let start = text.find(create).unwrap();
+    let line = |at: usize| text[..at].matches('\n').count() + 1;
+    let lines = [line(start), line(start + create.len())];
+    let digest = format!("sha256:{}", hex::encode(Sha256::digest(text)));
+    let spots_of = |needle: &str, name: &str| -> Vec<String> {
+        let numbered = text.lines().enumerate();
+        let uses = numbered.filter(|(_, line)| line.contains(needle) && !line.contains("fn "));
+        uses.map(|(number, line)| {
+            let at = line.find(needle).unwrap() + needle.find(name).unwrap();
+            let column = line[..at].chars().count() + 1;
+            format!("{SERVICE}:{}:{column}", number + 1)
+        })
+        .collect()
+    };
+    [
+        (
+            &["find", "UserService/create"],
+            json!([[lines[0], lines[1], digest]]),
+        ),
+        (
+            &["read", "UserService/create"],
+            json!([lines[0], lines[1], digest, create]),
+        ),
+        (&["refs", "labelled"], json!(spots_of("labelled(", "l"))),
+        (
+            &["diagnostics", "--file", SERVICE],
+            json!(spots_of("= \"🦀\"", "\"")),
+        ),
+    ]
+}
+
+/// What an answer says, in the form of `truths`.
+fn said(answer: &Value) -> Value {
+    let result = &answer["result"];
+    let found = |item: &Value| {
+        let digest = &item["locator"]["digest"];
+        json!([item["startLine"], item["endLine"], digest])
+    };
+    match answer["command"].as_str().unwrap() {
+        "find" => result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            // `created` begins with the name too.
+            .filter(|item| item["match"] == "exact")
+            .map(found)
+            .collect(),
+        "read" => {
+            let mut said = found(result);
+            said.as_array_mut().unwrap().push(result["source"].clone());
+            said
+        }
+        _ => json!(spots(&result["items"])),
+    }
+}
+
+/// Replaces `UserService/create` by what it is in `text`.
+fn edit_create(fixture: &Fixture, text: &str) {
+    let create = definition(text, "pub fn create(&mut self, name", "    ");
+    let locator = fixture.locator("UserService/create", SERVICE);
+    let replace = ["replace", "--locator", &locator];
+    fixture.apply(&fixture.edit(&replace, create).ok());
+    assert_eq!(fixture.text(SERVICE), text);
+}
+
+/// Every command is a client of its own, so what one of them knows cannot help the next.
+#[test]
+fn a_client_sees_what_another_client_or_program_wrote() {
+    let fixture = Fixture::start();
+    for (count, by_scia) in [(0, false), (1, true), (2, true), (3, false), (4, false)] {
+        let text = service_after(count);
+        if by_scia {
+            edit_create(&fixture, &text);
+        } else {
+            fixture.write(SERVICE, &text);
+        }
+        for (question, truth) in truths(&text) {
+            let answer = fixture.scia(question).ok();
+            assert_eq!(said(&answer), truth, "{question:?} after edit {count}");
+        }
+    }
+    assert_eq!(fixture.generations().len(), 1);
+}
+
+#[test]
+fn what_a_client_prepared_before_another_clients_apply_is_refused() {
+    let fixture = Fixture::start();
+    let locator = fixture.locator("UserService/create", SERVICE);
+    let replace = ["replace", "--locator", &locator];
+    let one_file = fixture.edit(&replace, NEW_CREATE).ok();
+    let many_files = fixture.rename(&["UserService/create", "enrol"]).ok();
+
+    // The other client leaves `create` its bytes and its place, and the server knows the new text.
+    let other = fixture.locator("never_called", SERVICE);
+    let text = "#[allow(dead_code)]\nfn never_called() -> u32 {\n    43\n}";
+    let edit = fixture.edit(&["replace", "--locator", &other], text);
+    fixture.apply(&edit.ok());
+    let digests = fixture.digests();
+
+    fixture
+        .edit(&replace, NEW_CREATE)
+        .refused(5, "stale_locator");
+    for preview in [&one_file, &many_files] {
+        let error = fixture.scia(&["apply", id(preview)]);
+        let error = error.refused(5, "mutation_refused");
+        assert_eq!(error["backend"]["code"], "preview_stale");
+    }
+    assert_eq!(fixture.digests(), digests);
+}
+
+/// Whether the server learns of the write by itself depends on the file system, see `docs/backend-contract.md`.
+#[test]
+fn a_write_to_a_file_nobody_opened_is_found_or_not_ruled_out() {
+    let fixture = Fixture::start();
+    let old = uses_of_create();
+    let refs = || fixture.scia(&["refs", "UserService/create"]).ok();
+    assert_eq!(spots(&refs()["result"]["items"]), old);
+
+    let api = "src/api.rs";
+    let more =
+        "pub fn again(users: &mut UserService) -> String {\n    users.create(\"again\")\n}\n";
+    let text = format!("{}\n{more}", fixture_text(api));
+    fixture.write(api, &text);
+    let mut new = old.to_vec();
+    let at = position(&text, "users.create(\"again\")", "create");
+    new.insert(1, format!("{api}:{at}"));
+
+    let answer = refs();
+    let told = spots(&answer["result"]["items"]);
+    assert!(told == new || told == old, "{answer}");
+    assert_ne!(answer["meta"]["completeness"], "complete", "{answer}");
+    let found = fixture.scia(&["find", "again"]).ok();
+    let known = found["result"]["items"] != json!([]);
+    assert!(
+        known || found["meta"]["completeness"] != "complete",
+        "{found}"
+    );
+
+    fixture.scia(&["outline", api]).ok();
+    assert_eq!(spots(&refs()["result"]["items"]), new);
+    let found = fixture.scia(&["find", "again"]).ok();
+    assert_eq!(places(&found["result"]["items"]), ["again src/api.rs:11"]);
+}
+
+#[test]
+fn answers_during_applies_are_about_one_state_of_the_file() {
+    const EDITS: usize = 6;
+    let fixture = Fixture::start();
+    let texts: Vec<_> = (0..=EDITS).map(service_after).collect();
+    let truths: Vec<_> = texts.iter().map(|text| truths(text)).collect();
+    let applied = AtomicUsize::new(0);
+    let answers = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let writer = Arc::new(scope.spawn(|| {
+            for (count, text) in texts.iter().enumerate().skip(1) {
+                // Else a fast writer is done before the readers have begun.
+                let enough = answers.load(Ordering::SeqCst) + 4;
+                let limit = Instant::now() + Duration::from_secs(60);
+                while answers.load(Ordering::SeqCst) < enough {
+                    assert!(Instant::now() < limit, "the readers get no answers");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                edit_create(&fixture, text);
+                applied.store(count, Ordering::SeqCst);
+            }
+        }));
+        let (fixture, truths) = (&fixture, &truths);
+        let (applied, answers) = (&applied, &answers);
+        for question in 0..4 {
+            let writer = Arc::clone(&writer);
+            scope.spawn(move || {
+                while !writer.is_finished() {
+                    // An apply that ended before the question was asked is no news any more.
+                    let oldest = applied.load(Ordering::SeqCst);
+                    let ran = fixture.scia(truths[0][question].0);
+                    let answer = ran.json();
+                    if answer["ok"] == false {
+                        let retry = &answer["error"]["retry"];
+                        assert!(retry == "safe" || retry == "after_change", "{answer}");
+                        continue;
+                    }
+                    let said = said(&answer);
+                    let mut possible = truths[oldest..].iter().map(|truths| &truths[question].1);
+                    assert!(
+                        possible.any(|truth| *truth == said),
+                        "after {oldest} edits: {answer}"
+                    );
+                    answers.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+        }
+    });
+    assert_eq!(fixture.text(SERVICE), texts[EDITS]);
 }
 
 #[test]
