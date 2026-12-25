@@ -1053,6 +1053,7 @@ fn inspect_answers_everything_with_one_resolution() {
     }
 }
 
+const STACK: &str = "src/stack.rs";
 const SERVICE: &str = "src/service.rs";
 const NEW_CREATE: &str = "    pub fn create(&mut self, name: &str) -> String {
         let number = self.created + 1; // 🚀
@@ -1267,6 +1268,79 @@ fn the_comment_of_the_line_before_is_no_part_of_a_definition() {
         fixture.apply(&fixture.edit(&edit, new).ok());
         text = text.replace(before, after);
         assert_eq!(fixture.text("edited.rs"), text, "{command:?} {symbol}");
+    }
+}
+
+/// The crate with `stack.rs`, whose names stand side by side in several impls.
+fn with_stacks(workspace: &Path) {
+    let fixtures = source().parent().unwrap().to_owned();
+    std::fs::copy(fixtures.join("stack.rs"), workspace.join("src/stack.rs")).unwrap();
+    let library = workspace.join("src/lib.rs");
+    let text = std::fs::read_to_string(&library).unwrap();
+    std::fs::write(library, format!("{text}pub mod stack;\n")).unwrap();
+}
+
+#[test]
+fn edits_reach_the_named_one_of_methods_with_the_same_name() {
+    let fixture = Fixture::cold_with(with_stacks);
+    let before = fixture.digests();
+    let mut text = fixture.text(STACK);
+    // The first of two in the file, then the last of two, each with its comment and attribute.
+    for (symbol, head, new) in [
+        (
+            "impl Stack<T>/peek",
+            "/// The top, for",
+            "/// The top 🦀.\n    pub fn peek(&self) -> Option<T> {\n        self.items.iter().next_back().cloned()\n    }",
+        ),
+        (
+            "impl Seen for Queue<T>/seen",
+            "/// All of the queue.",
+            "/// Every item.\n    fn seen(&self) -> usize {\n        self.items.iter().count()\n    }",
+        ),
+    ] {
+        let old = definition(&text, head, "    ").to_owned();
+        let locator = fixture.locator(symbol, STACK);
+        let replace = ["replace", "--locator", &locator];
+        fixture.apply(&fixture.edit(&replace, new).ok());
+        text = text.replace(&old, new);
+        assert_eq!(fixture.text(STACK), text, "{symbol}");
+    }
+
+    // The name stays in a string, in comments, and on the other type.
+    let preview = fixture.rename(&["impl Stack<T>/peek", "top", "--file", STACK]);
+    fixture.apply(&preview.ok());
+    let kept = text.matches("peek").count();
+    let text = text
+        .replacen("pub fn peek(", "pub fn top(", 1)
+        .replace("self.peek()", "self.top()")
+        .replace("stack.peek()", "stack.top()");
+    assert_eq!(text.matches("peek").count(), kept - 3);
+    assert_eq!(fixture.text(STACK), text);
+
+    let mut after = fixture.digests();
+    let file = fixture.workspace().join(STACK);
+    after.insert(file.clone(), before[&file].clone());
+    assert_eq!(after, before, "another file has changed");
+    // Checks the tests as well as the library, and that the edited methods still do what they did.
+    fixture.cargo("test");
+}
+
+#[test]
+fn neighbours_in_a_windows_file_with_wide_characters_keep_their_bytes() {
+    let fixture = Fixture::cold();
+    let wide = "// Привет 🦀\r\nconst A: &str = \"я🦀\"; fn one() {}\r\n";
+    let mut text = format!("{wide}fn two() {{}}\r\nfn three() {{}}");
+    fixture.write("edited.rs", &text);
+    for (symbol, old, new) in [
+        ("two", "fn two() {}", "fn two() {\n    // 🦀\n}\n"),
+        ("three", "fn three() {}", "/// Я.\nfn three() {\n}\n"),
+        ("one", "fn one() {}", "fn one() {\n}\n"),
+    ] {
+        let locator = fixture.locator(symbol, "edited.rs");
+        let replace = ["replace", "--locator", &locator];
+        fixture.apply(&fixture.edit(&replace, new).ok());
+        text = text.replace(old, &new.trim_end().replace('\n', "\r\n"));
+        assert_eq!(fixture.text("edited.rs"), text, "{symbol}");
     }
 }
 
@@ -1767,6 +1841,106 @@ fn an_apply_killed_while_it_wrote_can_be_settled_as_it_advises() {
     );
     let again = fixture.edit(&replace, "fn after() {}").ok();
     fixture.apply(&again);
+}
+
+/// Whether the backend has recorded the end of every write it has begun, and has begun one.
+#[cfg(target_os = "linux")]
+fn all_writes_are_proven(workspace: &Path) -> bool {
+    let entries = std::fs::read_dir(workspace).unwrap();
+    let progress = entries
+        .map(|entry| entry.unwrap().path().join("commit-progress.json"))
+        .find(|progress| progress.exists());
+    let Some(progress) = progress else {
+        return false;
+    };
+    let progress: Value = serde_json::from_slice(&std::fs::read(progress).unwrap()).unwrap();
+    let effects = progress["effects"].as_array().unwrap();
+    !effects.is_empty() && effects.iter().all(|effect| !effect["after"].is_null())
+}
+
+/// Stops every thread of the process, or lets them run again.
+#[cfg(target_os = "linux")]
+fn pause(process: u32, paused: bool) {
+    let signal = if paused { "-STOP" } else { "-CONT" };
+    let sent = Command::new("kill")
+        .args([signal, &process.to_string()])
+        .status();
+    assert!(sent.unwrap().success());
+    let limit = Instant::now() + Duration::from_secs(60);
+    let stopped = || {
+        let tasks = std::fs::read_dir(format!("/proc/{process}/task")).unwrap();
+        tasks.into_iter().all(|task| {
+            // A thread may end between the list and the read.
+            let status = std::fs::read_to_string(task.unwrap().path().join("status"));
+            status.is_ok_and(|status| status.contains("State:\tT") || status.contains("State:\tZ"))
+        })
+    };
+    // A signal is sent before it has an effect.
+    while paused && !stopped() {
+        assert!(Instant::now() < limit, "the process does not stop");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The kill has to fall between two files: in the middle of one the backend cannot prove what it wrote, and refuses.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_apply_killed_between_two_files_is_rolled_back() {
+    let fixture = Fixture::cold_with(|workspace| widely_used(workspace, 60));
+    let digests = fixture.digests();
+    let rename = || fixture.rename(&["widely_used", "renamed"]).ok();
+    let preview = rename();
+    let workspace = fixture.workspace();
+    let mut apply = fixture.command(&workspace, &["apply", id(&preview)]);
+    let mut apply = apply.spawn().unwrap();
+    let limit = Instant::now() + Duration::from_secs(60);
+    let mut between = false;
+    while !between {
+        assert!(apply.try_wait().unwrap().is_none(), "the apply has ended");
+        assert!(Instant::now() < limit, "never seen between two files");
+        std::thread::sleep(Duration::from_millis(1));
+        if users_with(&fixture, "renamed") >= 3 {
+            pause(apply.id(), true);
+            between = all_writes_are_proven(&workspace);
+            pause(apply.id(), between);
+        }
+    }
+    apply.kill().unwrap();
+    assert_eq!(apply.wait().unwrap().code(), None);
+    let written = users_with(&fixture, "renamed");
+    assert!((3..60).contains(&written), "{written}");
+
+    let status = fixture.scia(&["recovery", "status"]).ok()["result"].take();
+    assert_eq!(status["required"], true);
+    let transaction = &status["transactions"][0];
+    let [transaction, digest] =
+        ["transactionId", "manifestDigest"].map(|name| transaction[name].as_str().unwrap());
+    let rollback = [
+        "backend",
+        "recovery",
+        "rollback",
+        transaction,
+        "--manifest-digest",
+        digest,
+    ];
+    assert!(
+        status["next"]
+            .as_str()
+            .unwrap()
+            .contains(&rollback.join(" "))
+    );
+    let answer: Value = serde_json::from_str(fixture.scia(&rollback).stdout()).unwrap();
+    assert_eq!(answer["outcome"], "restored", "{answer}");
+    // Nor is anything left of the copies the backend had made in the workspace.
+    assert_eq!(fixture.digests(), digests);
+    let status = fixture.scia(&["recovery", "status"]).ok();
+    assert_eq!(
+        status["result"],
+        json!({"required": false, "transactions": []})
+    );
+
+    fixture.apply(&rename());
+    assert_eq!(users_with(&fixture, "super::renamed()"), 60);
 }
 
 /// The backend waits without a limit for a record that is a pipe, as it would for a disk that does not answer.
