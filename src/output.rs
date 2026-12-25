@@ -178,6 +178,8 @@ fn bounded(mut data: Value) -> Value {
 
 fn classify(category: &str, code: &str) -> (&'static str, Exit) {
     match (category, code) {
+        // Every position comes from a text that was read, so it is missing only from one that changed since.
+        (_, "invalid_source_position") => ("source_changed", Exit::Conflict),
         ("input", _) => ("invalid_input", Exit::Input),
         (_, "capability_unavailable") => ("capability_unavailable", Exit::Unavailable),
         (_, "request_timeout" | "queue_deadline_exceeded") => ("timeout", Exit::Unavailable),
@@ -912,6 +914,7 @@ mod tests {
     fn backend_failures_keep_their_class() {
         let table = [
             ("input", "invalid_arguments", "invalid_input", 2),
+            ("input", "invalid_source_position", "source_changed", 5),
             (
                 "blocked",
                 "capability_unavailable",

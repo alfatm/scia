@@ -894,7 +894,8 @@ fn each_part_of_inspect_fails_alone() {
         assert_eq!(inspect(&fake, &answers), expected, "{method}");
     }
 
-    // The file changes while the server works on a part, and stays another one for the next.
+    // The file changes while the server works on a part, and stays another one for the next. The line of the name is
+    // then too short for the place it had, which is no mistake of the caller's.
     let file = fake.path("workspace").join(LIB);
     let stale = || not("stale", "source_changed");
     for (method, expected) in [
