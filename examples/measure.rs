@@ -931,8 +931,9 @@ mod linux {
                 wholes.push(whole());
             }
         }
-        // One for the file of the symbol, then one in each round: nothing else is in the difference.
-        assert_eq!(calls, json!(SAMPLES + 1));
+        // Whether the server is idle and the file of the symbol, then one in each round: nothing else is in the
+        // difference.
+        assert_eq!(calls, json!(SAMPLES + 2));
         let compared = |clock: fn(&Taken) -> f64| {
             let pairs = wholes.iter().zip(&alone);
             let differences = pairs.map(|(whole, alone)| clock(whole) - clock(alone));
