@@ -84,12 +84,11 @@ impl Occurrence {
     }
 
     /// Asks for places in all projects that may use the name: shows the server files that hold it first, and more of them
-    /// when the answer leaves some out. Warns of what could not be searched; `others` too of the files that the server
-    /// does not read.
+    /// when the answer leaves some out. Warns of what could not be searched, and of the files that the server does not
+    /// look into.
     pub fn ask_everywhere(
         &self,
         session: &mut Session,
-        others: bool,
         call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
     ) -> Result<Everywhere, Failure> {
         let uses = projects::show_uses(session, &self.file, self.name());
@@ -117,9 +116,7 @@ impl Occurrence {
             everywhere.spots = self::spots(session, &everywhere.answer.result.result)?;
         }
         let files = everywhere.files();
-        if others {
-            uses.warn_of_others(session, self.name(), &files);
-        }
+        uses.warn_of_others(session, self.name(), &files);
         everywhere.unsearched = uses.unsearched(self.name(), &files);
         if let Some(message) = &everywhere.unsearched {
             session.warn(PROJECTS_NOT_SEARCHED, message.clone());
@@ -507,7 +504,7 @@ fn columns(
 
 pub fn implementations(session: &mut Session, place: &PlaceArgs) -> Result<(Value, Meta), Failure> {
     let place = Occurrence::named(session, place)?;
-    let found = place.ask_everywhere(session, false, lspctl::Backend::implementation)?;
+    let found = place.ask_everywhere(session, lspctl::Backend::implementation)?;
     let mut part = places(session, &found.answer, &found.spots);
     if found.unsearched.is_some() {
         part.lacks(PROJECTS_NOT_SEARCHED);
@@ -613,7 +610,7 @@ pub struct Refs {
 }
 
 pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result<Part, Failure> {
-    let everywhere = place.ask_everywhere(session, true, |backend, file, at| {
+    let everywhere = place.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, options.declaration, PAGE)
     })?;
     let whole_page = everywhere.whole_page();

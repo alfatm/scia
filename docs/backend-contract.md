@@ -59,7 +59,7 @@ typescript-language-server 6.1.0 with TypeScript 6.0.3 and typescript-svelte-plu
 
 | Fact | What scia does about it |
 |---|---|
-| before it was shown a file, the first refuses `workspace/symbol` with "No Project" and the second answers `[]`; later both know only the projects of the files they were shown, for references too | [shows them files first](#what-a-server-is-shown-first) |
+| before it was shown a file, the first refuses `workspace/symbol` with "No Project" and the second answers `[]`; later both know only the projects of the files they were shown, for references too, and the first answers `workspace/symbol` for the project of the file it used last alone | [shows them files first](#what-a-server-is-shown-first) |
 | typescript-language-server misplaces every range in a `.svelte` file once that is opened with it, although it reads it right by itself, with the plugin | the fork never opens a file with a server it is not routed to; a rename there needs its expected bytes, and each edit must replace a name that is also replaced in a file that was opened |
 | without the plugin it knows no use in a component, and does not say so | warns `other_languages` with the files that hold the name |
 | the plugin works only in a project that has `svelte` in its `node_modules` | the README says so |
@@ -76,21 +76,29 @@ typescript-language-server 6.1.0 with TypeScript 6.0.3 and typescript-svelte-plu
 
 ## What a server is shown first
 
-rust-analyzer loads the workspace by itself. To any other server scia first shows the files that hold the name as text,
-one of each project (`tsconfig.json`, `jsconfig.json`) before the second of any: that loads the projects the answer has
-to come from, and also finds uses in files that no project includes, such as tests.
+rust-analyzer loads the workspace by itself. Any other server knows only the projects it was shown a file of, so scia
+first looks with `git grep`, which leaves out what git ignores, for the files that hold the name as text.
+
+**Definitions** (a name without a file): scripts and components that look as if they define it are read, up to 80, and
+their symbols are the answer. The key of an object literal and a name in an export list are no definitions. When none
+looks so, or the files are of another language, the server is asked by `workspace/symbol` after one file of each project
+was shown, up to 20.
+
+**Uses** (`refs`, `calls`, `implementations`, `rename`): files that hold the name are shown, one of each project
+(`tsconfig.json`, `jsconfig.json`) before the second of any. That loads the projects, and also finds uses in files that no
+project includes, such as tests.
 
 | Case | Behaviour |
 |---|---|
-| more than 20 files hold the name | 20 are shown first. Those that the answer leaves out are shown next, up to 80, and the question is asked again |
-| some were still not shown | `partial` (`projects_not_searched`), and a rename is refused |
+| more than 20 files use the name | 20 are shown first. Those that the answer leaves out are shown next, up to 80, and the question is asked again |
+| some were still not shown, or more than 80 files may define the name | `partial` (`projects_not_searched`), and a rename is refused |
+| a script or component whose extension no server is configured for | `other_languages` when it holds the name |
+| a constructor is asked about | the files that hold the name of its class are shown too |
 | a project uses the name only in files of another server | one of the project's own files is shown, which loads it |
 | the file has a default export | the files that hold the name of its module are shown too, since an importer chooses the name |
 | a name exported again under another one (`export { a as b }`) | not followed: a project that knows only the new name may be missing |
 | submodules | searched, when `.gitmodules` is in the workspace's own directory; what is new and not yet added there is not |
-| the text search fails or takes longer than `--timeout` (`text_search_failed`) | a search by name asks the default server alone; uses are `partial`; a rename is refused |
-
-The search is `git grep`, because it leaves out what git ignores.
+| the text search fails or takes longer than `--timeout` (`text_search_failed`) | a search by name asks the default server alone, and a single match is refused as ambiguous when several servers are configured; uses are `partial`; a rename is refused |
 
 When a name is given without a file, and several servers are configured, each one whose files hold the name is asked, and
 answers for its own files only. One that fails costs the answer its part (`server_not_searched`), and a single match is
@@ -163,7 +171,9 @@ could also start an Owner, so `scia doctor` finds this problem with `--start` on
 | `--timeout` ends these diagnostics between two questions, and a question that is open takes as long as the backend's `request_timeout` | the backend takes no limit for one question. A server that hangs thus delays the answer to a finished apply, or the write itself, by that long at most twice |
 | `act` takes the title of an action, and asks the server for the list again | the server keeps no list between two commands, and a number in it could mean another action by then. Two of one title are refused |
 | The text search decides which servers are asked, not only the default one | "no symbol" from the Rust server alone would be wrong in a repository that also has TypeScript, and starting every server for every name would cost seconds and gigabytes |
-| `other_languages` names no scripts and no Rust files | the servers of component files read scripts too, and Rust shares no names with them, so it would be a false alarm nearly always |
+| `other_languages` names no Rust files, and no scripts when the component that is asked about exports nothing | nothing there can use the name. For all others it only says that the name stands there: a false alarm costs one `rg`, a missed use breaks a build |
+| `other_languages` and `other_projects` warn and do not refuse a rename | the preview is exact and names its files, and without the plugin nearly every rename in a repository with components would be refused for good. The caller has to read the warning |
+| A search by name reads the symbols of the files that look as if they define it, instead of asking `workspace/symbol` | typescript-language-server answers that for one project only, that of the file it used last, and it uses files by itself. The cost: a definition is missed where only a part of a pattern is renamed, `const { part: name }`, if other files look like definitions |
 | `act` refuses an action that changes any other file | the digests that guard a preview must be those the server has seen, and it names them for the files it was shown only. Showing it the others and asking again would lift this; most fixes, extractions and inlinings need one file |
 | A command that comes with an action is not run, with `command_not_run` when the edit stands on its own | a command can do anything, and nothing of it could be shown before |
 | `delete` has no way to force it, and refuses what is `pub`, belongs to a trait or a type, holds an impl block, or has an attribute that is not known to be harmless | an empty list of references does not prove that nothing uses it. An ordinary edit remains for a caller that knows better |

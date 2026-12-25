@@ -198,7 +198,13 @@ impl Session {
         // Any question does. The Svelte server answers one for symbols only after a second.
         let start = SourcePosition { line: 0, column: 0 };
         let shown = self.call(&|_| backend.hover(Path::new(file), start));
-        shown.is_ok()
+        match shown {
+            Err(failure) if failure.code == "capability_unavailable" => {
+                let shown = self.call(&|_| backend.document_symbols(Path::new(file)));
+                shown.is_ok()
+            }
+            shown => shown.is_ok(),
+        }
     }
 
     /// The canonical root, as answers and locators name it.

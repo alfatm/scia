@@ -18,6 +18,8 @@ use crate::output::{Exit, Failure};
 const MAX_SHOWN: usize = 20;
 /// How many more when the answer leaves out files that hold the name. The backend keeps 128 open.
 const MAX_SHOWN_AGAIN: usize = 80;
+/// How many files that may define a name are read.
+const MAX_READ: usize = 80;
 /// Why an answer lacks something when not all that hold the name could be shown.
 pub const PROJECTS_NOT_SEARCHED: &str = "projects_not_searched";
 /// How many files a warning names.
@@ -28,6 +30,8 @@ const PROJECT_FILES: [&str; 2] = ["tsconfig.json", "jsconfig.json"];
 
 /// What the servers of component files read too.
 const SCRIPTS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+/// Component files, which use what scripts define.
+const COMPONENTS: [&str; 3] = ["svelte", "vue", "astro"];
 
 /// The configured servers and the files each answers for.
 #[derive(Debug, Clone)]
@@ -51,8 +55,9 @@ impl Routes {
         }
     }
 
-    /// Whether the server answers for Rust files alone. Only rust-analyzer does, and it need not be started to know.
-    fn is_only_rust(&self, server: &str) -> bool {
+    /// Whether the server answers for Rust files alone. Such a one loads the workspace by itself, and it need not be
+    /// started to know.
+    pub fn is_only_rust(&self, server: &str) -> bool {
         let mut own = self
             .extensions
             .iter()
@@ -72,23 +77,16 @@ impl Routes {
     }
 }
 
-/// One server a search asks.
-pub struct Searched {
-    pub name: String,
-    pub backend: lspctl::Backend,
-    pub rust_analyzer: bool,
-    /// Whether only its own files count: several servers may know the symbols of one file.
-    pub own_files: bool,
-    /// Whether each project that holds the name was shown.
-    pub all: bool,
+/// The servers that a search by name asks.
+pub struct Servers {
+    /// The default one first, each with its files that hold the name.
+    pub servers: Vec<(String, Vec<String>)>,
+    /// Why the files could not be searched. Then only the default server is known.
+    pub failed: Option<String>,
 }
 
-/// The names of the servers that may know a symbol whose name holds `name`, the default one first, with their files that
-/// do.
-pub fn servers_for(
-    session: &mut Session,
-    name: &str,
-) -> Result<Vec<(String, Vec<String>)>, Failure> {
+/// The servers that may know a symbol called `name`, or with `exact: false` one whose name holds it.
+pub fn servers_for(session: &mut Session, name: &str, exact: bool) -> Result<Servers, Failure> {
     let routes = session.routes()?;
     let only = session.chosen_server().map(str::to_owned);
     let first = only.clone().or_else(|| routes.default.clone());
@@ -96,63 +94,211 @@ pub fn servers_for(
     let several = only.is_none() && others.any(|server| Some(server) != first.as_ref());
     let rust = |server: &String| routes.is_only_rust(server);
     let mut by_server = BTreeMap::new();
+    let mut failed = None;
     // rust-analyzer alone needs no text search.
     if several || !first.as_ref().is_some_and(rust) {
-        by_server = files_or_warning(session, name, true, &routes);
+        match files_by_server(session, name, !exact, &routes) {
+            Ok(files) => by_server = files,
+            Err(failure) => {
+                session.warn(failure.code, failure.message.clone());
+                failed = Some(failure.message);
+            }
+        }
     }
     let mut servers = Vec::new();
     if let Some(first) = first {
-        let files = by_server.remove(&first).unwrap_or_default();
+        let files = by_server.remove(&Some(first.clone())).unwrap_or_default();
         servers.push((first, files));
     }
     if several {
-        servers.extend(by_server);
+        let others = by_server.into_iter();
+        servers.extend(others.filter_map(|(server, files)| Some((server?, files))));
     }
-    Ok(servers)
+    Ok(Servers { servers, failed })
 }
 
-/// Shows the server the projects to look in. `None` when it has no file at all and is not the only one.
-pub fn prepare(
+/// Where a server may find a name.
+pub struct Places {
+    pub files: Vec<String>,
+    /// Whether the files look as if they defined the name, so that their symbols answer for it. Else the server is shown
+    /// them one by one and asked after each, because one server searches only the project of the file it used last, and
+    /// uses others by itself.
+    pub defining: bool,
+    /// Whether no more files hold it.
+    pub all: bool,
+}
+
+pub fn places_to_look_in(
     session: &mut Session,
-    server: String,
+    server: &str,
     files: Vec<String>,
-    own_files: bool,
-) -> Result<Option<Searched>, Failure> {
-    let rust_analyzer = session.is_rust_analyzer(&server)?;
-    let backend = session.backend_of(&server)?;
-    let mut all = true;
-    if !rust_analyzer {
-        let files = if files.is_empty() {
-            // The server may match the name in a way text does not, so it needs some file of each project.
-            let routes = session.routes()?;
-            let mut any = files_or_warning(session, "", false, &routes);
-            any.remove(&server).unwrap_or_default()
-        } else {
-            files
-        };
-        if files.is_empty() && own_files {
-            return Ok(None);
-        }
-        let projects = by_project(session.root(), files);
-        all = projects.len() <= MAX_SHOWN;
-        let rest = show(session, &backend, one_of_each_first(projects), MAX_SHOWN);
-        all &= rest.is_empty() || session.has_time();
+    name: &str,
+    exact: bool,
+) -> Result<Places, Failure> {
+    let root = session.root().to_owned();
+    let defines = |file: &String| {
+        let code = has_extension(file, &SCRIPTS) || has_extension(file, &COMPONENTS);
+        code && std::fs::read(root.join(file))
+            .is_ok_and(|text| may_define(&String::from_utf8_lossy(&text), name, exact))
+    };
+    let defining: Vec<String> = files.iter().filter(|file| defines(file)).cloned().collect();
+    if !defining.is_empty() {
+        let mut files = one_of_each_first(by_project(&root, defining));
+        let all = files.len() <= MAX_READ;
+        files.truncate(MAX_READ);
+        return Ok(Places {
+            files,
+            defining: true,
+            all,
+        });
     }
-    Ok(Some(Searched {
-        name: server,
-        backend,
-        rust_analyzer,
-        own_files,
+    let files = if files.is_empty() {
+        // The server may match the name in a way text does not, so it needs some file of each project.
+        let routes = session.routes()?;
+        let any = files_by_server(session, "", false, &routes);
+        let own = any.unwrap_or_default().remove(&Some(server.to_owned()));
+        own.unwrap_or_default()
+    } else {
+        files
+    };
+    let mut files = one_file_each(by_project(&root, files));
+    let all = files.len() <= MAX_SHOWN;
+    files.truncate(MAX_SHOWN);
+    Ok(Places {
+        files,
+        defining: false,
         all,
-    }))
+    })
+}
+
+/// What stands before a name where it is defined.
+const DEFINING: [&str; 26] = [
+    "abstract",
+    "accessor",
+    "async",
+    "class",
+    "const",
+    "declare",
+    "default",
+    "enum",
+    "export",
+    "function",
+    "get",
+    "interface",
+    "let",
+    "module",
+    "namespace",
+    "override",
+    "private",
+    "protected",
+    "public",
+    "readonly",
+    "set",
+    "snippet",
+    "static",
+    "type",
+    "var",
+    "$:",
+];
+
+/// Whether a script or component may define the name, and does not merely use it. Wrong only for a name that is given to
+/// a part of another one, `const { part: name }`.
+fn may_define(text: &str, name: &str, exact: bool) -> bool {
+    let in_word = |character: char| character.is_alphanumeric() || "_$".contains(character);
+    let (text, name) = if exact {
+        (text.to_owned(), name.to_owned())
+    } else {
+        // Keeps the places of all characters.
+        (text.to_ascii_lowercase(), name.to_ascii_lowercase())
+    };
+    let mut places = text.match_indices(&name).peekable();
+    if name.is_empty() || places.peek().is_none() {
+        // Git has another idea of upper and lower case.
+        return true;
+    }
+    places.any(|(at, _)| {
+        let end = at + name.len();
+        let before = text[..at].trim_end_matches(in_word);
+        let after = text[end..].trim_start_matches(in_word);
+        if exact && (before.len() < at || after.len() < text.len() - end) {
+            return false;
+        }
+        let before = before.trim_end_matches(['#', '"', '\'']);
+        let after = after.trim_start_matches(['"', '\'']);
+        let (head, next) = (before.trim_end(), after.trim_start());
+        let word = &head[head
+            .trim_end_matches('*')
+            .trim_end()
+            .trim_end_matches(in_word)
+            .len()..];
+        let word = word.trim_end_matches('*').trim_end();
+        if DEFINING.contains(&word) || head.ends_with("$:") {
+            return true;
+        }
+        let first_in_line = before[head.len()..].contains('\n') || head.is_empty();
+        let last_in_line = after[..after.len() - next.len()].contains('\n') || next.is_empty();
+        let begins = first_in_line || head.ends_with(['{', ',', ';', '}', ')', '/']);
+        let goes_on = next.starts_with(['(', ':', '=', '?', '!', '<', ',', '}', ';'])
+            && !next.starts_with("==")
+            && !next.starts_with("=>");
+        let listed = next.starts_with([',', '}']);
+        begins && (goes_on || first_in_line && last_in_line) && (!listed || declares(head))
+    })
+}
+
+/// Whether the list that `head` ends in declares its names: `let a,`, `const {` and `enum E {`, and not `return {`.
+fn declares(head: &str) -> bool {
+    let line = |text: &str| {
+        text.rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    let declaration = |text: &str| {
+        let text = text.strip_prefix("export ").unwrap_or(text);
+        ["const ", "let ", "var "]
+            .iter()
+            .any(|word| text.starts_with(word))
+    };
+    let open = head.rsplit_once('{');
+    let open = open.filter(|(_, names)| !names.contains('}'));
+    if let Some((statement, _)) = open {
+        let statement = format!("{} ", line(statement.trim_end()));
+        return declaration(&statement) && !statement.contains('=') || statement.contains("enum ");
+    }
+    declaration(&line(head))
+}
+
+/// Whether what follows `head` stands in the braces of an import, or of an export that names definitions.
+pub fn is_imported(head: &str) -> bool {
+    let Some((statement, names)) = head.rsplit_once('{') else {
+        return false;
+    };
+    let statement = statement.trim_end();
+    let statement = statement
+        .strip_suffix("type")
+        .unwrap_or(statement)
+        .trim_end();
+    let default = statement.rsplit('\n').next().unwrap_or_default();
+    !names.contains(['}', ';', '='])
+        && (statement.ends_with("import")
+            || statement.ends_with("export")
+            || default.trim_start().starts_with("import ") && default.ends_with(','))
 }
 
 /// Shows the server that is asked about no file one of each project it has.
 pub fn show_any(session: &mut Session) -> Result<(), Failure> {
     let routes = session.routes()?;
     let server = session.chosen_server().or(routes.default.as_deref());
-    if let Some(server) = server.map(str::to_owned) {
-        prepare(session, server, Vec::new(), false)?;
+    let Some(server) = server.map(str::to_owned) else {
+        return Ok(());
+    };
+    let loads_all = routes.is_only_rust(&server) || session.is_rust_analyzer(&server)?;
+    if !loads_all {
+        let backend = session.backend_of(&server)?;
+        let places = places_to_look_in(session, &server, Vec::new(), "", false)?;
+        show(session, &backend, places.files, MAX_SHOWN);
     }
     Ok(())
 }
@@ -163,8 +309,8 @@ pub struct Uses {
     server: Option<(String, lspctl::Backend)>,
     /// Files of the server that it was not shown.
     unshown: Vec<String>,
-    /// Files of other servers, and whether their project was shown.
-    others: Vec<(String, bool)>,
+    /// Files that other servers answer for, or none.
+    others: Vec<String>,
     /// Files in other projects than the one the server looks in.
     elsewhere: Vec<String>,
 }
@@ -185,9 +331,8 @@ pub fn show_uses(session: &mut Session, file: &SourceFile, name: &str) -> Result
         return Ok(uses);
     };
     let mut holding = files_by_server(session, name, false, &routes)?;
-    // Whoever imports a default export gives it a name of his own, but names the file.
-    if let Some(module) = default_export(file) {
-        for (server, files) in files_by_server(session, module, false, &routes)? {
+    for name in other_names(file, name) {
+        for (server, files) in files_by_server(session, name, false, &routes)? {
             let known = holding.entry(server).or_default();
             let new: Vec<_> = files
                 .into_iter()
@@ -196,11 +341,14 @@ pub fn show_uses(session: &mut Session, file: &SourceFile, name: &str) -> Result
             known.extend(new);
         }
     }
+    let component = has_extension(&file.file, &COMPONENTS);
+    // A script can use only what a component exports.
+    let private = component && !file.snapshot.text().contains("export");
     holding.retain(|_, files| {
-        files.retain(|file| !is_rust(file));
+        files.retain(|file| !is_rust(file) && !(private && has_extension(file, &SCRIPTS)));
         !files.is_empty()
     });
-    if !has_extension(&file.file, &SCRIPTS) {
+    if component {
         // The Svelte server looks for uses only in the project of the component, whatever it is shown.
         let own = project_of(session.root(), &file.file);
         for files in holding.values_mut() {
@@ -211,24 +359,21 @@ pub fn show_uses(session: &mut Session, file: &SourceFile, name: &str) -> Result
             uses.elsewhere.extend::<Vec<_>>(outside);
         }
     }
-    let mut projects = by_project(session.root(), holding.remove(&server).unwrap_or_default());
-    let others = by_project(session.root(), holding.into_values().flatten().collect());
+    let key = Some(server.clone());
+    let mut projects = by_project(session.root(), holding.remove(&key).unwrap_or_default());
+    uses.others = holding.into_values().flatten().collect();
+    let others = by_project(session.root(), uses.others.clone());
     let missing = |projects: &BTreeMap<_, _>| others.keys().any(|key| !projects.contains_key(key));
     if missing(&projects) {
         // A project may use the name only in files of the other servers. One of its own loads it.
         let mut any = files_by_server(session, "", false, &routes)?;
-        let any = by_project(session.root(), any.remove(&server).unwrap_or_default());
+        let any = by_project(session.root(), any.remove(&key).unwrap_or_default());
         for (project, mut files) in any {
             if others.contains_key(&project) && !projects.contains_key(&project) {
                 files.truncate(1);
                 projects.insert(project, files);
             }
         }
-    }
-    for (project, files) in others {
-        let loaded = projects.contains_key(&project);
-        uses.others
-            .extend(files.into_iter().map(|file| (file, loaded)));
     }
     let backend = session.backend_of(&server)?;
     uses.unshown = show(session, &backend, one_of_each_first(projects), MAX_SHOWN);
@@ -265,25 +410,24 @@ impl Uses {
         ))
     }
 
-    /// Warns of the files that hold `name`, are not in `known`, and which the server does not look into. In a project that is
-    /// loaded it has read the scripts itself, whoever answers for them.
+    /// Warns of the files that hold `name`, are not in `known`, and which the server was not shown.
     pub fn warn_of_others(&self, session: &mut Session, name: &str, known: &BTreeSet<String>) {
         let Some((server, _)) = &self.server else {
             return;
         };
-        let unread = self.others.iter().filter(|(file, loaded)| {
-            !known.contains(file) && !(*loaded && has_extension(file, &SCRIPTS))
-        });
-        let unread: Vec<String> = unread.map(|(file, _)| file.clone()).collect();
+        let unknown = |files: &[String]| -> Vec<String> {
+            let unknown = files.iter().filter(|file| !known.contains(*file));
+            unknown.cloned().collect()
+        };
+        let unread = unknown(&self.others);
         if !unread.is_empty() {
             let message = format!(
-                "{server} names no use in {}, where {name} stands too and which another server answers for: look there with `rg -w {name}`",
+                "{server} names no use in {}, where {name} stands too and which it does not answer for: look there with `rg -w {name}`",
                 named(&unread)
             );
             session.warn("other_languages", message);
         }
-        let elsewhere = self.elsewhere.iter().filter(|file| !known.contains(*file));
-        let elsewhere: Vec<String> = elsewhere.cloned().collect();
+        let elsewhere = unknown(&self.elsewhere);
         if !elsewhere.is_empty() {
             let message = format!(
                 "{server} looks for uses only in the project of the file, and {name} stands too in {}: look there with `rg -w {name}`",
@@ -294,11 +438,26 @@ impl Uses {
     }
 }
 
+/// What else a file that uses `name` may hold instead of it.
+fn other_names<'a>(file: &'a SourceFile, name: &str) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    if name == "constructor" {
+        // It is called by the name of its class.
+        let constructors = file.symbols.iter().filter(|symbol| symbol.name() == name);
+        let classes = constructors.filter_map(|symbol| symbol.path.iter().rev().nth(1));
+        names.extend(classes.map(String::as_str));
+    }
+    // Whoever imports a default export gives it a name of his own, but names the file.
+    names.extend(default_export(file));
+    names
+}
+
 /// What names the module in an import, when the file has a default export: its name, or that of the directory of an
 /// `index`.
 fn default_export(file: &SourceFile) -> Option<&str> {
     let text = file.snapshot.text();
-    let exports = text.contains("export default") || text.contains("as default");
+    let forms = ["export default", "as default", "export =", "module.exports"];
+    let exports = forms.iter().any(|form| text.contains(form));
     let path = Path::new(&file.file);
     let stem = path.file_stem().filter(|_| exports)?.to_str()?;
     if stem == "index" {
@@ -364,6 +523,11 @@ fn one_of_each_first(mut projects: BTreeMap<String, VecDeque<String>>) -> Vec<St
     files
 }
 
+fn one_file_each(projects: BTreeMap<String, VecDeque<String>>) -> Vec<String> {
+    let files = projects.into_values();
+    files.filter_map(|mut files| files.pop_front()).collect()
+}
+
 /// The nearest directory above the file that is a project; empty for the workspace itself.
 fn project_of(root: &Path, file: &str) -> String {
     let parents = Path::new(file).ancestors().skip(1);
@@ -376,35 +540,18 @@ fn project_of(root: &Path, file: &str) -> String {
     project.to_string_lossy().into_owned()
 }
 
-/// `files_by_server` for a search, which without them still knows what the server has loaded.
-fn files_or_warning(
-    session: &mut Session,
-    text: &str,
-    any_case: bool,
-    routes: &Routes,
-) -> BTreeMap<String, Vec<String>> {
-    files_by_server(session, text, any_case, routes).unwrap_or_else(|failure| {
-        let message = format!(
-            "only what the servers have loaded is searched, and only with the default one: {}",
-            failure.message
-        );
-        session.warn(failure.code, message);
-        BTreeMap::new()
-    })
-}
-
-/// The files that hold `text`, by the server that answers for them. What git ignores is left out: dependencies and builds.
+/// The files that hold `text`, by the server that answers for them; `None` when none does. What git ignores is left out:
+/// dependencies and builds.
 fn files_by_server(
     session: &Session,
     text: &str,
     any_case: bool,
     routes: &Routes,
-) -> Result<BTreeMap<String, Vec<String>>, Failure> {
-    let mut by_server: BTreeMap<String, Vec<String>> = BTreeMap::new();
+) -> Result<BTreeMap<Option<String>, Vec<String>>, Failure> {
+    let mut by_server: BTreeMap<_, Vec<String>> = BTreeMap::new();
     for file in files_with(session.root(), text, any_case, routes, session.time_left())? {
-        if let Some(server) = routes.server_of(&file) {
-            by_server.entry(server.to_owned()).or_default().push(file);
-        }
+        let server = routes.server_of(&file).map(str::to_owned);
+        by_server.entry(server).or_default().push(file);
     }
     Ok(by_server)
 }
@@ -419,37 +566,39 @@ fn files_with(
     if routes.extensions.is_empty() {
         return Ok(BTreeSet::new());
     }
+    let extensions = routes.extensions.iter().map(|(extension, _)| extension);
+    let mut patterns: BTreeSet<String> = extensions.map(|own| format!("*{own}")).collect();
+    let web = || SCRIPTS.iter().chain(&COMPONENTS);
+    if web().any(|web| patterns.contains(&format!("*.{web}"))) {
+        // Those without a server use the names of the others too.
+        patterns.extend(web().map(|web| format!("*.{web}")));
+    }
     let grep = |scope: &[&str]| {
         let mut git = Command::new("git");
         // A repository may name a program for git to run here.
         git.args(["-c", "core.fsmonitor=false", "grep"]).args(scope);
-        git.args(["-lzIF", "--no-color", "--no-full-name"]);
+        // `-a`, because `.gitattributes` may call generated code binary.
+        git.args(["-lzaF", "--no-color", "--no-full-name"]);
         git.arg(if any_case { "-i" } else { "--no-ignore-case" });
         git.args(["-e", text, "--"]);
         // Not `:(icase)`: with it git 2.56 finds nothing from a directory two levels below the repository.
-        git.args(
-            routes
-                .extensions
-                .iter()
-                .map(|(extension, _)| format!("*{extension}")),
-        );
+        git.args(&patterns);
         git.arg(":(exclude,glob)**/node_modules/**");
         output(git.current_dir(root), time)
     };
+    let submodules = root.join(".gitmodules").is_file();
     let mut found = grep(&["--untracked", "--no-recurse-submodules"]);
     if found.is_err() {
         // Not in a repository.
         found = grep(&["--no-index", "--exclude-standard"]);
+    } else if submodules {
+        // Git does not take both in one search.
+        found = found.and_then(|own| Ok([own, grep(&["--recurse-submodules"])?].concat()));
     }
-    let mut found = found.map_err(|reason| {
+    let found = found.map_err(|reason| {
         let message = format!("cannot search the files of the workspace with git: {reason}");
         Failure::new("text_search_failed", Exit::Unavailable, message)
     })?;
-    let submodules = root.join(".gitmodules").is_file();
-    if submodules {
-        // Git does not take both in one search.
-        found.extend(grep(&["--recurse-submodules"]).unwrap_or_default());
-    }
     let names = found.split(|byte| *byte == 0);
     Ok(names
         .filter(|name| !name.is_empty())
@@ -565,6 +714,7 @@ mod tests {
         for repository in [true, false] {
             let directory = tempfile::tempdir().unwrap();
             let root = directory.path();
+            std::fs::write(root.join(".gitattributes"), "*.ts binary\n").unwrap();
             if repository {
                 git(root, &["init", "--quiet"]);
                 git(root, &["config", "color.ui", "always"]);
@@ -574,6 +724,7 @@ mod tests {
                 ("deep/down/я b.ts", "a name"),
                 ("deep/down/c.ts", "other"),
                 ("deep/down/d.rs", "Name"),
+                ("deep/down/x.tsx", "Name"),
                 ("deep/down/node_modules/e.ts", "Name"),
                 ("deep/down/built/f.ts", "Name"),
                 ("deep/down/.gitignore", "built\n"),
@@ -591,12 +742,12 @@ mod tests {
                 let root = root.join(below);
                 assert_eq!(
                     found(&root, "Name", false),
-                    files(&["a.ts"]),
+                    files(&["a.ts", "x.tsx"]),
                     "{repository} {below}"
                 );
                 assert_eq!(
                     found(&root, "Name", true),
-                    files(&["a.ts", "я b.ts"]),
+                    files(&["a.ts", "x.tsx", "я b.ts"]),
                     "{repository} {below}"
                 );
                 assert_eq!(found(&root, "-e", true), [""; 0], "{repository} {below}");
@@ -621,6 +772,51 @@ mod tests {
         git(&root, &["submodule", "--quiet", "add", "../module", "sub"]);
         std::fs::write(root.join("new.ts"), "Name").unwrap();
         assert_eq!(found(&root, "Name", false), ["new.ts", "sub/a.ts"]);
+    }
+
+    #[test]
+    fn a_definition_is_told_from_a_use() {
+        for text in [
+            "export class f {}",
+            "function* f() {}",
+            "async f() {}",
+            "class A {\n  f(): void {}\n}",
+            "class A { @on() f = 1; #f = 2 }",
+            "class A {\n  f\n  g\n}",
+            "function a() {}\nlet b, f, g;",
+            "enum E { f, g }",
+            "let a = 1, f = 2;",
+            "const { f } = a;",
+            "import { a } from \"b\";\nconst { f } = a;",
+            "return {\n  f: 1,\n};",
+            "let a, f, g;",
+            "export enum E {\n  a,\n  f,\n}",
+            "$: f = 1;",
+            "f.g();\nvar f;",
+            "a = { 'f': 1 }",
+        ] {
+            assert!(may_define(text, "f", true), "{text}");
+        }
+        for text in [
+            "import { f } from \"a\";",
+            "import {\n  a,\n  f,\n} from \"a\";",
+            "import type { f } from \"a\";",
+            "import a, { f } from \"a\";",
+            "export { f } from \"a\";",
+            "new f();",
+            "a.f();",
+            "let a: f = g(f);",
+            "class A extends f {}",
+            "const a = { f, b: 1 };",
+            "a({ b, f });",
+            "class of {}",
+            "f == 1",
+        ] {
+            assert!(!may_define(text, "f", true), "{text}");
+        }
+        assert!(may_define("class UserService {}", "user", false));
+        assert!(!may_define("new UserService()", "user", false));
+        assert!(may_define("class Я {}", "я", false));
     }
 
     #[test]

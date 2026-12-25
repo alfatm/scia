@@ -473,3 +473,95 @@ fn a_workspace_may_be_deep_in_its_repository() {
         "{answer}"
     );
 }
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn a_name_defined_in_two_projects_is_found_in_both() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let files = ["packages/api/src/gadget.ts", "packages/ui/src/gadget.ts"];
+        for file in files {
+            fixture.write(file, "export class Gadget {}\n");
+        }
+        let places = files.map(|file| format!("{file}:1"));
+        // Twice, since one server searches the project of the file it was shown last.
+        for _ in 0..2 {
+            assert_eq!(fixture.places(&["find", "Gadget"]), places);
+        }
+        let refused = fixture.run(&["rename", "Gadget", "Widget"]);
+        let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        assert_eq!(refused["error"]["code"], "ambiguous_symbol", "{refused}");
+    }
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn a_definition_among_many_uses_is_found_and_among_many_others_is_not_guessed() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let file = |index| format!("packages/api/e2e/a{index:02}.ts");
+    for index in 0..90 {
+        let using = "import { UserService } from \"../src/service\";\nexport const all = { UserService, make: 1 };\n";
+        fixture.write(&file(index), using);
+    }
+    let read = fixture.scia(&["read", "UserService", "--kind", "class"]);
+    assert_eq!(read["result"]["file"], SERVICE);
+
+    for index in 0..90 {
+        fixture.write(&file(index), "class Gadget {}\n");
+    }
+    fixture.write("packages/api/src/gadget.ts", "export class Gadget {}\n");
+    let refused = fixture.run(&["read", "Gadget"]);
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(refused["error"]["code"], "ambiguous_symbol", "{refused}");
+    assert_eq!(refused["error"]["data"]["reason"], "incomplete_search");
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn uses_that_no_server_looks_into_are_pointed_to() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let using = fixture.text(TEST);
+    let told = |arguments: &[&str], code: &str, file: &str| {
+        let answer = fixture.scia(arguments);
+        let warnings = answer["meta"]["warnings"].as_array().unwrap();
+        let warning = warnings.iter().find(|warning| warning["code"] == code);
+        let message = warning.map(|warning| warning["message"].to_string());
+        assert!(
+            message.is_some_and(|message| message.contains(file)),
+            "{answer}"
+        );
+    };
+    // No server is configured for `.tsx`, and this one stands in no project.
+    fixture.write("packages/api/tests/view.tsx", &using);
+    let create = ["refs", "UserService/create", "--file", SERVICE];
+    told(&create, "other_languages", "view.tsx");
+
+    let component = "packages/ui/src/Lib.svelte";
+    fixture.write(
+        component,
+        "<script module lang=\"ts\">\n  export function shared() {\n    return 1;\n  }\n</script>\n",
+    );
+    fixture.write(
+        "packages/ui/tests/lib.test.ts",
+        "import { shared } from \"../src/Lib.svelte\";\nshared();\n",
+    );
+    let shared = ["refs", "shared", "--file", component];
+    told(&shared, "other_languages", "lib.test.ts");
+}
+
+#[test]
+#[ignore = "needs the servers of tests/fixtures/language-servers"]
+fn a_constructor_is_used_by_the_name_of_its_class() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    fixture.write(
+        "packages/api/src/built.ts",
+        "export class Built {\n  constructor() {}\n}\n",
+    );
+    fixture.write(
+        USE,
+        "import { Built } from \"../../api/src/built\";\nnew Built();\n",
+    );
+    let file = "packages/api/src/built.ts";
+    let found = fixture.places(&["refs", "Built/constructor", "--file", file]);
+    assert!(found.contains(&format!("{USE}:2")), "{found:?}");
+}

@@ -145,7 +145,12 @@ impl Calls {
             part.lacks("calls_not_followed");
         }
         if let Some(uses) = uses.filter(|_| part.truncated.is_none()) {
-            unlisted(session, target, &uses, &items, &mut part);
+            let named = unlisted(session, target, &uses, &items, &mut part);
+            if !named && questions > 1 {
+                let message = "callers of callers are looked for only in the project of each: ask `scia calls` about one to compare with its uses";
+                session.warn("callers_missing", message.to_owned());
+                part.lacks("callers_missing");
+            }
         }
         let direction = if self.outgoing {
             "outgoing"
@@ -166,7 +171,7 @@ impl Calls {
         if self.outgoing || is_rust(&target.file.file) {
             return Ok(None);
         }
-        let uses = target.ask_everywhere(session, true, |backend, file, at| {
+        let uses = target.ask_everywhere(session, |backend, file, at| {
             backend.references(file, at, false, PAGE)
         });
         match uses {
@@ -226,14 +231,14 @@ impl Called {
 }
 
 /// tsserver looks for callers only in the project of the function, and does not say so. The references come from all
-/// projects, so a file that only they name may hold a caller.
+/// projects, so a file that only they name may hold a caller. Whether there is one.
 fn unlisted(
     session: &mut Session,
     target: &Occurrence,
     uses: &Everywhere,
     items: &Items,
     part: &mut Part,
-) {
+) -> bool {
     if uses.unsearched.is_some() || !uses.whole_page() {
         part.lacks(PROJECTS_NOT_SEARCHED);
     }
@@ -241,7 +246,7 @@ fn unlisted(
     files.remove(&target.file.file);
     files.retain(|file| items.items.iter().all(|item| item["file"] != **file));
     if files.is_empty() {
-        return;
+        return false;
     }
     let named = named(&files.into_iter().collect::<Vec<_>>());
     let message = format!(
@@ -249,6 +254,7 @@ fn unlisted(
     );
     session.warn("callers_missing", message);
     part.lacks("callers_missing");
+    true
 }
 
 fn spots(found: &[Called]) -> Vec<Spot> {

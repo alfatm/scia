@@ -373,7 +373,7 @@ fn rename(session: &mut Session, target: &Target, new_name: &str) -> Result<Valu
     let file = Path::new(&source.file);
     let occurrence = Occurrence::of(target)?;
     // First, because it waits for the index: before that the server knows nothing to rename.
-    let references = occurrence.ask_everywhere(session, true, |backend, file, at| {
+    let references = occurrence.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, true, MAX_REFERENCES)
     })?;
     if let Some(unsearched) = &references.unsearched {
