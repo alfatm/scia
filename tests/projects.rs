@@ -653,6 +653,11 @@ fn a_workspace_that_was_moved_or_deleted_is_not_found() {
     fixture.answers_from_its_own_files(&alpha);
     assert_eq!(fixture.owners_of(&old).len(), 1);
     assert_eq!(fixture.owners_of(&alpha.root).len(), 1);
+    // Nor does it answer for another project that is put where the first one was.
+    let mut later = fixture.repository("later", 3);
+    std::fs::rename(&later.root, &old).unwrap();
+    later.root = old;
+    fixture.answers_from_its_own_files(&later);
 
     // An agent may stand in a worktree that is removed under it.
     let mut inside = Command::new("sh");
