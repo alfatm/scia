@@ -674,6 +674,24 @@ impl Other {
     assert_eq!(known["meta"]["warnings"], json!([]));
 }
 
+/// What was not searched may hold a use, so the list proves less, and a rename would guess.
+#[test]
+fn sources_that_cannot_be_searched_are_no_proof() {
+    let fixture = Fixture::cold_with(|workspace| {
+        std::os::unix::fs::symlink("circle.rs", workspace.join("src/circle.rs")).unwrap();
+    });
+    let refs = fixture.scia(&["refs", "UserService/create"]).ok();
+    let warning = &refs["meta"]["warnings"][0];
+    assert_eq!(warning["code"], "uses_not_searched");
+    assert!(warning["message"].as_str().unwrap().contains("circle.rs"));
+    let rename = ["rename", "UserService/create", "enrol"];
+    let error = fixture.scia(&rename).refused(4, "incomplete_references");
+    assert!(error["message"].as_str().unwrap().contains("circle.rs"));
+    fixture
+        .scia(&[&rename[..], &["--mentions-checked"]].concat())
+        .ok();
+}
+
 #[test]
 fn two_definitions_that_only_a_locator_tells_apart_can_both_be_named() {
     let fixture = Fixture::cold_with(|workspace| {

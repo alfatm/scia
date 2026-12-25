@@ -14,7 +14,7 @@ work. `--format compact` gives short lines for reading; without it a command giv
 scia inspect UserService/create --source --refs 50 --format compact   # the definition, and each use with its line
 scia refs UserService/create --limit 1000 --format compact            # every use with its line
 scia refs UserService/create --group-by symbol --format compact       # also the innermost function around each use
-scia refs UserService/create --count --format compact                 # how many uses each file has; 0: unused
+scia refs UserService/create --count --format compact                 # how many uses each file has; 0: the server knows of none
 scia calls UserService/create --depth 2 --format compact              # who calls it; --outgoing: what it calls
 scia find create --kind method --format compact                       # symbols by a part of the name
 scia outline src/service.rs --format compact                          # the symbols of a file
@@ -36,7 +36,7 @@ starts the server and waits for its index.
 | Use scia for | Use something else for |
 |---|---|
 | the uses of a symbol, without lookalikes | text, messages, comments, documentation, configuration: `rg` |
-| methods with the same name on different types | code behind an inactive `cfg`: `rg` |
+| methods with the same name on different types | names in strings, such as `#[serde(default = "name")]`: `rg` |
 | the implementations of a trait or interface | a file you need whole: read it |
 | one definition out of a large file | a few characters, or a line you already know: an ordinary edit |
 | a rename across files | a changed signature: edit the definition, and the compiler lists the calls to change |
@@ -50,18 +50,25 @@ starts the server and waits for its index.
 - One `inspect` answers what `find`, `read` and `refs` answer in three commands.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
 - The lines come with the uses: there is no need to open the files for them, nor to count them with a script.
-- Do not check a list with `rg`: what may be missing is told in the first lines, those with `!`. `macro_bodies` names the
-  lines in macro bodies that may use it. Untold is what the build leaves out or makes: code behind an inactive `cfg`, doctests, `quote!`;
-  and in a macro body a type that another file gives another name.
 - Look at the preview you were given and apply it; `scia preview show` only repeats it, for a rename with the lines around.
-- After an `apply` run the project's formatter and build once, and after a rename, in the same command, `rg -w OLD_NAME` for
-  comments, documentation and strings: the build finds the rest.
+- After an `apply` run the project's formatter and build once, and after a rename, in the same command, `rg -w OLD_NAME`: for
+  comments and strings, and for uses that this build leaves out.
+
+## What a list may lack
+
+- The first lines, those with `!`, tell what may be missing. `unresolved_uses` shows, for Rust, the lines where the name stands and the
+  server does not know what it is: inactive `cfg` and features, macro bodies, `quote!`, doctests, files of no crate. None is
+  in the list or the count. Read each: it is a use when it means this symbol.
+- To read or explain code the list with these lines is enough.
+- **Before you call something unused, delete it, or change its name or parameters**, run `rg -w NAME` too and account for each
+  line that is not in the list. A use the list lacks may break only another platform, feature or doctest, so your own build
+  passing does not prove that there is none. Say which uses you found that way.
 
 ## Exit codes
 
 | Code | Meaning | Next |
 |---|---|---|
-| 0 | answered | look at the lines with `!` before you trust an empty or short list |
+| 0 | answered | read the lines with `!`: with them an empty list does not mean unused |
 | 2 | wrong input | correct the command; `scia schema COMMAND` tells its arguments |
 | 3 | no such symbol, or several | take a candidate from the answer, add `--file` or the type |
 | 4 | the server cannot answer, or not yet | retry when `error.retry` is `safe`, else `scia doctor --start --format compact` |

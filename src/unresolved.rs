@@ -21,7 +21,7 @@ const SHOWN: usize = 20;
 pub struct Unresolved {
     pub lines: Vec<Line>,
     /// Why there may be more.
-    cut: Option<String>,
+    pub cut: Option<String>,
 }
 
 pub struct Line {

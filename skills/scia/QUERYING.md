@@ -60,7 +60,7 @@ The uses of a trait's method include the calls through the trait; those of one i
 
 `calls` follows functions only, level by level: `depth` is the distance, `via` the function in between, `callLines` the
 lines of the calls. `--outgoing` turns it round; what is `external` is named and not followed. A function that is only
-named, as in `map(create)`, counts as called, and a call in a macro's body may be missing. A call outside any
+named, as in `map(create)`, counts as called. A call the server does not know, as in a macro's body, is under `unresolved_uses`. A call outside any
 function, as in a `const` or a type, is not listed: before you change or delete something, ask `refs` for its uses.
 
 ## Check it
@@ -94,13 +94,15 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word. F
 | `project_not_loaded` | the server could not load the project, so "nothing found" means nothing; the message says what to repair |
 | `project_partly_loaded` | the server loaded it, but complains: uses in macros or of dependencies may be missing. Check with `rg` |
 | `other_languages`, `other_projects` | the server cannot look into the named files, for example components: `rg` there |
-| `macro_bodies` | the name stands on these lines of macro bodies too, and the server does not say whose it is: look at them. Not told: a name that a macro puts together, and a type that another file gives another name |
+| `unresolved_uses` | Rust: the name stands on these lines too, and the server does not know what it is there: inactive `cfg` and features, macro bodies, `quote!`, doctests, files of no crate. They are not in the list or its count: look at each. Lines with the name of a type nearby come first. Not told: names in strings, and a name that a macro puts together |
+| `uses_not_searched` | there are more such places than were looked into, or the time ran out: `rg -w NAME` |
 | `definition_unknown` | no use was found, but the server does not know the definition either: its file is in no loaded project, or the code is switched off. It says nothing about uses: `rg` |
 | `callers_missing` | `calls` covers one TypeScript project; `refs` has the uses in the others |
 | `projects_not_searched`, `server_not_searched`, `text_search_failed` | only a part of the projects or languages was searched: give `--file` |
 | `capability_unavailable` | this server cannot do it; `scia doctor --start` lists what it can |
 
-An empty list with `partial` is not "nothing found". When it matters, for example before a deletion, check with `rg` too.
+An empty list with `partial`, or with lines under `unresolved_uses`, is not "unused". Before a deletion, or a changed name or
+parameter, run `rg -w NAME` too and account for each line that is not in the list.
 
 The server may not notice a file that you wrote or changed yourself and that scia has not opened yet, above all below
 `/tmp`: `scia outline FILE` shows it to the server.

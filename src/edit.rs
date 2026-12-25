@@ -347,13 +347,13 @@ fn rename_target(
 
 fn rename_scope(target: &Target) -> Warning {
     let missed = if target.file.file.ends_with(".rs") {
-        "code in macro bodies, behind an inactive cfg, in doc links and doctests, in strings, or in a file or target added since it started"
+        "what stands in doc links and strings, in a file or target added since it started, or on lines it does not know, as behind an inactive cfg"
     } else {
         "strings, comments, untyped code, or a file of no project"
     };
     let name = target.symbol.name();
     let message = format!(
-        "the server renames only what it has loaded: not {missed}; after the apply build the project, and look once with `rg -w {name}` for the rest"
+        "the server renames only the uses it knows: not {missed}; after the apply build the project, and look once with `rg -w {name}` for the rest"
     );
     Warning {
         code: "rename_scope",
@@ -455,7 +455,7 @@ fn rename(
 /// Refuses when the name stands where the server does not look, or does not know what it means: the rename would leave a
 /// use there as it is.
 fn not_mentioned(
-    session: &mut Session,
+    session: &Session,
     target: &Target,
     others: &[String],
     unresolved: &Unresolved,
@@ -471,15 +471,20 @@ fn not_mentioned(
         mentions.add(file, &text, target.symbol.name(), None);
     }
     if mentions.total == 0 {
-        // Only what was not searched is left to be told.
-        unresolved.warn(session, target.symbol.name());
-        return Ok(());
+        let unsearched = |cut: &String| {
+            let message = "after you have looked with `rg -w`, --mentions-checked goes on";
+            Err(incomplete(&format!("{cut}; {message}")))
+        };
+        return unresolved.cut.as_ref().map_or(Ok(()), unsearched);
     }
     let mut message = format!(
         "the server does not know what {} is on {} lines, and the rename would leave them as they are; look at each, run the same command again with --mentions-checked, and after the apply change those that are uses by hand",
         target.symbol.name(),
         mentions.total
     );
+    if let Some(cut) = &unresolved.cut {
+        message.push_str(&format!(". That may not be all: {cut}"));
+    }
     let components = others.iter().any(|file| has_extension(file, &COMPONENTS));
     if components && has_extension(&target.file.file, &SCRIPTS) {
         message.push_str(
