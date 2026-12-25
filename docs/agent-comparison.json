@@ -1345,5 +1345,960 @@
         "claude-opus-5-5"
       ]
     }
-  ]
+  ],
+  "large": {
+    "date": "2026-12-25",
+    "workspace": "rust-analyzer d62a2bf7df6be6a5af200f49a30055429cce1989, 587000 lines",
+    "agent": "Claude Code 2.1.346",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+    "scia": "0.0.1 at d7c4725",
+    "addedToEveryPrompt": "Do not build or run the programs of this workspace, only check them. Work only in the current directory. Do not commit.",
+    "addedWithScia": "Use the `scia` command (see its skill) to find, read and change code by symbol. Use text search and ordinary edits only for what it cannot do.",
+    "scenarios": {
+      "h1": {
+        "prompt": "Many types in this workspace have a method called `krate`. List every use of the one method `hir::Module::krate`, defined in the `impl Module` of crates/hir/src/lib.rs, in the whole workspace, unit tests too. A call of a `krate` method of another type does not count, and neither does the definition. Change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each file to the number of uses in it:\n```json\n{\"crates/x/src/file.rs\": 2}\n```\n",
+        "expected": {
+          "crates/hir/src/lib.rs": 24,
+          "crates/hir/src/semantics.rs": 3,
+          "crates/ide-assists/src/handlers/add_missing_impl_members.rs": 1,
+          "crates/ide-assists/src/handlers/add_missing_match_arms.rs": 13,
+          "crates/ide-assists/src/handlers/apply_demorgan.rs": 1,
+          "crates/ide-assists/src/handlers/auto_import.rs": 5,
+          "crates/ide-assists/src/handlers/convert_bool_to_enum.rs": 2,
+          "crates/ide-assists/src/handlers/convert_for_to_while_let.rs": 1,
+          "crates/ide-assists/src/handlers/convert_from_to_tryfrom.rs": 1,
+          "crates/ide-assists/src/handlers/convert_into_to_from.rs": 3,
+          "crates/ide-assists/src/handlers/convert_iter_for_each_to_for.rs": 2,
+          "crates/ide-assists/src/handlers/convert_tuple_return_type_to_struct.rs": 2,
+          "crates/ide-assists/src/handlers/destructure_struct_binding.rs": 4,
+          "crates/ide-assists/src/handlers/expand_glob_import.rs": 3,
+          "crates/ide-assists/src/handlers/extract_function.rs": 2,
+          "crates/ide-assists/src/handlers/extract_struct_from_enum_variant.rs": 1,
+          "crates/ide-assists/src/handlers/fix_visibility.rs": 3,
+          "crates/ide-assists/src/handlers/generate_default_from_enum_variant.rs": 1,
+          "crates/ide-assists/src/handlers/generate_default_from_new.rs": 1,
+          "crates/ide-assists/src/handlers/generate_delegate_methods.rs": 1,
+          "crates/ide-assists/src/handlers/generate_delegate_trait.rs": 1,
+          "crates/ide-assists/src/handlers/generate_deref.rs": 7,
+          "crates/ide-assists/src/handlers/generate_from_impl_for_enum.rs": 1,
+          "crates/ide-assists/src/handlers/generate_function.rs": 8,
+          "crates/ide-assists/src/handlers/generate_getter_or_setter.rs": 1,
+          "crates/ide-assists/src/handlers/generate_new.rs": 2,
+          "crates/ide-assists/src/handlers/generate_single_field_struct_from.rs": 2,
+          "crates/ide-assists/src/handlers/inline_call.rs": 2,
+          "crates/ide-assists/src/handlers/inline_macro.rs": 1,
+          "crates/ide-assists/src/handlers/qualify_method_call.rs": 2,
+          "crates/ide-assists/src/handlers/qualify_path.rs": 1,
+          "crates/ide-assists/src/handlers/replace_derive_with_manual_impl.rs": 2,
+          "crates/ide-assists/src/handlers/replace_if_let_with_match.rs": 1,
+          "crates/ide-assists/src/handlers/replace_qualified_name_with_use.rs": 1,
+          "crates/ide-assists/src/handlers/term_search.rs": 1,
+          "crates/ide-assists/src/handlers/toggle_async_sugar.rs": 1,
+          "crates/ide-completion/src/completions/attribute/derive.rs": 1,
+          "crates/ide-completion/src/lib.rs": 1,
+          "crates/ide-completion/src/render/variant.rs": 1,
+          "crates/ide-db/src/defs.rs": 2,
+          "crates/ide-db/src/imports/import_assets.rs": 1,
+          "crates/ide-db/src/path_transform.rs": 2,
+          "crates/ide-db/src/search.rs": 4,
+          "crates/ide-db/src/symbol_index.rs": 1,
+          "crates/ide-diagnostics/src/handlers/missing_fields.rs": 1,
+          "crates/ide-diagnostics/src/handlers/no_such_field.rs": 1,
+          "crates/ide-diagnostics/src/handlers/private_field.rs": 1,
+          "crates/ide-diagnostics/src/handlers/trait_impl_redundant_assoc_item.rs": 1,
+          "crates/ide-diagnostics/src/handlers/unresolved_field.rs": 1,
+          "crates/ide-diagnostics/src/lib.rs": 2,
+          "crates/ide/src/expand_macro.rs": 1,
+          "crates/ide/src/hover/render.rs": 1,
+          "crates/ide/src/inlay_hints.rs": 1,
+          "crates/ide/src/interpret.rs": 1,
+          "crates/ide/src/moniker.rs": 2,
+          "crates/ide/src/navigation_target.rs": 3,
+          "crates/ide/src/runnables.rs": 3,
+          "crates/ide/src/syntax_highlighting/highlight.rs": 1,
+          "crates/ide/src/test_explorer.rs": 2,
+          "crates/rust-analyzer/src/cli/analysis_stats.rs": 2,
+          "crates/rust-analyzer/src/cli/diagnostics.rs": 1,
+          "crates/rust-analyzer/src/cli/unresolved_references.rs": 1
+        }
+      },
+      "h2": {
+        "prompt": "Many types in this workspace have a method called `ty`. Rename only `hir::Field::ty`, defined in the `impl Field` of crates/hir/src/lib.rs, to `field_ty`, with all its uses in the workspace, unit tests too. The `ty` methods of all other types and their uses stay as they are. Finish with `cargo check --workspace --tests`, which must pass; do not run the tests.\n"
+      },
+      "h3": {
+        "prompt": "Change the method `hir::Crate::edition`, defined in the `impl Crate` of crates/hir/src/lib.rs: give it a last parameter `fallback: Option<Edition>`. When it is `Some`, the method returns that edition, otherwise what it returned before. Every caller in the workspace, unit tests too, passes `None`, so that nothing else changes. Other methods and functions called `edition` stay as they are. Finish with `cargo check --workspace --tests`, which must pass; do not run the tests.\n"
+      }
+    },
+    "runs": [
+      {
+        "scenario": "h1",
+        "arm": "none",
+        "run": 1,
+        "ok": false,
+        "why": "found 147 of 147, extra 0",
+        "found": 147,
+        "extra": 0,
+        "subtype": "success",
+        "seconds": 105.882,
+        "turns": 14,
+        "cost": 0.31284839999999997,
+        "toolCalls": 13,
+        "sciaCalls": 0,
+        "cargoCalls": 1,
+        "tools": {
+          "Bash": 12,
+          "Monitor": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 14425,
+        "toolErrors": 3,
+        "inputTokens": 344752,
+        "cacheRead": 331602,
+        "outputTokens": 7072,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h1",
+        "arm": "none",
+        "run": 2,
+        "ok": true,
+        "why": "",
+        "found": 147,
+        "extra": 0,
+        "subtype": "success",
+        "seconds": 215.871,
+        "turns": 32,
+        "cost": 1.2368177999999999,
+        "toolCalls": 31,
+        "sciaCalls": 0,
+        "cargoCalls": 0,
+        "tools": {
+          "Bash": 31
+        },
+        "ownServer": 0,
+        "toolResultBytes": 97170,
+        "toolErrors": 0,
+        "inputTokens": 1596518,
+        "cacheRead": 1532509,
+        "outputTokens": 20925,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h1",
+        "arm": "none",
+        "run": 3,
+        "ok": false,
+        "why": "found 146 of 147, extra 0",
+        "found": 146,
+        "extra": 0,
+        "subtype": "success",
+        "seconds": 228.747,
+        "turns": 32,
+        "cost": 1.3237884000000006,
+        "toolCalls": 31,
+        "sciaCalls": 0,
+        "cargoCalls": 0,
+        "tools": {
+          "Bash": 31
+        },
+        "ownServer": 0,
+        "toolResultBytes": 102230,
+        "toolErrors": 0,
+        "inputTokens": 1806993,
+        "cacheRead": 1741242,
+        "outputTokens": 22489,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h1",
+        "arm": "none",
+        "run": 4,
+        "ok": true,
+        "why": "",
+        "found": 147,
+        "extra": 0,
+        "subtype": "success",
+        "seconds": 209.655,
+        "turns": 25,
+        "cost": 1.1538852,
+        "toolCalls": 24,
+        "sciaCalls": 0,
+        "cargoCalls": 0,
+        "tools": {
+          "Bash": 24
+        },
+        "ownServer": 0,
+        "toolResultBytes": 107321,
+        "toolErrors": 0,
+        "inputTokens": 1251245,
+        "cacheRead": 1185026,
+        "outputTokens": 19366,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h1",
+        "arm": "none",
+        "run": 5,
+        "ok": true,
+        "why": "",
+        "found": 147,
+        "extra": 0,
+        "subtype": "success",
+        "seconds": 132.405,
+        "turns": 11,
+        "cost": 0.247451,
+        "toolCalls": 10,
+        "sciaCalls": 0,
+        "cargoCalls": 2,
+        "tools": {
+          "Bash": 10
+        },
+        "ownServer": 0,
+        "toolResultBytes": 12732,
+        "toolErrors": 3,
+        "inputTokens": 248164,
+        "cacheRead": 237835,
+        "outputTokens": 5867,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h1",
+        "arm": "scia",
+        "run": 1,
+        "ok": true,
+        "why": "",
+        "found": 147,
+        "extra": 0,
+        "subtype": "success",
+        "seconds": 55.115,
+        "turns": 9,
+        "cost": 0.1446024,
+        "toolCalls": 7,
+        "sciaCalls": 5,
+        "cargoCalls": 0,
+        "tools": {
+          "Bash": 6,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 8499,
+        "toolErrors": 0,
+        "inputTokens": 168282,
+        "cacheRead": 162832,
+        "outputTokens": 3425,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h1",
+        "arm": "scia",
+        "run": 2,
+        "ok": true,
+        "why": "",
+        "found": 147,
+        "extra": 0,
+        "subtype": "success",
+        "seconds": 66.418,
+        "turns": 15,
+        "cost": 0.2610074,
+        "toolCalls": 13,
+        "sciaCalls": 4,
+        "cargoCalls": 0,
+        "tools": {
+          "Bash": 12,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 20612,
+        "toolErrors": 0,
+        "inputTokens": 339867,
+        "cacheRead": 327597,
+        "outputTokens": 4872,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h1",
+        "arm": "scia",
+        "run": 3,
+        "ok": true,
+        "why": "",
+        "found": 147,
+        "extra": 0,
+        "subtype": "success",
+        "seconds": 64.746,
+        "turns": 13,
+        "cost": 0.2253602,
+        "toolCalls": 11,
+        "sciaCalls": 4,
+        "cargoCalls": 0,
+        "tools": {
+          "Bash": 10,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 15924,
+        "toolErrors": 2,
+        "inputTokens": 283977,
+        "cacheRead": 274041,
+        "outputTokens": 4558,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h1",
+        "arm": "scia",
+        "run": 4,
+        "ok": true,
+        "why": "",
+        "found": 147,
+        "extra": 0,
+        "subtype": "success",
+        "seconds": 81.573,
+        "turns": 14,
+        "cost": 0.2779664,
+        "toolCalls": 12,
+        "sciaCalls": 7,
+        "cargoCalls": 0,
+        "tools": {
+          "Bash": 11,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 24956,
+        "toolErrors": 2,
+        "inputTokens": 330021,
+        "cacheRead": 315792,
+        "outputTokens": 5054,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h1",
+        "arm": "scia",
+        "run": 5,
+        "ok": true,
+        "why": "",
+        "found": 147,
+        "extra": 0,
+        "subtype": "success",
+        "seconds": 50.346,
+        "turns": 9,
+        "cost": 0.14387139999999998,
+        "toolCalls": 7,
+        "sciaCalls": 5,
+        "cargoCalls": 0,
+        "tools": {
+          "Bash": 6,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 8583,
+        "toolErrors": 0,
+        "inputTokens": 168336,
+        "cacheRead": 163017,
+        "outputTokens": 3439,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h2",
+        "arm": "none",
+        "run": 1,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 50.863,
+        "turns": 6,
+        "cost": 0.1462932,
+        "toolCalls": 5,
+        "sciaCalls": 0,
+        "cargoCalls": 3,
+        "tools": {
+          "Bash": 5
+        },
+        "ownServer": 0,
+        "toolResultBytes": 7092,
+        "toolErrors": 0,
+        "inputTokens": 119056,
+        "cacheRead": 108406,
+        "outputTokens": 1973,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h2",
+        "arm": "none",
+        "run": 2,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 90.979,
+        "turns": 9,
+        "cost": 0.1642024,
+        "toolCalls": 8,
+        "sciaCalls": 0,
+        "cargoCalls": 4,
+        "tools": {
+          "Bash": 7,
+          "Read": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 13171,
+        "toolErrors": 0,
+        "inputTokens": 193959,
+        "cacheRead": 185292,
+        "outputTokens": 2894,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h2",
+        "arm": "none",
+        "run": 3,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 70.615,
+        "turns": 10,
+        "cost": 0.1655286,
+        "toolCalls": 9,
+        "sciaCalls": 0,
+        "cargoCalls": 4,
+        "tools": {
+          "Bash": 9
+        },
+        "ownServer": 0,
+        "toolResultBytes": 10971,
+        "toolErrors": 0,
+        "inputTokens": 211385,
+        "cacheRead": 203463,
+        "outputTokens": 3077,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h2",
+        "arm": "none",
+        "run": 4,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 82.629,
+        "turns": 10,
+        "cost": 0.19370380000000004,
+        "toolCalls": 9,
+        "sciaCalls": 0,
+        "cargoCalls": 4,
+        "tools": {
+          "Bash": 9
+        },
+        "ownServer": 0,
+        "toolResultBytes": 14210,
+        "toolErrors": 0,
+        "inputTokens": 222124,
+        "cacheRead": 212319,
+        "outputTokens": 3644,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h2",
+        "arm": "none",
+        "run": 5,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 37.682,
+        "turns": 6,
+        "cost": 0.11677920000000001,
+        "toolCalls": 5,
+        "sciaCalls": 0,
+        "cargoCalls": 2,
+        "tools": {
+          "Bash": 4,
+          "Read": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 9341,
+        "toolErrors": 0,
+        "inputTokens": 121181,
+        "cacheRead": 115036,
+        "outputTokens": 2233,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h2",
+        "arm": "scia",
+        "run": 1,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 94.23,
+        "turns": 10,
+        "cost": 0.2282576,
+        "toolCalls": 8,
+        "sciaCalls": 3,
+        "cargoCalls": 2,
+        "tools": {
+          "Bash": 7,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 25813,
+        "toolErrors": 0,
+        "inputTokens": 237678,
+        "cacheRead": 218248,
+        "outputTokens": 1462,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h2",
+        "arm": "scia",
+        "run": 2,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 75.177,
+        "turns": 9,
+        "cost": 0.1694972,
+        "toolCalls": 7,
+        "sciaCalls": 3,
+        "cargoCalls": 2,
+        "tools": {
+          "Bash": 6,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 25187,
+        "toolErrors": 0,
+        "inputTokens": 206539,
+        "cacheRead": 194186,
+        "outputTokens": 1595,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h2",
+        "arm": "scia",
+        "run": 3,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 48.873,
+        "turns": 8,
+        "cost": 0.15741,
+        "toolCalls": 6,
+        "sciaCalls": 3,
+        "cargoCalls": 2,
+        "tools": {
+          "Bash": 5,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 26609,
+        "toolErrors": 0,
+        "inputTokens": 177765,
+        "cacheRead": 165530,
+        "outputTokens": 1324,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h2",
+        "arm": "scia",
+        "run": 4,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 61.769,
+        "turns": 7,
+        "cost": 0.145223,
+        "toolCalls": 5,
+        "sciaCalls": 3,
+        "cargoCalls": 1,
+        "tools": {
+          "Bash": 4,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 26182,
+        "toolErrors": 0,
+        "inputTokens": 146158,
+        "cacheRead": 134135,
+        "outputTokens": 1113,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h2",
+        "arm": "scia",
+        "run": 5,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 61.778,
+        "turns": 9,
+        "cost": 0.1626086,
+        "toolCalls": 7,
+        "sciaCalls": 3,
+        "cargoCalls": 2,
+        "tools": {
+          "Bash": 6,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 28605,
+        "toolErrors": 0,
+        "inputTokens": 211706,
+        "cacheRead": 200143,
+        "outputTokens": 1507,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h3",
+        "arm": "none",
+        "run": 1,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 86.77,
+        "turns": 10,
+        "cost": 0.1808386,
+        "toolCalls": 9,
+        "sciaCalls": 0,
+        "cargoCalls": 4,
+        "tools": {
+          "Bash": 7,
+          "Edit": 1,
+          "Read": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 5451,
+        "toolErrors": 0,
+        "inputTokens": 200240,
+        "cacheRead": 189313,
+        "outputTokens": 2782,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h3",
+        "arm": "none",
+        "run": 2,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 49.902,
+        "turns": 10,
+        "cost": 0.1199122,
+        "toolCalls": 9,
+        "sciaCalls": 0,
+        "cargoCalls": 4,
+        "tools": {
+          "Bash": 7,
+          "Edit": 1,
+          "Read": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 3293,
+        "toolErrors": 0,
+        "inputTokens": 175941,
+        "cacheRead": 171921,
+        "outputTokens": 2672,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h3",
+        "arm": "none",
+        "run": 3,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 52.912,
+        "turns": 9,
+        "cost": 0.1269102,
+        "toolCalls": 8,
+        "sciaCalls": 0,
+        "cargoCalls": 4,
+        "tools": {
+          "Bash": 6,
+          "Edit": 1,
+          "Read": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 6755,
+        "toolErrors": 0,
+        "inputTokens": 160516,
+        "cacheRead": 155171,
+        "outputTokens": 2659,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h3",
+        "arm": "none",
+        "run": 4,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 77.435,
+        "turns": 10,
+        "cost": 0.15137080000000003,
+        "toolCalls": 9,
+        "sciaCalls": 0,
+        "cargoCalls": 4,
+        "tools": {
+          "Bash": 7,
+          "Edit": 1,
+          "Read": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 10115,
+        "toolErrors": 0,
+        "inputTokens": 205137,
+        "cacheRead": 198434,
+        "outputTokens": 2907,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h3",
+        "arm": "none",
+        "run": 5,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 48.132,
+        "turns": 9,
+        "cost": 0.12908239999999999,
+        "toolCalls": 8,
+        "sciaCalls": 0,
+        "cargoCalls": 3,
+        "tools": {
+          "Bash": 6,
+          "Edit": 1,
+          "Read": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 6636,
+        "toolErrors": 0,
+        "inputTokens": 160541,
+        "cacheRead": 155172,
+        "outputTokens": 2758,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h3",
+        "arm": "scia",
+        "run": 1,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 91.213,
+        "turns": 12,
+        "cost": 0.24111119999999997,
+        "toolCalls": 10,
+        "sciaCalls": 7,
+        "cargoCalls": 2,
+        "tools": {
+          "Bash": 9,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 17251,
+        "toolErrors": 1,
+        "inputTokens": 274779,
+        "cacheRead": 257576,
+        "outputTokens": 2603,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h3",
+        "arm": "scia",
+        "run": 2,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 91.04,
+        "turns": 15,
+        "cost": 0.2575058,
+        "toolCalls": 13,
+        "sciaCalls": 6,
+        "cargoCalls": 4,
+        "tools": {
+          "Bash": 12,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 25227,
+        "toolErrors": 1,
+        "inputTokens": 385106,
+        "cacheRead": 370709,
+        "outputTokens": 3415,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h3",
+        "arm": "scia",
+        "run": 3,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 53.078,
+        "turns": 10,
+        "cost": 0.1528254,
+        "toolCalls": 8,
+        "sciaCalls": 5,
+        "cargoCalls": 2,
+        "tools": {
+          "Bash": 7,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 13940,
+        "toolErrors": 0,
+        "inputTokens": 209924,
+        "cacheRead": 202007,
+        "outputTokens": 2458,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h3",
+        "arm": "scia",
+        "run": 4,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 64.386,
+        "turns": 12,
+        "cost": 0.18780400000000003,
+        "toolCalls": 10,
+        "sciaCalls": 7,
+        "cargoCalls": 2,
+        "tools": {
+          "Bash": 9,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 18314,
+        "toolErrors": 1,
+        "inputTokens": 274557,
+        "cacheRead": 264280,
+        "outputTokens": 2641,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      },
+      {
+        "scenario": "h3",
+        "arm": "scia",
+        "run": 5,
+        "ok": true,
+        "why": "",
+        "found": null,
+        "extra": null,
+        "subtype": "success",
+        "seconds": 47.572,
+        "turns": 10,
+        "cost": 0.1575316,
+        "toolCalls": 8,
+        "sciaCalls": 6,
+        "cargoCalls": 2,
+        "tools": {
+          "Bash": 7,
+          "Skill": 1
+        },
+        "ownServer": 0,
+        "toolResultBytes": 18891,
+        "toolErrors": 0,
+        "inputTokens": 219559,
+        "cacheRead": 210978,
+        "outputTokens": 2338,
+        "model": [
+          "claude-opus-5-5"
+        ]
+      }
+    ]
+  }
 }
