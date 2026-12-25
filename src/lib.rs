@@ -8,6 +8,7 @@
 // A failure is built at most once per command, on its way out.
 #![allow(clippy::result_large_err)]
 
+pub mod actions;
 pub mod backend;
 pub mod calls;
 pub mod cli;

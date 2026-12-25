@@ -558,6 +558,60 @@
         }
       ]
     },
+    "actions": {
+      "type": "object",
+      "properties": {
+        "file": {"type": "string"},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {"type": "string", "description": "what `scia act` takes"},
+              "kind": {"type": "string", "description": "a path such as quickfix or refactor.extract"},
+              "preferred": {"const": true, "description": "the server calls it the usual choice"},
+              "unavailable": {"type": "string", "description": "why `scia act` refuses it"}
+            },
+            "required": ["title"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["file", "items"],
+      "additionalProperties": false
+    },
+    "act": {
+      "description": "A new preview, or word that the edit changes nothing",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "previewId": {"type": "string"},
+            "expiresAt": {"type": "string"},
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"file": {"type": "string"}, "edits": {"type": "integer", "minimum": 0}},
+                "required": ["file", "edits"],
+                "additionalProperties": false
+              }
+            },
+            "diff": {"type": "string"},
+            "diffTruncated": {"const": true},
+            "filesTruncated": {"const": true}
+          },
+          "required": ["previewId", "expiresAt", "files", "diff"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"unchanged": {"const": true}},
+          "required": ["unchanged"],
+          "additionalProperties": false
+        }
+      ]
+    },
     "rename": {
       "description": "A new preview, or word that the edit changes nothing",
       "anyOf": [

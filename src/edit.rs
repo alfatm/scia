@@ -10,6 +10,7 @@ use std::path::Path;
 use lspctl::{Evidence, ExpectedTarget, SourcePosition};
 use serde_json::{Value, json};
 
+use crate::actions;
 use crate::backend::{Answer, Gap, Session, SourceFile};
 use crate::cli::{Command, EditArgs, PreviewCommand, ReceiptCommand, TextArgs};
 use crate::delete::delete;
@@ -44,6 +45,11 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
             completeness = Completeness::Unknown;
             warnings.push(rename_scope(target.symbol.name()));
             rename(session, &target, names.last().map_or("", String::as_str))?
+        }
+        Command::Act { title, place } => {
+            let (preview, warning) = actions::choose(session, title, place)?;
+            warnings.extend(warning);
+            preview
         }
         Command::Delete {
             target,

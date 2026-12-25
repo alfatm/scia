@@ -18,7 +18,7 @@ use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
 };
 use crate::text::PositionEncoding;
-use crate::{doctor, edit, schema, skill, workspaces};
+use crate::{actions, doctor, edit, schema, skill, workspaces};
 
 /// The `result` and the `meta`.
 pub type Answer = Result<(Value, Meta), Failure>;
@@ -184,7 +184,9 @@ fn answer(session: &mut Session, command: &Command) -> Answer {
             });
             Ok(inspect(session, target, *source, refs, *diagnostics))
         }
-        Command::Replace(_)
+        Command::Actions { place } => Ok(actions::list(session, place)?.answer(session)),
+        Command::Act { .. }
+        | Command::Replace(_)
         | Command::Insert { .. }
         | Command::Rename { .. }
         | Command::Delete { .. }
@@ -209,6 +211,8 @@ fn asks_about_all_files(command: &Command) -> bool {
         | Command::Implementations { .. }
         | Command::Hover { .. }
         | Command::Diagnostics { .. }
+        | Command::Actions { .. }
+        | Command::Act { .. }
         | Command::Rename { .. }
         | Command::Delete { .. } => true,
         _ => false,

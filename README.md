@@ -48,6 +48,7 @@ $ scia replace --locator "$LOCATOR" --stdin < new.rs    # LOCATOR is result.loca
 $ scia insert --after --locator "$LOCATOR" --from-file more.rs
 $ scia rename UserService/create register
 $ scia delete never_called
+$ scia act 'Extract into function' --file src/service.rs --text '1 + 2'
 $ scia preview show prv_…
 $ scia apply prv_…
 ```
@@ -56,6 +57,8 @@ $ scia apply prv_…
 |---|---|
 | `replace`, `insert --before`, `insert --after` | need the locator, or the symbol, `--file` and `--expected-digest`; refused when the file is no longer the one that was read |
 | `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server has loaded, not macro bodies, inactive `cfg`, doc links or strings, and says so (`rename_scope`) |
+| `actions --file FILE (--text CODE \| --position L:C [--end L:C]) [--kind KIND]` | lists the fixes and refactorings the server offers for that code, such as an import, an extraction or an inlining |
+| `act TITLE`, with the same place | previews one of them. Refused when it changes other files or only runs a command of the server's (`action_refused`) |
 | `delete SYMBOL` | refused when the server knows a use (`still_used` lists them), when the name stands anywhere else in the Rust files (`still_mentioned`; `--mentions-checked` goes on after you have looked), and for what may be used out of its sight: what is `pub`, implements a trait, or has an attribute such as `#[test]` or `#[no_mangle]` (`delete_refused`). Rust only |
 | `preview show ID`, `preview discard ID` | show the diff and why it can no longer be applied; drop it |
 | `apply ID [--diagnostics]` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing; `--diagnostics` tells which ones the change added to and removed from the files it wrote |

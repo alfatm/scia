@@ -1577,6 +1577,86 @@ pub(crate) fn shared() {}
 }
 
 #[test]
+fn an_offer_of_the_server_becomes_a_preview() {
+    let fixture = Fixture::start_with(|workspace| {
+        let own = "// 🦀\nfn total() -> usize {\n    let words: HashMap<u8, u8> = HashMap::new();\n    let sum = 1 + 2;\n    sum + words.len()\n}\n";
+        std::fs::write(workspace.join("src/own.rs"), own).unwrap();
+        let lib = workspace.join("src/lib.rs");
+        let text = std::fs::read_to_string(&lib).unwrap();
+        std::fs::write(lib, format!("{text}mod own;\n")).unwrap();
+    });
+    let own = "src/own.rs";
+    let actions = |place: &[&str]| {
+        let all = [&["actions", "--file", own], place].concat();
+        let answer = fixture.scia(&all).ok();
+        assert_eq!(answer["meta"]["completeness"], "complete", "{answer}");
+        answer["result"]["items"].as_array().unwrap().clone()
+    };
+    let titles = |items: &[Value]| -> Vec<String> {
+        let title = |item: &Value| item["title"].as_str().unwrap().to_owned();
+        items.iter().map(title).collect()
+    };
+    let act = |title: &str, place: &[&str]| {
+        fixture.scia(&[&["act", title, "--file", own], place].concat())
+    };
+
+    // The place of the diagnostic, as `diagnostics` gives it.
+    let import = "Import `std::collections::HashMap`";
+    let fixes = actions(&["--position", "3:16", "--end", "3:23", "--kind", "quickfix"]);
+    assert!(titles(&fixes).contains(&import.to_owned()), "{fixes:?}");
+    assert!(fixes.iter().all(|fix| fix["kind"] == "quickfix"));
+    let before = fixture.text(own);
+    let preview = act(import, &["--position", "3:16", "--end", "3:23"]).ok();
+    assert_eq!(fixture.text(own), before);
+    fixture.apply(&preview);
+    let imported = fixture.text(own);
+    assert!(imported.contains("use std::collections::HashMap;\n"));
+    assert!(imported.ends_with(&before[before.find("fn total").unwrap()..]));
+
+    let extract = ["--text", "1 + 2", "--kind", "refactor.extract"];
+    let offers = titles(&actions(&extract));
+    assert!(
+        offers.contains(&"Extract into function".to_owned()),
+        "{offers:?}"
+    );
+    fixture.apply(&act("Extract into function", &extract).ok());
+    let extracted = fixture.text(own);
+    assert!(extracted.contains("let sum = sum();"), "{extracted}");
+    assert!(extracted.contains("fn sum() -> usize {\n    1 + 2\n}"));
+
+    let name = position(&extracted, "    let sum", "sum");
+    fixture.apply(&act("Inline variable", &["--position", &name]).ok());
+    let inlined = fixture.text(own);
+    assert!(inlined.contains("    sum() + words.len()\n"), "{inlined}");
+    fixture.cargo("check");
+}
+
+#[test]
+fn a_place_for_actions_is_one_place() {
+    let fixture = Fixture::shared();
+    let actions = |place: &[&str]| fixture.scia(&[&["actions", "--file", SERVICE], place].concat());
+    let error = actions(&["--text", "self.created += 1;"]).refused(3, "ambiguous_text");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("2 times, on the lines 9, 21;"),
+        "{message}"
+    );
+    actions(&["--text", "nowhere"]).refused(3, "text_not_found");
+    actions(&["--position", "9999:1"]).refused(2, "invalid_position");
+    actions(&["--position", "3:5", "--end", "3:4"]).refused(2, "invalid_position");
+    actions(&[]).refused(2, "invalid_arguments");
+    let act = [
+        "act",
+        "Extract into moon",
+        "--file",
+        SERVICE,
+        "--text",
+        "fn labelled(",
+    ];
+    fixture.scia(&act).refused(3, "action_not_found");
+}
+
+#[test]
 fn neighbours_in_a_windows_file_with_wide_characters_keep_their_bytes() {
     let fixture = Fixture::cold();
     let wide = "// Привет 🦀\r\nconst A: &str = \"я🦀\"; fn one() {}\r\n";

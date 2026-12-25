@@ -1,5 +1,8 @@
 //! The command line.
 
+// What clap generates for `Command` holds the arguments of all commands at once, and runs once.
+#![allow(clippy::large_unopt_stack_frames)]
+
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -93,6 +96,26 @@ pub struct PlaceArgs {
     pub position: Option<SourcePosition>,
 }
 
+/// A piece of one file.
+#[derive(Debug, Clone, Args)]
+pub struct RangeArgs {
+    /// The file the code is in
+    #[arg(long)]
+    pub file: String,
+    /// The code itself, which stands in FILE only once
+    #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub text: Option<String>,
+    /// Where the code begins, both numbers from 1, the column in characters
+    #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position)]
+    pub position: Option<SourcePosition>,
+    /// Where it ends, after its last character; without it the place is a point
+    #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position, requires = "position")]
+    pub end: Option<SourcePosition>,
+    /// Only actions of this kind and those below it: quickfix, refactor, refactor.extract, source.organizeImports, …
+    #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub kind: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum GroupBy {
     Symbol,
@@ -107,6 +130,12 @@ fn one_symbol() -> ArgGroup {
 fn one_place() -> ArgGroup {
     ArgGroup::new("target")
         .args(["symbol", "locator", "position"])
+        .required(true)
+}
+
+fn one_range() -> ArgGroup {
+    ArgGroup::new("range")
+        .args(["text", "position"])
         .required(true)
 }
 
@@ -246,6 +275,20 @@ pub enum Command {
         /// Add the diagnostics in the definition
         #[arg(long)]
         diagnostics: bool,
+    },
+    /// List what the language server offers to do with a piece of code: fixes, imports, extractions and the like
+    #[command(group = one_range())]
+    Actions {
+        #[command(flatten)]
+        place: RangeArgs,
+    },
+    /// Preview one of the offers that `scia actions` lists for the same place
+    #[command(group = one_range())]
+    Act {
+        /// The whole `title` of the action
+        title: String,
+        #[command(flatten)]
+        place: RangeArgs,
     },
     /// Preview the replacement of one whole definition; `scia apply` then writes it
     Replace(EditArgs),
@@ -436,6 +479,8 @@ impl Command {
             Self::Inspect { .. } => "inspect",
             Self::Replace(_) => "replace",
             Self::Insert { .. } => "insert",
+            Self::Actions { .. } => "actions",
+            Self::Act { .. } => "act",
             Self::Rename { .. } => "rename",
             Self::Delete { .. } => "delete",
             Self::Preview {

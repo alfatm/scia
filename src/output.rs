@@ -675,6 +675,7 @@ fn success_compact(success: &Success) -> String {
         "hover" => hover(&mut text, result),
         "diagnostics" => diagnostics(&mut text, result),
         "inspect" => inspected(&mut text, result),
+        "actions" => actions(&mut text, result),
         "doctor" => examined(&mut text, result),
         "schema" => described(&mut text, result),
         "skill install" => installed(&mut text, result),
@@ -920,6 +921,25 @@ fn calls(text: &mut String, result: &Value) {
         }
         if let Some(via) = item["via"].as_str() {
             shown.push_str(&format!("  via {via}"));
+        }
+        line(text, &shown);
+    }
+}
+
+fn actions(text: &mut String, result: &Value) {
+    let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
+    if items.is_empty() {
+        line(text, "! the server offers nothing there");
+    }
+    for item in items {
+        let field = |name: &str| item[name].as_str();
+        let kind = field("kind").unwrap_or("-");
+        let mut shown = format!("{kind}  {}", field("title").unwrap_or_default());
+        if item["preferred"] == true {
+            shown.push_str("  (preferred)");
+        }
+        if let Some(reason) = field("unavailable") {
+            shown.push_str(&format!("  ! {reason}"));
         }
         line(text, &shown);
     }

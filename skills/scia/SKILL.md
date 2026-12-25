@@ -18,6 +18,7 @@ object on stdout; `--format compact` gives short lines, and is the better choice
 | one definition out of a large file | a file you need whole |
 | a rename across files | a line you already know |
 | replacing one whole function | a few characters inside a function |
+| a missing import, an extraction, an inlining, through `scia actions` | a small change you can type |
 | deleting a function or type that nothing uses | deleting what is `pub`, or a few lines |
 
 ## First, once per workspace

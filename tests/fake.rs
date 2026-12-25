@@ -1107,6 +1107,118 @@ fn an_apply_gives_up_diagnostics_for_its_limit_but_not_its_receipt() {
     assert!(ran.stdout().contains(lines), "{}", ran.stdout());
 }
 
+const ACTIONS: &str = "textDocument/codeAction";
+const RESOLVE: &str = "codeAction/resolve";
+
+#[test]
+fn an_action_is_done_only_when_all_it_does_is_shown() {
+    let other = "src/other.rs";
+    let mut fake = Fake::new(&[(LIB, ITSELF), (other, "fn other() {}\n")]);
+    fake.capabilities["codeActionProvider"] = json!({"resolveProvider": true});
+    let edit = |file: &str| {
+        let start = json!({"line": 0, "character": 0});
+        let edit = json!({"range": {"start": start, "end": start}, "newText": "// new\n"});
+        json!({"documentChanges": [{"textDocument": {"uri": fake.uri(file), "version": null}, "edits": [edit]}]})
+    };
+    let mut both = edit(LIB);
+    both["documentChanges"]
+        .as_array_mut()
+        .unwrap()
+        .extend(edit(other)["documentChanges"].as_array().unwrap().clone());
+    let mut creates = edit(LIB);
+    creates["documentChanges"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind": "create", "uri": fake.uri("src/new.rs")}));
+    let command = json!({"title": "c", "command": "server.does"});
+    let offers = json!([
+        {"title": "ready", "kind": "quickfix", "isPreferred": true, "edit": edit(LIB)},
+        {"title": "later", "kind": "refactor.inline", "data": 1},
+        {"title": "twice", "kind": "refactor"},
+        {"title": "twice", "kind": "refactor.extract"},
+        {"title": "off", "disabled": {"reason": "not here"}},
+        {"title": "both", "edit": both},
+        {"title": "creates", "edit": creates},
+        {"title": "more", "edit": edit(LIB), "command": command},
+        command,
+    ]);
+    let mut answers = inspectable(&fake);
+    answers[ACTIONS] = json!({"result": offers});
+    answers[RESOLVE] = json!({"result": {"title": "later", "edit": edit(LIB)}});
+    fake.answers(&answers);
+
+    let place = ["--file", LIB, "--text", "itself();"];
+    let listed = fake.scia(&[&["actions"], &place[..]].concat()).ok();
+    assert_eq!(
+        listed["result"]["items"],
+        json!([
+            {"title": "ready", "kind": "quickfix", "preferred": true},
+            {"title": "later", "kind": "refactor.inline"},
+            {"title": "twice", "kind": "refactor"},
+            {"title": "twice", "kind": "refactor.extract"},
+            {"title": "off", "unavailable": "not here"},
+            {"title": "both"},
+            {"title": "creates"},
+            {"title": "more"},
+            {"title": "c", "unavailable": "it runs a command of the server's own"},
+        ])
+    );
+    // The server is told what it found wrong there, and gets its own range back.
+    let log = std::fs::read_to_string(fake.path("log")).unwrap();
+    let asked = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|request| request["method"] == ACTIONS)
+        .unwrap();
+    assert_eq!(asked["params"]["range"], range(ITSELF, "itself();"));
+    let diagnostics = &asked["params"]["context"]["diagnostics"];
+    assert_eq!(diagnostics[0]["message"], "endless");
+
+    // A server need not look at the kind.
+    let kind = ["--kind", "refactor.extract"];
+    let narrowed = fake.scia(&[&["actions"], &place[..], &kind].concat()).ok();
+    assert_eq!(narrowed["result"]["items"].as_array().unwrap().len(), 1);
+
+    let act = |title: &str| fake.scia(&[&["act", title], &place[..]].concat());
+    let error = act("both").refused(5, "action_refused");
+    assert_eq!(
+        error["data"]["files"],
+        json!([fake.path("workspace").join(other)])
+    );
+    act("off").refused(5, "action_refused");
+    act("c").refused(5, "action_refused");
+    act("twice").refused(3, "ambiguous_action");
+    act("creates").refused(5, "mutation_refused");
+    assert!(!fake.has_previews());
+
+    let previewed = act("more").ok();
+    assert_eq!(previewed["meta"]["warnings"][0]["code"], "command_not_run");
+    for title in ["ready", "later"] {
+        let preview = act(title).ok();
+        assert_eq!(
+            preview["result"]["files"],
+            json!([{"file": LIB, "edits": 1}]),
+            "{title}"
+        );
+    }
+
+    // The server answers about other bytes than those the place was found in.
+    let file = fake.path("workspace").join(LIB);
+    answers[RESOLVE]["write"] = json!({"file": file, "text": format!("\n{ITSELF}")});
+    fake.answers(&answers);
+    act("later").refused(5, "source_changed");
+    std::fs::write(&file, ITSELF).unwrap();
+
+    answers[DIAGNOSTICS] = json!({"error": {"code": -32603, "message": "broken"}});
+    fake.answers(&answers);
+    let listed = fake.scia(&[&["actions"], &place[..]].concat()).ok();
+    assert_eq!(listed["meta"]["completeness"], "partial");
+
+    answers[RESOLVE] = json!({"result": {"title": "later", "command": command}});
+    fake.answers(&answers);
+    act("later").refused(5, "action_refused");
+}
+
 /// Text of which JSON escapes nearly every character, and that is several bytes to one character elsewhere.
 fn escaped(length: usize) -> String {
     "\"\\\t\u{1}\u{7f}🚀".chars().cycle().take(length).collect()

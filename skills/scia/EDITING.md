@@ -61,6 +61,22 @@ right above it.
 
 Build after the apply.
 
+## Fixes and refactorings of the server
+
+```bash
+scia actions --file src/service.rs --position 12:16 --kind quickfix --format compact
+scia act 'Import `std::collections::HashMap`' --file src/service.rs --position 12:16
+scia act 'Extract into function' --file src/service.rs --text 'a + b * c'
+```
+
+`actions` lists what the server offers for one place, `act` previews the one with exactly that title. Use them for a
+missing import, a `match` with missing arms, an extraction or an inlining; type a small change yourself.
+
+- The place is `--text`, code that stands in the file once, for an extraction; or `--position`, for a fix the `line` and
+  `column` of its diagnostic, for an inlining the name.
+- The server picks new names itself, such as `fun_name`: rename afterwards.
+- `action_refused`: it changes other files, or runs a command inside the server. Use an ordinary edit.
+
 ## Look, then apply
 
 ```bash

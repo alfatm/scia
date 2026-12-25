@@ -76,7 +76,7 @@ impl Occurrence {
 }
 
 /// The end of a line is a position too.
-fn holds(snapshot: &Snapshot, at: SourcePosition) -> bool {
+pub fn holds(snapshot: &Snapshot, at: SourcePosition) -> bool {
     let (Ok(line), Ok(column)) = (usize::try_from(at.line), usize::try_from(at.column)) else {
         return false;
     };
@@ -693,6 +693,30 @@ fn file_diagnostics(session: &mut Session, file: &SourceFile) -> Result<Answer, 
         }
         pulled => pulled,
     }
+}
+
+/// The diagnostics that touch the range, as the server gave them.
+pub fn diagnostics_touching(
+    session: &mut Session,
+    file: &SourceFile,
+    range: &Range<usize>,
+) -> Result<Vec<Value>, Failure> {
+    let answer = file_diagnostics(session, file)?;
+    let evidence = &answer.result.evidence;
+    session.require_same_bytes(file, evidence)?;
+    let mut found = reported(&file.file, &answer.result.result)?;
+    found.retain(|(spot, _)| {
+        let whole = LspRange {
+            start: spot.name.start,
+            end: spot.end,
+        };
+        let place = file.snapshot.byte_range(whole, evidence.position_encoding);
+        place.is_some_and(|place| place.start <= range.end && range.start <= place.end)
+    });
+    Ok(found
+        .into_iter()
+        .map(|(_, diagnostic)| diagnostic)
+        .collect())
 }
 
 /// The diagnostics of one file: a pull report, or the list that was published.

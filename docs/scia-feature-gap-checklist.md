@@ -52,8 +52,8 @@
 | [ ] | G03 | **Настройка без ручного файла**: `doctor` печатает текст, записывает его человек | Serena, cclsp, agent-lsp | искать установленные серверы и предлагать готовую конфигурацию; запись и trust — только с согласия | SYS-06, WF-03 |
 | [x] | G04 | **Новые ошибки после `apply`** | agent-lsp, Claude Code | диагностика до и после в файлах правки, ответ «добавились / исчезли / неизвестно» | DIA-03 |
 | [x] | G05 | **Удаление символа** с проверкой использований | Serena, agent-lsp; CodeScout без проверки в описании | `refs` + `calls` + общий planner. Пустой список ссылок безопасность не доказывает | EDIT-04 |
-| [ ] | G06 | **Быстрые исправления** | agent-lsp | named query в форке, список и preview выбранного | DIA-04 |
-| [ ] | G07 | **Extract и inline** | agent-lsp, Serena с JetBrains | тот же механизм, что G06; rust-analyzer заявляет `refactor.extract` и `refactor.inline` | EDIT-07 |
+| [x] | G06 | **Быстрые исправления** | agent-lsp | named query в форке, список и preview выбранного | DIA-04 |
+| [x] | G07 | **Extract и inline** | agent-lsp, Serena с JetBrains | тот же механизм, что G06; rust-analyzer заявляет `refactor.extract` и `refactor.inline` | EDIT-07 |
 | [ ] | G08 | **Перенос файла или модуля** с правкой импортов | Leta, Serena с JetBrains | rust-analyzer заявляет `willRenameFiles`; нужны операции с файлами в preview | EDIT-07 |
 
 ## 3. Мелкие пробелы

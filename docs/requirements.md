@@ -36,14 +36,14 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 | DIA-01 | P0 | done | `diagnostics_follow_the_file_on_disk`, `workspace_diagnostics_are_refused_and_not_empty` | the whole workspace, which rust-analyzer does not support |
 | DIA-02 | P0 | done | `inspect_answers_everything_with_one_resolution` | none in the symbols that use it |
 | DIA-03 | P1 | done | `an_apply_tells_which_diagnostics_it_added_and_removed`, `an_apply_is_told_whatever_becomes_of_the_diagnostics` | files that the apply did not change |
-| DIA-04 | P1 | open | | |
+| DIA-04 | P1 | part | `an_offer_of_the_server_becomes_a_preview`, `an_action_is_done_only_when_all_it_does_is_shown` | actions that change several files |
 | EDIT-01 | P0 | done | `a_rename_reaches_every_file_that_uses_the_symbol`, `a_rename_that_cannot_be_trusted_is_refused` | |
 | EDIT-02 | P0 | done | `a_replacement_is_previewed_then_written_exactly_once`, `edits_keep_every_other_byte` | |
 | EDIT-03 | P0 | done | `insertions_stand_on_lines_of_their_own` | |
 | EDIT-04 | P1 | part | `an_unused_definition_is_deleted_with_its_lines`, `what_something_may_still_use_is_not_deleted` | the uses are not looked for again at the apply, so one written after the preview is found by the build only; what is `pub` is always refused |
 | EDIT-05 | P1 | open | | |
 | EDIT-06 | P1/P2 | open | | |
-| EDIT-07 | P2 | open | | |
+| EDIT-07 | P2 | part | the first test of DIA-04 | extraction and inlining within one file only; no move, no change of a signature, no rename of files |
 | EDIT-08 | P1 | open | | |
 | SAFE-01 | P0 | done | `a_replacement_is_previewed_then_written_exactly_once`, `a_long_diff_is_cut_and_shown_whole_by_the_command_it_names` | |
 | SAFE-02 | P0 | done | the same; lspctl: `apply_refuses_a_file_changed_after_the_preview` | |

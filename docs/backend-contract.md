@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `14d4f69048e84e1202d20900386be34e095b1af6` (lspctl 0.1.5, as a library).
+Pinned revision: `9b69b90e7aee910717c0c825e4e015ecf7da1791` (lspctl 0.1.5, as a library).
 
 ## Relied on, not checked
 
@@ -45,6 +45,7 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 | it answers the rename of an impl block with that of its type, and the rename of a module with that of its file too | refuses both: `rename_refused` names the type, `unexpected_target` says that renaming a file, or a module that has its own file, is not supported |
 | `rustup`'s proxy does not work as the configured executable, because the backend follows its symlink to `rustup` | configure the path that `rustup which rust-analyzer` prints |
 | the shims of `mise` are symlinks to `mise`, with the same effect | `doctor` reports both as `executable_is_proxy` |
+| it offers the fixes of its own diagnostics whether or not the question names them, but `Inline variable` only for a point at the name, not for a range around it | tells the server the diagnostics all the same, because others need them; the skill says which place to give |
 | `workspace/diagnostic` is not supported | `diagnostics --all` is `capability_unavailable` |
 | `incomingCalls` counts a function that is only named. It leaves out a call in a macro's body, as `references` does, and one outside any function (a `const`, a `static`, a type), which `references` has | says so in the skill; `calls` is never `complete` |
 | its diagnostics are its own checks, not those of `cargo check` | warns `native_diagnostics_only` |
@@ -113,6 +114,9 @@ could also start an Owner, so `scia doctor` finds this problem with `--start` on
 | Whatever goes wrong with these diagnostics is told in their own part, and never as a failure of the apply | the write has happened, and a refusal would hide it. The questions before the write can only cost the apply when they bring the server down: the preview is then stale, and nothing is written |
 | A diagnostic is known again by its severity, code, source and message, and by the text of its line | an edit moves all lines behind it, so its place says nothing. One on an edited line is both new and gone, because the same words may be about another mistake there |
 | `--timeout` ends these diagnostics between two questions, and a question that is open takes as long as the backend's `request_timeout` | the backend takes no limit for one question. A server that hangs thus delays the answer to a finished apply, or the write itself, by that long at most twice |
+| `act` takes the title of an action, and asks the server for the list again | the server keeps no list between two commands, and a number in it could mean another action by then. Two of one title are refused |
+| `act` refuses an action that changes any other file | the digests that guard a preview must be those the server has seen, and it names them for the files it was shown only. Showing it the others and asking again would lift this; most fixes, extractions and inlinings need one file |
+| A command that comes with an action is not run, with `command_not_run` when the edit stands on its own | a command can do anything, and nothing of it could be shown before |
 | `delete` has no way to force it, and refuses what is `pub`, belongs to a trait or a type, holds an impl block, or has an attribute that is not known to be harmless | an empty list of references does not prove that nothing uses it. An ordinary edit remains for a caller that knows better |
 | `delete` searches the Rust files of the workspace for the name too, and refuses on any other line that has it until the caller says `--mentions-checked` | rust-analyzer answers for one crate when two share a file, and sees no macro bodies, inactive `cfg` or names in strings. A warning beside a ready preview is easy to pass over. The cost is one more call for a common name |
 | `delete` asks for the references with the declaration, and refuses when that is not among them | for code behind an inactive `cfg`, or in a file no module names, the server's list is as empty as for unused code |

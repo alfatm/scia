@@ -473,6 +473,7 @@ fn needs(command: &str) -> Option<&'static [&'static str]> {
             &["documentSymbols"]
         }
         "refs" | "delete" => &["documentSymbols", "references"],
+        "actions" | "act" => &["documentSymbols", "codeActions"],
         "calls" => &["documentSymbols", "callHierarchy"],
         "definition" => &["documentSymbols", "definition"],
         "declaration" => &["documentSymbols", "declaration"],
