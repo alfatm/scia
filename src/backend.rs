@@ -35,6 +35,8 @@ pub struct Session {
     warnings: Vec<Warning>,
     /// The name of the server that answered last.
     server: Option<String>,
+    /// The Owner generation that answered last.
+    generation: Option<String>,
     server_is_rust_analyzer: OnceCell<bool>,
     /// The Owner generations last seen without work an answer depends on; `None` before the first look.
     idle: Option<BTreeSet<String>>,
@@ -93,6 +95,7 @@ impl Session {
             files: BTreeMap::new(),
             warnings: Vec::new(),
             server: options.server.clone(),
+            generation: None,
             server_is_rust_analyzer: OnceCell::new(),
             idle: None,
             timings: Timings::default(),
@@ -342,6 +345,11 @@ impl Session {
         // The evidence tells the progress at the moment of the answer. An index finished between the question and that
         // moment answered an incomplete question, so the state before the question counts too.
         self.look_for_idle()?;
+        let busy = self.generation.clone().filter(|known| !self.is_idle(known));
+        if let Some(generation) = busy {
+            // When the time runs out here, it does so again below, where the answer gets its warning.
+            self.wait_for_index(&generation)?;
+        }
         let mut result = self.call(&call)?;
         let mut indexed = self.stayed_idle(&result.evidence);
         while !indexed {
@@ -376,13 +384,18 @@ impl Session {
         Ok(())
     }
 
+    fn is_idle(&self, generation: &str) -> bool {
+        let idle = self.idle.as_ref();
+        idle.is_some_and(|idle| idle.contains(generation))
+    }
+
     /// Whether the Owner was idle both before the question and when it answered.
     fn stayed_idle(&mut self, evidence: &Evidence) -> bool {
-        let idle = self.idle.get_or_insert_default();
         if !is_idle(&evidence.progress) {
+            let idle = self.idle.get_or_insert_default();
             idle.remove(&evidence.owner_generation);
         }
-        idle.contains(&evidence.owner_generation)
+        self.is_idle(&evidence.owner_generation)
     }
 
     /// One call that makes a preview, writes, or reads the backend's records. It is never repeated: `call` can run only
@@ -467,6 +480,7 @@ impl Session {
             Failure { retry, ..failure }
         })?;
         self.server = Some(answer.evidence.server.clone());
+        self.generation = Some(answer.evidence.owner_generation.clone());
         Ok(answer)
     }
 
