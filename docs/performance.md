@@ -228,6 +228,21 @@ since in trials the agent found one and wrote a client for it. Neither side was 
   code, not where the build is slow, and not in a language without such checks.
 - Five runs, one model, one repository. The differences in the last two tasks are within what the runs vary among themselves.
 
+## Two agents at once in two worktrees
+
+Two Claude Code agents (claude-opus-5-5, medium effort) started at the same moment in two git worktrees of the lspctl
+repository, with one scia, one configuration, one state directory and no `lspctl` in `PATH`. Each renamed the same
+function, to a name of its own, and wrote a doc comment on it. One run, to see that it works, not to compare anything.
+
+| | Worktree a | Worktree b |
+|---|---|---|
+| Result | right, `cargo check --tests` passes | the same |
+| The other agent's name or comment in it | none | none |
+| Turns, seconds, cost | 9, 22 s, $0.13 | 9, 24 s, $0.13 |
+
+Each worktree had an Owner of its own. A preview made in b and applied from a was refused (`mutation_refused`, exit
+code 5), and nothing was written.
+
 ## After the fixes and the simplification of 2026-12-25
 
 The same program on the commit before (`ab40dd8`) and after (`38782c6`) the changes found by the
