@@ -67,6 +67,10 @@ pub fn run(cli: &Cli) -> Report {
 }
 
 fn answer(session: &mut Session, command: &Command) -> Result<(Value, Meta), Failure> {
+    if asks_about_all_files(command) {
+        // Before the first call, which may start the server.
+        session.look_for_idle()?;
+    }
     match command {
         Command::Version
         | Command::Schema { .. }
@@ -162,6 +166,24 @@ fn answer(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fai
         | Command::Apply { .. }
         | Command::Receipt { .. }
         | Command::Recovery { .. } => edit::run(session, command),
+    }
+}
+
+/// Whether the answer depends on files that the command does not name.
+fn asks_about_all_files(command: &Command) -> bool {
+    match command {
+        Command::Inspect {
+            refs, diagnostics, ..
+        } => refs.is_some() || *diagnostics,
+        Command::Refs { .. }
+        | Command::Definition { .. }
+        | Command::Declaration { .. }
+        | Command::TypeDefinition { .. }
+        | Command::Implementations { .. }
+        | Command::Hover { .. }
+        | Command::Diagnostics { .. }
+        | Command::Rename { .. } => true,
+        _ => false,
     }
 }
 

@@ -1019,10 +1019,10 @@ fn inspect_answers_everything_with_one_resolution() {
         "--timings",
     ];
     let in_file = [&parts[..], &["--file", "src/service.rs"]].concat();
-    // One file, the references, the diagnostics, and the capabilities.
+    // Whether the server is idle, one file, the references, the diagnostics, and the capabilities.
     let answer = fixture.scia(&in_file).ok();
     let calls = |answer: &Value| answer["meta"]["timings"]["backendCalls"].as_u64().unwrap();
-    assert!(calls(&answer) <= 4, "{answer}");
+    assert!(calls(&answer) <= 5, "{answer}");
     let result = &answer["result"];
     assert_eq!(result["target"]["path"], "impl UserService/create");
     assert_eq!(result["target"]["locator"]["file"], "src/service.rs");
@@ -1038,7 +1038,7 @@ fn inspect_answers_everything_with_one_resolution() {
     let grouped = fixture.scia(&grouped).ok();
     assert_eq!(grouped["result"]["refs"]["items"][0]["symbol"], "register");
 
-    // Also the workspace symbols, and whether the server was idle before that first question.
+    // Also the workspace symbols.
     let searched = fixture.scia(&parts).ok();
     assert!(calls(&searched) <= 6, "{searched}");
     assert_eq!(&searched["result"], result);

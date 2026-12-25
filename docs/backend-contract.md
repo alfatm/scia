@@ -51,9 +51,16 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 ## The state before a question
 
 An index finished between a question and its answer leaves `Evidence.progress` empty, although the answer was computed
-without that index. So scia also needs to know that the server was idle before it asked. The evidence of the last
-`documentSymbol` answer tells that for free. Only a command whose first question is `workspace/symbol` reads
-`sessions()` for it: one more round trip, which `meta.timings.backendCalls` counts.
+without that index. So scia also needs to know that the server was idle before it asked. A command whose answer depends on
+the index reads `sessions()` for it before its first call: one more round trip, which `meta.timings.backendCalls` counts.
+
+Idle once is not enough for a server that has just started: rust-analyzer pauses for up to 130 ms between the stages of
+loading a workspace, and what it answers then lacks everything, without a sign of it. A server that was not idle at that
+first look has to stay idle for half a second. The price is that half second on a cold or busy server, and in `outline`
+of a file without symbols; the alternative was an empty `refs` that reads as "no uses".
+
+Open: a command that takes its first look in such a pause of a server that another command has just started is still
+fooled. `sessions()` does not tell how long an Owner has been idle.
 
 ## Positions in files the server read by itself
 

@@ -308,12 +308,8 @@ impl Session {
             answer = self.call(&ask)?;
         }
         let evidence = answer.evidence;
-        let idle = self.idle.get_or_insert_default();
-        if is_idle(&evidence.progress) {
-            idle.insert(evidence.owner_generation.clone());
-        } else {
-            idle.remove(&evidence.owner_generation);
-        }
+        // That it is idle now proves nothing: this call may have started it, and it may only pause.
+        self.stayed_idle(&evidence);
         let document = self.shown(&evidence, file).ok_or_else(|| {
             let message = format!("the backend gave no evidence for {file}");
             Failure::new("malformed_server_result", Exit::Internal, message)
@@ -375,8 +371,8 @@ impl Session {
         })
     }
 
-    /// Looks which Owners are idle, once in a command: one that is not seen here has to settle. A command that searches
-    /// looks before its first call, because that may start the server, and a server that has just started pauses.
+    /// Looks which Owners are idle, once in a command: one that is not seen here has to settle. A command that depends on
+    /// the index looks before its first call, because that may start the server, and a server that has just started pauses.
     pub fn look_for_idle(&mut self) -> Result<(), Failure> {
         if self.idle.is_none() {
             self.idle = Some(self.idle_generations()?);
@@ -391,8 +387,9 @@ impl Session {
 
     /// Whether the Owner was idle both before the question and when it answered.
     fn stayed_idle(&mut self, evidence: &Evidence) -> bool {
-        if !is_idle(&evidence.progress) {
-            let idle = self.idle.get_or_insert_default();
+        if let Some(idle) = &mut self.idle
+            && !is_idle(&evidence.progress)
+        {
             idle.remove(&evidence.owner_generation);
         }
         self.is_idle(&evidence.owner_generation)
