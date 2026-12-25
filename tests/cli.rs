@@ -927,6 +927,63 @@ fn navigation_goes_between_a_trait_and_its_implementations() {
 }
 
 #[test]
+fn calls_go_up_to_the_callers_and_down_to_what_is_called() {
+    let fixture = Fixture::shared();
+    let calls = |arguments: &[&str]| {
+        let answer = fixture.scia(&[&["calls"], arguments].concat()).ok();
+        let items = answer["result"]["items"].as_array().unwrap().clone();
+        (answer["result"]["symbol"].clone(), items)
+    };
+    let service = fixture_text("src/service.rs");
+    let line_of = |text: &str, needle: &str| {
+        let at = position(text, needle, needle);
+        at.split(':').next().unwrap().parse::<u64>().unwrap()
+    };
+    let (_, callers) = calls(&["labelled", "--depth", "2"]);
+    let create = &callers[0];
+    assert_eq!(create["path"], "impl UserService/create");
+    assert_eq!(create["kind"], "method");
+    assert_eq!(create["depth"], 1);
+    assert!(create.get("via").is_none());
+    let call = line_of(&service, "labelled(\"");
+    assert_eq!(create["callLines"], json!([call]));
+    let register = callers.iter().find(|item| item["path"] == "register");
+    let register = register.unwrap();
+    assert_eq!(register["file"], "src/api.rs");
+    assert_eq!(register["depth"], 2);
+    assert_eq!(register["via"], "impl UserService/create");
+
+    let own = "impl Repository for UserService/load";
+    let (_, called) = calls(&[own, "--file", "src/service.rs", "--outgoing"]);
+    let then = called.iter().find(|item| item["path"] == "then").unwrap();
+    assert_eq!(then["external"], true);
+    let call = line_of(&service, "format!(\"user {id}\")");
+    assert_eq!(then["callLines"], json!([call]));
+
+    // The call at a place is that of the function it names.
+    let at = position(&fixture_text("src/api.rs"), "service.create(", "create");
+    let (symbol, called) = calls(&["--file", "src/api.rs", "--position", &at, "--outgoing"]);
+    assert_eq!(symbol, "impl UserService/create");
+    assert_eq!(called[0]["path"], "labelled");
+
+    let compact = fixture.scia(&[
+        "calls",
+        "UserService/create",
+        "--outgoing",
+        "--format",
+        "compact",
+    ]);
+    let text = compact.stdout();
+    assert!(
+        text.starts_with("impl UserService/create calls\n  1  "),
+        "{text}"
+    );
+    fixture
+        .scia(&["calls", "UserService", "--file", "src/service.rs"])
+        .refused(3, "not_a_function");
+}
+
+#[test]
 fn a_definition_outside_the_workspace_is_named_and_not_opened() {
     let fixture = Fixture::shared();
     let text = fixture_text("src/service.rs");

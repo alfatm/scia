@@ -77,7 +77,7 @@ impl Whole {
             (Completeness::Unknown, _) | (_, Completeness::Unknown) => Completeness::Unknown,
             _ => Completeness::Complete,
         };
-        self.truncated = self.truncated.or(part.truncated());
+        self.truncated = self.truncated.or(part.truncated);
         let (status, reason) = part.status();
         let mut value = part.result;
         value["status"] = json!(status);

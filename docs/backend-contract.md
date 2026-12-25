@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `cc8a23c6569661848835a65ba20cc017ca52a236` (lspctl 0.1.5, as a library).
+Pinned revision: `14d4f69048e84e1202d20900386be34e095b1af6` (lspctl 0.1.5, as a library).
 
 ## Relied on, not checked
 
@@ -46,6 +46,7 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 | `rustup`'s proxy does not work as the configured executable, because the backend follows its symlink to `rustup` | configure the path that `rustup which rust-analyzer` prints |
 | the shims of `mise` are symlinks to `mise`, with the same effect | `doctor` reports both as `executable_is_proxy` |
 | `workspace/diagnostic` is not supported | `diagnostics --all` is `capability_unavailable` |
+| `incomingCalls` counts a function that is only named. It leaves out a call in a macro's body, as `references` does, and one outside any function (a `const`, a `static`, a type), which `references` has | says so in the skill; `calls` is never `complete` |
 | its diagnostics are its own checks, not those of `cargo check` | warns `native_diagnostics_only` |
 
 ## The state before a question
@@ -112,6 +113,10 @@ could also start an Owner, so `scia doctor` finds this problem with `--start` on
 | A `find` in several workspaces asks two at a time within one time limit, one more whenever the last to start has had its even part of the time, and takes the items of each in turn up to `--limit` | a server that starts takes gigabytes and every core, but two that hang must not cost the others their answers. By rank alone, a project with many matches would push the others out of the answer |
 | When some of them fail, the answer is a success with `failed` entries; when all do, a refusal, with the code they share or `workspaces_failed` | what was found is worth having, and the caller must see that the rest was not searched. An entry leaves out the backend's own words, which `scia doctor --workspace PATH` gives |
 | `find` in several workspaces takes no `--file` and no `--scope` | a relative path would mean another place in each |
+| `calls` follows a function only while its file still has the bytes the server's item came from; else it refuses with `source_changed`. Of a file nobody had opened before the answer it can only check that the function's name still stands at its place | the item goes back to the server as it came, and its place could hold another function by then |
+| `calls` lists each call between two functions, but asks about each function once, at most 100 of them, and none outside the workspace | cycles end, and the cost has a bound that does not depend on the graph. A cut answer names its limit |
+| A function whose name does not stand at its place is listed and not followed, with `calls_not_followed`; asked about directly it is `function_out_of_reach` | a macro names it, and the server could take its place for the macro. An empty list would say that nothing calls it |
+| When the time runs out between two questions of `calls`, or the backend ends one for its `request_timeout`, the answer is what was found, with `time_limit`. A question still open two seconds after `--timeout` refuses the whole command, as everywhere | what was found is worth having |
 | clap without default features | no colours and no suggestions: the reader is a program. `std` and `derive` build the parser, `help` and `usage` the help text, `error-context` names the argument that is wrong |
 | `assets/schema.json` is written by hand | the answers are built as JSON, so a derived schema would need types that exist for nothing else. The tests check every answer they get against it |
 | `scia backend` passes on five command groups only | the rest would go around scia's checks |

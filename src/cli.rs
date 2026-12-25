@@ -172,6 +172,21 @@ pub enum Command {
         #[arg(long)]
         include_declaration: bool,
     },
+    /// List who calls a function, or what it calls, as far as the language server knows
+    #[command(group = one_place())]
+    Calls {
+        #[command(flatten)]
+        target: PlaceArgs,
+        /// What it calls, instead of who calls it
+        #[arg(long)]
+        outgoing: bool,
+        /// How many calls away from the function; 1 is the direct ones
+        #[arg(long, value_name = "N", default_value = "1", value_parser = clap::value_parser!(u8).range(1..=10))]
+        depth: u8,
+        /// Largest number of items
+        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items())]
+        limit: u16,
+    },
     /// Show where a symbol is defined
     #[command(group = one_place())]
     Definition {
@@ -399,6 +414,7 @@ impl Command {
             Self::Outline { .. } => "outline",
             Self::Read { .. } => "read",
             Self::Refs { .. } => "refs",
+            Self::Calls { .. } => "calls",
             Self::Definition { .. } => "definition",
             Self::Declaration { .. } => "declaration",
             Self::TypeDefinition { .. } => "type-definition",

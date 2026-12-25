@@ -26,7 +26,7 @@ pub struct Occurrence {
     pub file: Rc<SourceFile>,
     at: SourcePosition,
     /// The symbol's path, when a symbol was named and not a position.
-    path: Option<String>,
+    pub path: Option<String>,
 }
 
 impl Occurrence {
@@ -64,7 +64,7 @@ impl Occurrence {
         })
     }
 
-    fn ask(
+    pub fn ask(
         &self,
         session: &mut Session,
         call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
@@ -94,33 +94,37 @@ pub struct Part {
     stale: bool,
     /// Why it is less than what was asked for, other than by a limit.
     lacking: Option<&'static str>,
-    truncated: Option<&'static str>,
+    pub truncated: Option<&'static str>,
 }
 
 impl Part {
-    fn new(result: Value, completeness: Completeness, answer: &Answer) -> Self {
-        let lacking = if let Some(gap) = &answer.gap {
-            Some(gap.code())
-        } else if !answer.refreshed {
-            Some("refresh_incomplete")
-        } else {
-            None
-        };
-        Self {
+    pub fn new(result: Value, completeness: Completeness, answer: &Answer) -> Self {
+        let mut part = Self {
             result,
             completeness,
             stale: false,
-            lacking,
+            lacking: None,
             truncated: None,
+        };
+        part.take_gap(answer);
+        part
+    }
+
+    /// For each further answer the part is made from.
+    pub fn take_gap(&mut self, answer: &Answer) {
+        if let Some(gap) = &answer.gap {
+            self.lacks(gap.code());
+        } else if !answer.refreshed {
+            self.lacks("refresh_incomplete");
         }
     }
 
     /// The first reason stays.
-    fn lacks(&mut self, reason: &'static str) {
+    pub fn lacks(&mut self, reason: &'static str) {
         self.lacking = self.lacking.or(Some(reason));
     }
 
-    fn take_state(&mut self, items: &Items) {
+    pub fn take_state(&mut self, items: &Items) {
         self.stale |= items.stale;
         if items.unread {
             self.lacks("file_not_read");
@@ -143,10 +147,6 @@ impl Part {
         }
     }
 
-    pub fn truncated(&self) -> Option<&'static str> {
-        self.truncated
-    }
-
     /// The status in `inspect`, and the reason for any but `ok`.
     pub fn status(&self) -> (&'static str, Option<&'static str>) {
         if self.stale {
@@ -160,10 +160,10 @@ impl Part {
 
 /// Where a server points: the range of a name, and the end of what it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Location {
-    uri: String,
-    name: LspRange,
-    end: Position,
+pub struct Location {
+    pub uri: String,
+    pub name: LspRange,
+    pub end: Position,
 }
 
 /// Reads `Location`, `Location[]`, `LocationLink[]` or null.
@@ -193,26 +193,26 @@ fn location(item: &Value) -> Result<Location, Failure> {
     })
 }
 
-fn lsp_range(value: &Value) -> Result<LspRange, Failure> {
+pub fn lsp_range(value: &Value) -> Result<LspRange, Failure> {
     serde_json::from_value(value.clone()).map_err(|_| malformed("a range"))
 }
 
-fn malformed(what: &str) -> Failure {
+pub fn malformed(what: &str) -> Failure {
     let message = format!("the language server gave {what} that cannot be read");
     Failure::new("malformed_server_result", Exit::Internal, message)
 }
 
 /// A location by the file it is in: relative to the workspace, or as the server names it when it is elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Spot {
-    file: String,
-    external: bool,
-    name: LspRange,
+pub struct Spot {
+    pub file: String,
+    pub external: bool,
+    pub name: LspRange,
     end: Position,
 }
 
 impl Spot {
-    fn new((file, external): (String, bool), location: &Location) -> Self {
+    pub fn new((file, external): (String, bool), location: &Location) -> Self {
         Self {
             file,
             external,
@@ -227,7 +227,7 @@ impl Spot {
 }
 
 /// The file as `Spot` names it, and whether it is outside the workspace.
-fn place(session: &Session, uri: &str) -> (String, bool) {
+pub fn place(session: &Session, uri: &str) -> (String, bool) {
     let inside = inside(session, uri);
     let external = inside.is_none();
     let file = inside.unwrap_or_else(|| session.path_of_uri(uri));
@@ -253,45 +253,90 @@ fn spots(session: &Session, result: &Value) -> Result<Vec<Spot>, Failure> {
 
 /// The items of an answer, with the state of the files they point into.
 #[derive(Default)]
-struct Items {
+pub struct Items {
     texts: BTreeMap<String, Text>,
+    /// The files that were opened, or could not be.
+    tried: BTreeSet<String>,
     /// Files whose symbols are known too.
     opened: BTreeMap<String, Rc<SourceFile>>,
-    items: Vec<Value>,
+    pub items: Vec<Value>,
     stale: bool,
     unread: bool,
 }
 
 /// What stands at a spot, when its columns could be read.
-struct Found {
+pub struct Found {
     snapshot: Rc<Snapshot>,
     name: Range<usize>,
     /// `None` when the file was not opened, or changed since the answer.
     source: Option<Rc<SourceFile>>,
 }
 
+impl Found {
+    /// The definition whose name this is.
+    pub fn definition(&self) -> Option<(&Rc<SourceFile>, &Symbol)> {
+        let source = self.source.as_ref()?;
+        let mut symbols = source.symbols.iter();
+        let symbol = symbols.find(|symbol| symbol.selection == self.name)?;
+        Some((source, symbol))
+    }
+
+    /// The file, as long as it is `name` that stands here.
+    pub fn file_with(&self, name: &str) -> Option<&Rc<SourceFile>> {
+        let here = &self.snapshot.text()[self.name.clone()];
+        let here = here.strip_prefix("r#").unwrap_or(here);
+        let name = name.strip_prefix("r#").unwrap_or(name);
+        self.source.as_ref().filter(|_| here == name)
+    }
+}
+
 impl Items {
-    /// Opens the files of the spots, up to the limit; false when some were left out.
-    fn open(&mut self, session: &mut Session, spots: &[Spot]) -> bool {
+    /// To be called before the spots of a further answer: what a file held after the last one may be gone.
+    pub fn next_answer(&mut self) {
+        self.texts.clear();
+    }
+
+    /// The file of the last item is not the one the server was shown.
+    pub fn mark_stale(&mut self) {
+        self.set("stale", json!(true));
+        self.stale = true;
+    }
+
+    /// Opens the files of the spots, up to the limit for all of them together; false when some were left out.
+    pub fn open(&mut self, session: &mut Session, spots: &[Spot]) -> bool {
         let files: BTreeSet<&str> = spots
             .iter()
             .filter(|spot| !spot.external)
             .map(|spot| spot.file.as_str())
             .collect();
-        for file in files.iter().take(MAX_FILES) {
+        let mut all = true;
+        for file in files {
+            if self.tried.contains(file) {
+                continue;
+            }
+            if self.tried.len() == MAX_FILES {
+                all = false;
+                break;
+            }
+            self.tried.insert(file.to_owned());
             let source = session.file_if_readable(file);
             match source {
                 Some(source) => {
-                    self.opened.insert((*file).to_owned(), source);
+                    self.opened.insert(file.to_owned(), source);
                 }
                 None => self.unread = true,
             }
         }
-        files.len() <= MAX_FILES
+        all
     }
 
     /// Adds `{file, line, column, endLine, endColumn}`, or less where that would be a guess.
-    fn add(&mut self, session: &mut Session, evidence: &Evidence, spot: &Spot) -> Option<Found> {
+    pub fn add(
+        &mut self,
+        session: &mut Session,
+        evidence: &Evidence,
+        spot: &Spot,
+    ) -> Option<Found> {
         let mut item = json!({"file": spot.file, "line": u64::from(spot.name.start.line) + 1});
         if spot.external {
             item["external"] = json!(true);
@@ -330,7 +375,7 @@ impl Items {
         }
     }
 
-    fn set(&mut self, field: &str, value: Value) {
+    pub fn set(&mut self, field: &str, value: Value) {
         if let Some(item) = self.items.last_mut() {
             item[field] = value;
         }
@@ -367,11 +412,8 @@ pub fn go_to(
     items.open(session, &spots);
     for spot in &spots {
         let found = items.add(session, &answer.result.evidence, spot);
-        let symbol = found.as_ref().and_then(|found| {
-            let symbols = &found.source.as_ref()?.symbols;
-            symbols.iter().find(|symbol| symbol.selection == found.name)
-        });
-        if let Some(symbol) = symbol {
+        let definition = found.as_ref().and_then(Found::definition);
+        if let Some((_, symbol)) = definition {
             items.set("path", json!(symbol.qualified()));
             items.set("kind", json!(symbol.kind));
         }

@@ -328,6 +328,44 @@
       "required": ["total", "items"],
       "additionalProperties": false
     },
+    "calls": {
+      "type": "object",
+      "properties": {
+        "symbol": {"type": "string", "description": "the function that was asked about"},
+        "direction": {"enum": ["incoming", "outgoing"]},
+        "items": {
+          "type": "array",
+          "description": "the nearest first; a function stands here once for each `via` it was reached by",
+          "items": {"$ref": "#/$defs/callItem"}
+        }
+      },
+      "required": ["symbol", "direction", "items"],
+      "additionalProperties": false
+    },
+    "callItem": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "the caller, or with --outgoing the function that is called"},
+        "kind": {"$ref": "#/$defs/symbolKind"},
+        "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
+        "line": {"type": "integer", "minimum": 1, "description": "where the function's name stands"},
+        "column": {"type": "integer", "minimum": 1, "description": "counts characters, from 1"},
+        "endLine": {"type": "integer", "minimum": 1},
+        "endColumn": {"type": "integer", "minimum": 1},
+        "external": {"const": true},
+        "stale": {"const": true, "description": "the file is not the one the server was shown"},
+        "depth": {"type": "integer", "minimum": 1},
+        "via": {"type": "string", "description": "the function between this one and `symbol`; none at depth 1"},
+        "callLines": {
+          "type": "array",
+          "items": {"type": "integer", "minimum": 1},
+          "description": "where the calls stand, in the file of the caller"
+        },
+        "callLinesTruncated": {"const": true}
+      },
+      "required": ["path", "kind", "file", "line", "depth", "callLines"],
+      "additionalProperties": false
+    },
     "definition": {
       "type": "object",
       "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/placeItem"}}},

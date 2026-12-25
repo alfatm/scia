@@ -620,6 +620,7 @@ fn success_compact(success: &Success) -> String {
     let mut text = String::new();
     match success.command {
         "refs" => references(&mut text, result),
+        "calls" => calls(&mut text, result),
         "definition" | "declaration" | "type-definition" | "implementations" => {
             let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
             if items.is_empty() {
@@ -848,6 +849,37 @@ fn references(text: &mut String, result: &Value) {
     line(text, &count);
     for item in items {
         line(text, &format!("  {}", location_line(item)));
+    }
+}
+
+fn calls(text: &mut String, result: &Value) {
+    let symbol = result["symbol"].as_str().unwrap_or_default();
+    let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let head = match (result["direction"] == "outgoing", items.is_empty()) {
+        (false, false) => format!("callers of {symbol}"),
+        (true, false) => format!("{symbol} calls"),
+        (false, true) => {
+            format!(
+                "! the server knows of no function that calls {symbol}; `scia refs` has the other uses"
+            )
+        }
+        (true, true) => format!("! the server knows of nothing that {symbol} calls"),
+    };
+    line(text, &head);
+    for item in items {
+        let mut shown = format!("  {}  {}  at", item["depth"], location_line(item));
+        let lines = item["callLines"].as_array().into_iter().flatten();
+        for (at, number) in lines.enumerate() {
+            let comma = if at > 0 { "," } else { "" };
+            shown.push_str(&format!("{comma} {number}"));
+        }
+        if item["callLinesTruncated"] == true {
+            shown.push_str(", …");
+        }
+        if let Some(via) = item["via"].as_str() {
+            shown.push_str(&format!("  via {via}"));
+        }
+        line(text, &shown);
     }
 }
 

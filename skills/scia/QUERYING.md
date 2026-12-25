@@ -43,6 +43,8 @@ or type each use stands in, here and in `refs`.
 ```bash
 scia refs UserService/create --include-source --format compact
 scia refs UserService/create --group-by symbol --limit 100
+scia calls UserService/create --depth 3 --format compact
+scia calls UserService/create --outgoing
 scia implementations Repository/load --format compact
 scia declaration UserService/create
 scia definition --file src/api.rs --position 4:13
@@ -51,6 +53,11 @@ scia type-definition --file src/api.rs --position 4:5
 
 `--position LINE:COLUMN` asks about what stands at a place; both numbers start at 1, and a column counts characters.
 The uses of a trait's method include the calls through the trait; those of one implementation do not.
+
+`calls` follows functions only, level by level: `depth` is the distance, `via` the function in between, `callLines` the
+lines of the calls. `--outgoing` turns it round; what is `external` is named and not followed. A function that is only
+named, as in `map(create)`, counts as called, and a call in a macro's body may be missing. A call outside any
+function, as in a `const` or a type, is not listed: before you change or delete something, ask `refs` for its uses.
 
 ## Check it
 

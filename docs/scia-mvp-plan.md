@@ -124,9 +124,9 @@ Pinned Leta 0.13.0; source paths/functions, provenance и ограничения
 | C05 | S07 | Лимиты и честная truncation, single resolve в inspect | Части inspect `unsupported`/`stale`/`unavailable` (gap T15) |
 | C06 | F03, S05/S06 | Точные байты вокруг правки, multi-file rename, stale/foreign preview, прерванный apply | Generic/trait impl, соседние definitions, пересекающиеся edits, просроченный preview (gap T10), успешный rollback (gap T11) |
 | C07 | F02/F04, S01 | 1/4/8 клиентов, один Owner, отдельные worktrees | A меняет файл, B видит изменение; внешняя правка неоткрытого файла (gap T18: на tmpfs она теряется без предупреждения) |
-| C08/C09 | После MVP | — | C08 — skipped: расхождения references и call hierarchy не найдено. C09 — deferred: нужно согласование CLI |
+| C08/C09 | После MVP | — | C08 — skipped: расхождения references и call hierarchy не найдено. C09 — сделано после MVP: `scia calls` |
 
-Выполнено 25.12.2026: C01–C07 закрыты тестами, найдены и исправлены три дефекта (C01, C05); таблица выше — состояние до работ, итог — в [reuse-codescout.md](reuse-codescout.md). C08 проверена и закрыта как skipped, C09 deferred.
+Выполнено 25.12.2026: C01–C07 закрыты тестами, найдены и исправлены три дефекта (C01, C05); таблица выше — состояние до работ, итог — в [reuse-codescout.md](reuse-codescout.md). C08 проверена и закрыта как skipped, C09 сделана после MVP командой `scia calls`.
 
 ### 5.3. Упрощение архитектуры (A01–A05)
 

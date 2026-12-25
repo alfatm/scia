@@ -1110,3 +1110,360 @@ fn a_server_that_says_it_is_not_done_is_waited_for() {
     assert_eq!(found["result"]["items"][0]["path"], "alpha");
     assert!(found["meta"]["warnings"].as_array().unwrap().is_empty());
 }
+
+const PREPARE: &str = "textDocument/prepareCallHierarchy";
+const INCOMING: &str = "callHierarchy/incomingCalls";
+
+/// Functions of one line each in one file. `calls` says who calls whom, as the server would tell it.
+fn hierarchy(names: &[&str], calls: &[(&str, &str)]) -> (Fake, Value) {
+    let text: String = names
+        .iter()
+        .map(|name| format!("fn {name}() {{}}\n"))
+        .collect();
+    let mut fake = Fake::new(&[(LIB, &text)]);
+    fake.capabilities["callHierarchyProvider"] = json!(true);
+    let symbols: Vec<Value> = names
+        .iter()
+        .map(|name| {
+            symbol(
+                &text,
+                name,
+                FUNCTION,
+                &format!("fn {name}() {{}}"),
+                json!([]),
+            )
+        })
+        .collect();
+    let item = |name: &str| {
+        let at = names.iter().position(|known| *known == name).unwrap();
+        let mut item = symbols[at].clone();
+        item["uri"] = json!(fake.uri(LIB));
+        item["data"] = json!({"of": name});
+        item
+    };
+    let mut answers = json!({
+        DOCUMENT_SYMBOLS: {"result": symbols},
+        PREPARE: {"result": [item(names[0])]},
+    });
+    for name in names {
+        // Backwards, as no order is promised.
+        let callers = calls.iter().rev().filter(|(_, called)| called == name);
+        let found: Vec<Value> = callers
+            .map(|(caller, _)| json!({"from": item(caller), "fromRanges": [item(caller)["range"]]}))
+            .collect();
+        answers[format!("{INCOMING} {name}")] = json!({"result": found});
+    }
+    fake.answers(&answers);
+    (fake, answers)
+}
+
+/// The items as `DEPTH PATH`, with ` via PATH` when there is one.
+fn levels(answer: &Value) -> Vec<String> {
+    let items = answer["result"]["items"].as_array().unwrap();
+    let shown = |item: &Value| {
+        let via = item["via"].as_str().map(|via| format!(" via {via}"));
+        let path = item["path"].as_str().unwrap();
+        format!("{} {path}{}", item["depth"], via.unwrap_or_default())
+    };
+    items.iter().map(shown).collect()
+}
+
+fn asked_for_callers(fake: &Fake) -> usize {
+    let asked = fake.asked();
+    asked
+        .iter()
+        .filter(|(method, _)| method == INCOMING)
+        .count()
+}
+
+#[test]
+fn callers_are_listed_by_level_and_each_is_asked_about_once() {
+    // `alpha` and `beta` call each other, and `target` calls one of them.
+    let calls = [
+        ("alpha", "target"),
+        ("beta", "target"),
+        ("target", "alpha"),
+        ("beta", "alpha"),
+        ("alpha", "beta"),
+    ];
+    let (fake, _) = hierarchy(&["target", "alpha", "beta"], &calls);
+    let command = ["calls", "target", "--file", LIB];
+    let direct = fake.scia(&command).ok();
+    assert_eq!(levels(&direct), ["1 alpha", "1 beta"]);
+    assert_eq!(direct["result"]["items"][0]["callLines"], json!([2]));
+    // A server knows the code it has loaded, not every call there is.
+    assert_eq!(direct["meta"]["completeness"], "unknown");
+    assert_eq!(asked_for_callers(&fake), 1);
+
+    let all = fake.scia(&[&command[..], &["--depth", "10"]].concat()).ok();
+    let expected = [
+        "1 alpha",
+        "1 beta",
+        "2 target via alpha",
+        "2 beta via alpha",
+        "2 alpha via beta",
+    ];
+    assert_eq!(levels(&all), expected);
+    assert_eq!(all["meta"]["truncated"], false);
+    assert_eq!(asked_for_callers(&fake), 3);
+
+    let limited = [&command[..], &["--depth", "10", "--limit", "3"]].concat();
+    let cut = fake.scia(&limited).ok();
+    assert_eq!(levels(&cut), expected[..3]);
+    assert_eq!(cut["meta"]["completeness"], "partial");
+    assert_eq!(cut["meta"]["truncationReason"], "limit");
+}
+
+#[test]
+fn a_wide_call_graph_costs_a_bounded_number_of_questions() {
+    let names: Vec<String> = (0..120)
+        .map(|number| format!("caller_{number:03}"))
+        .collect();
+    let mut all = vec!["target"];
+    all.extend(names.iter().map(String::as_str));
+    let calls: Vec<_> = all[1..].iter().map(|name| (*name, "target")).collect();
+    let (fake, _) = hierarchy(&all, &calls);
+    let command = [
+        "calls", "target", "--file", LIB, "--depth", "2", "--limit", "200",
+    ];
+    let answer = fake.scia(&command).ok();
+    assert_eq!(levels(&answer).len(), 120);
+    assert_eq!(answer["meta"]["truncationReason"], "question_limit");
+    assert_eq!(answer["meta"]["completeness"], "partial");
+    assert_eq!(asked_for_callers(&fake), 100);
+}
+
+#[test]
+fn a_caller_that_a_macro_names_is_listed_and_not_followed() {
+    let calls = [("alpha", "target"), ("beta", "alpha")];
+    let (fake, mut answers) = hierarchy(&["target", "alpha", "beta"], &calls);
+    // Its place is that of the macro's call, which the outline does not have.
+    let symbols = answers[DOCUMENT_SYMBOLS]["result"].as_array_mut().unwrap();
+    symbols.remove(1);
+    answers[format!("{INCOMING} target")]["result"][0]["from"]["name"] = json!("written");
+    answers[INCOMING] = json!({"result": []});
+    fake.answers(&answers);
+    let command = ["calls", "target", "--file", LIB];
+    let direct = fake.scia(&command).ok();
+    assert_eq!(levels(&direct), ["1 written"]);
+    assert_eq!(direct["meta"]["warnings"], json!([]));
+    assert!(direct["result"]["items"][0].get("stale").is_none());
+    fake.asked();
+    let deeper = fake.scia(&[&command[..], &["--depth", "2"]].concat()).ok();
+    assert_eq!(levels(&deeper), ["1 written"]);
+    assert_eq!(deeper["meta"]["completeness"], "partial");
+    assert_eq!(deeper["meta"]["warnings"][0]["code"], "calls_not_followed");
+    assert_eq!(asked_for_callers(&fake), 1);
+
+    // No empty list when it is the function in question, of which nothing was asked.
+    answers[PREPARE]["result"][0]["name"] = json!("written");
+    fake.answers(&answers);
+    fake.scia(&command).refused(3, "function_out_of_reach");
+}
+
+const OTHER: &str = "src/other.rs";
+
+/// `target` in one file, and its caller `alpha` in another that is not open yet.
+fn caller_elsewhere() -> (Fake, Value) {
+    let (fake, mut answers) = hierarchy(&["target", "alpha", "beta"], &[("beta", "alpha")]);
+    let text = "fn alpha() {}\n";
+    std::fs::write(fake.path("workspace").join(OTHER), text).unwrap();
+    let alpha = symbol(text, "alpha", FUNCTION, "fn alpha() {}", json!([]));
+    answers[fake.symbols_of(OTHER)] = json!({"result": [alpha]});
+    let mut item = alpha;
+    item["uri"] = json!(fake.uri(OTHER));
+    let range = item["range"].clone();
+    answers[format!("{INCOMING} target")] =
+        json!({"result": [{"from": item, "fromRanges": [range]}]});
+    (fake, answers)
+}
+
+#[test]
+fn a_function_that_took_the_place_of_a_caller_is_not_taken_for_it() {
+    let (fake, mut answers) = caller_elsewhere();
+    let text = "fn gamma() {}\n";
+    let gamma = symbol(text, "gamma", FUNCTION, "fn gamma() {}", json!([]));
+    answers[fake.symbols_of(OTHER)] = json!({"result": [gamma]});
+    answers[format!("{INCOMING} target")]["write"] =
+        json!({"file": fake.path("workspace").join(OTHER), "text": text});
+    fake.answers(&answers);
+    let command = ["calls", "target", "--file", LIB, "--depth", "2"];
+    let answer = fake.scia(&command).ok();
+    assert_eq!(levels(&answer), ["1 alpha"]);
+    assert_eq!(answer["result"]["items"][0]["stale"], true);
+    assert_eq!(answer["meta"]["completeness"], "partial");
+    assert_eq!(asked_for_callers(&fake), 1);
+}
+
+#[test]
+fn a_file_that_changes_between_two_questions_is_marked() {
+    let calls = [("alpha", "target"), ("beta", "target")];
+    let (fake, mut answers) = hierarchy(&["target", "alpha", "beta"], &calls);
+    let text = "fn gamma() {}\n";
+    let gamma = symbol(text, "gamma", FUNCTION, "fn gamma() {}", json!([]));
+    let file = fake.path("workspace").join(OTHER);
+    std::fs::write(&file, text).unwrap();
+    answers[fake.symbols_of(OTHER)] = json!({"result": [gamma]});
+    let mut item = gamma;
+    item["uri"] = json!(fake.uri(OTHER));
+    let found = json!([{"from": item, "fromRanges": []}]);
+    let changed = json!({"file": file, "text": "fn delta() {}\n"});
+    answers[format!("{INCOMING} alpha")] = json!({"result": found});
+    answers[format!("{INCOMING} beta")] = json!({"result": found, "write": changed});
+    fake.answers(&answers);
+    let command = ["calls", "target", "--file", LIB, "--depth", "2"];
+    let answer = fake.scia(&command).ok();
+    let expected = ["1 alpha", "1 beta", "2 gamma via alpha", "2 gamma via beta"];
+    assert_eq!(levels(&answer), expected);
+    let items = answer["result"]["items"].as_array().unwrap();
+    let stale: Vec<bool> = items.iter().map(|item| item["stale"] == true).collect();
+    assert_eq!(stale, [false, false, false, true]);
+    assert_eq!(answer["meta"]["completeness"], "partial");
+}
+
+#[test]
+fn a_question_that_takes_too_long_costs_only_what_is_behind_it() {
+    let calls = [("alpha", "target"), ("beta", "alpha")];
+    let (fake, mut answers) = hierarchy(&["target", "alpha", "beta"], &calls);
+    fake.configure("1s");
+    answers[format!("{INCOMING} alpha")] = json!({"silent": "until_cancelled"});
+    fake.answers(&answers);
+    let command = ["calls", "target", "--file", LIB];
+    let answer = fake.scia(&[&command[..], &["--depth", "2"]].concat()).ok();
+    assert_eq!(levels(&answer), ["1 alpha"]);
+    assert_eq!(answer["meta"]["truncationReason"], "time_limit");
+
+    answers[format!("{INCOMING} target")] = json!({"silent": "until_cancelled"});
+    fake.answers(&answers);
+    fake.scia(&command).refused(4, "timeout");
+}
+
+#[test]
+fn what_one_answer_about_calls_lacks_makes_the_whole_partial() {
+    let calls = [("alpha", "target"), ("beta", "alpha")];
+    let (fake, mut answers) = hierarchy(&["target", "alpha", "beta"], &calls);
+    let status = json!({"health": "error", "quiescent": true, "message": "no cargo"});
+    answers[format!("{INCOMING} alpha")]["status"] = status;
+    fake.answers(&answers);
+    let command = ["calls", "target", "--file", LIB, "--depth", "2"];
+    let answer = fake.scia(&command).ok();
+    assert_eq!(levels(&answer), ["1 alpha", "2 beta via alpha"]);
+    assert_eq!(answer["meta"]["completeness"], "partial");
+    assert_eq!(answer["meta"]["warnings"][0]["code"], "project_not_loaded");
+}
+
+#[test]
+fn a_caller_in_several_entries_is_one_and_an_external_one_is_not_followed() {
+    let (fake, mut answers) = hierarchy(&["target", "alpha"], &[("alpha", "target")]);
+    let entry = answers[format!("{INCOMING} target")]["result"][0].clone();
+    let mut entries: Vec<Value> = (0..25)
+        .map(|line| {
+            let at = json!({"line": line, "character": 0});
+            json!({"from": entry["from"], "fromRanges": [{"start": at, "end": at}]})
+        })
+        .collect();
+    let mut outside = entries[0].clone();
+    outside["from"]["uri"] = json!("file:///nowhere/lib.rs");
+    outside["from"]["name"] = json!("outside");
+    entries.push(outside);
+    answers[format!("{INCOMING} target")] = json!({"result": entries});
+    fake.answers(&answers);
+    let command = ["calls", "target", "--file", LIB, "--depth", "3"];
+    let answer = fake.scia(&command).ok();
+    let mut found = levels(&answer);
+    found.sort();
+    assert_eq!(found, ["1 alpha", "1 outside"]);
+    let items = answer["result"]["items"].as_array().unwrap();
+    let alpha = items.iter().find(|item| item["path"] == "alpha").unwrap();
+    assert_eq!(alpha["callLines"], json!((1..=20).collect::<Vec<_>>()));
+    assert_eq!(alpha["callLinesTruncated"], true);
+    // It was not asked about, and that is no gap.
+    assert_eq!(answer["meta"]["completeness"], "unknown");
+    assert_eq!(asked_for_callers(&fake), 2);
+}
+
+#[test]
+fn callers_in_too_many_files_say_that_their_paths_are_short() {
+    let (fake, mut answers) = hierarchy(&["target", "alpha"], &[("alpha", "target")]);
+    let entry = answers[format!("{INCOMING} target")]["result"][0].clone();
+    let entries: Vec<Value> = (10..31)
+        .map(|number| {
+            let file = format!("src/f{number}.rs");
+            std::fs::write(fake.path("workspace").join(&file), fake.text(LIB)).unwrap();
+            let mut entry = entry.clone();
+            entry["from"]["uri"] = json!(fake.uri(&file));
+            entry
+        })
+        .collect();
+    let mut answer_of = |entries: &[Value]| {
+        answers[format!("{INCOMING} target")] = json!({"result": entries});
+        fake.answers(&answers);
+        fake.scia(&["calls", "target", "--file", LIB]).ok()
+    };
+    let within = answer_of(&entries[..20]);
+    assert_eq!(within["meta"]["completeness"], "unknown");
+    let over = answer_of(&entries);
+    assert_eq!(levels(&over).len(), 21);
+    assert_eq!(over["meta"]["completeness"], "partial");
+    assert_eq!(over["meta"]["warnings"][0]["code"], "paths_limited");
+}
+
+/// Else each answer that names it would try again, and use up the files that may be opened.
+#[test]
+fn a_file_that_cannot_be_read_is_tried_once() {
+    let names: Vec<String> = (0..25)
+        .map(|number| format!("caller_{number:03}"))
+        .collect();
+    let mut all = vec!["target", "last"];
+    all.extend(names.iter().map(String::as_str));
+    let calls: Vec<_> = names.iter().map(|name| (name.as_str(), "target")).collect();
+    let (fake, mut answers) = hierarchy(&all, &calls);
+    std::fs::write(fake.path("workspace").join(OTHER), b"fn \xff() {}\n").unwrap();
+    let mut entry = answers[format!("{INCOMING} target")]["result"][0].clone();
+    entry["from"]["uri"] = json!(fake.uri(OTHER));
+    entry["from"]["name"] = json!("unreadable");
+    for name in &names {
+        answers[format!("{INCOMING} {name}")] = json!({"result": [entry]});
+    }
+    fake.answers(&answers);
+    let command = ["calls", "target", "--file", LIB, "--depth", "2"];
+    let answer = fake.scia(&command).ok();
+    assert_eq!(levels(&answer).len(), 50);
+    let warnings = answer["meta"]["warnings"].as_array().unwrap();
+    let codes: Vec<_> = warnings.iter().map(|warning| &warning["code"]).collect();
+    assert_eq!(codes, ["file_not_read"]);
+}
+
+/// The server's item names a place in the old text, and the file may hold another function there now.
+#[test]
+fn callers_are_not_followed_into_a_file_that_changed() {
+    let calls = [("alpha", "target"), ("beta", "alpha")];
+    let (fake, mut answers) = hierarchy(&["target", "alpha", "beta"], &calls);
+    let text = format!("// new\n{}", fake.text(LIB));
+    answers[format!("{INCOMING} alpha")]["write"] =
+        json!({"file": fake.path("workspace").join(LIB), "text": text});
+    fake.answers(&answers);
+    let command = ["calls", "target", "--file", LIB, "--depth", "3"];
+    fake.scia(&command).refused(5, "source_changed");
+}
+
+#[test]
+fn an_answer_about_calls_that_makes_no_sense_is_no_empty_list() {
+    let (mut fake, whole) = hierarchy(&["target", "alpha"], &[("alpha", "target")]);
+    let command = ["calls", "target", "--file", LIB];
+    let mut answers = whole.clone();
+    answers[format!("{INCOMING} target")]["result"][0]["from"]["selectionRange"] = Value::Null;
+    fake.answers(&answers);
+    fake.scia(&command).refused(8, "malformed_server_result");
+
+    let mut answers = whole.clone();
+    answers[PREPARE] = json!({"result": null});
+    fake.answers(&answers);
+    fake.scia(&command).refused(3, "not_a_function");
+
+    // The capabilities are those of the server's start.
+    assert!(fake.stop().output.status.success());
+    fake.capabilities["callHierarchyProvider"] = json!(false);
+    fake.answers(&whole);
+    fake.scia(&command).refused(4, "capability_unavailable");
+}
