@@ -1,0 +1,1349 @@
+{
+  "date": "2026-12-25",
+  "agent": "Claude Code 2.1.346",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "languageServer": "rust-analyzer 1.100.0-nightly (5ceaf66 2026-09-25)",
+  "workspace": "lspctl b357e43",
+  "tools": {
+    "scia": "0.0.1 at d7c4725",
+    "lspctl": "0.1.5 at b357e43",
+    "serena": "2.1.0, LSP, context claude-code, tools interface"
+  },
+  "addedToEveryPrompt": "Use TOOL to find, read and change code by symbol. Use text search and ordinary edits only for what it cannot do. Work only in the current directory. Do not commit.",
+  "scenarios": {
+    "s1": {
+      "prompt": "Two different things in this crate are called `create_preview`: the method of the trait `PreviewCreator` (src/query.rs), and the method of the preview store (src/mutation/state.rs). Tell them apart. Change no file.\n\nFind the types that implement the trait `PreviewCreator`, every call of the trait's method, and every call of the store's method, in tests too. A definition is not a call. For a call give the line on which the name `create_preview` stands.\n\nEnd your answer with one fenced JSON block of this form, and no other fenced block after it:\n```json\n{\"implementors\": [\"TypeName\"], \"trait_calls\": [\"src/file.rs:123\"], \"store_calls\": [\"src/file.rs:123\"]}\n```\n",
+      "expected": {
+        "implementors": [
+          "MutationPreviewCreator"
+        ],
+        "trait_calls": [
+          "src/query.rs:2003"
+        ],
+        "store_calls": [
+          "src/mutation.rs:411",
+          "src/mutation.rs:533",
+          "src/mutation.rs:634",
+          "src/mutation/application.rs:3124"
+        ]
+      }
+    },
+    "s2": {
+      "prompt": "Several modules of this crate have a function called `now_rfc3339`. Rename only the one defined in src/mutation/state.rs to `utc_timestamp`, with all its uses. The other functions of that name and their uses stay as they are. Finish with `cargo check --tests`, which must pass; do not run the tests.\n"
+    },
+    "s3": {
+      "prompt": "Several modules of this crate have a function called `parse_duration`. Change only the one in src/mutation/application.rs:\n- it also reads hours, with the suffix `h`;\n- a number of minutes or hours too large for the seconds of a `Duration` (u64) gives `None`, not a clamped value.\nEverything else it does stays the same, and so does its signature. Change no other function and no other file, and add no tests. Finish with `cargo check`, which must pass; do not run the tests.\n",
+      "test": "\n#[cfg(test)]\nmod hidden_duration {\n    use super::parse_duration;\n    use std::time::Duration;\n    #[test]\n    fn hours() {\n        assert_eq!(parse_duration(\"2h\"), Some(Duration::from_secs(7200)));\n        assert_eq!(parse_duration(\"h\"), None);\n    }\n    #[test]\n    fn overflow() {\n        assert_eq!(parse_duration(\"18446744073709551615m\"), None);\n        assert_eq!(parse_duration(\"18446744073709551615h\"), None);\n        assert_eq!(parse_duration(\"18446744073709551615s\"), Some(Duration::from_secs(u64::MAX)));\n    }\n    #[test]\n    fn as_before() {\n        assert_eq!(parse_duration(\"250ms\"), Some(Duration::from_millis(250)));\n        assert_eq!(parse_duration(\"3s\"), Some(Duration::from_secs(3)));\n        assert_eq!(parse_duration(\"4m\"), Some(Duration::from_secs(240)));\n        assert_eq!(parse_duration(\"5\"), None);\n    }\n}\n"
+    }
+  },
+  "runs": [
+    {
+      "scenario": "s1",
+      "arm": "lspctl",
+      "run": 1,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 20.369,
+      "turns": 6,
+      "cost": 0.146876,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 3772,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 98380,
+      "cacheRead": 86780,
+      "outputTokens": 1838,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "lspctl",
+      "run": 2,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 53.548,
+      "turns": 9,
+      "cost": 0.16863500000000003,
+      "toolCalls": 7,
+      "semanticCalls": 5,
+      "tools": {
+        "Bash": 6,
+        "Skill": 1
+      },
+      "toolResultBytes": 3546,
+      "toolErrors": 1,
+      "denials": 0,
+      "inputTokens": 163207,
+      "cacheRead": 151015,
+      "outputTokens": 2048,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "lspctl",
+      "run": 3,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 25.836,
+      "turns": 7,
+      "cost": 0.14932840000000003,
+      "toolCalls": 5,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 4,
+        "Skill": 1
+      },
+      "toolResultBytes": 2590,
+      "toolErrors": 1,
+      "denials": 0,
+      "inputTokens": 119519,
+      "cacheRead": 108002,
+      "outputTokens": 1782,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "lspctl",
+      "run": 4,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 16.571,
+      "turns": 6,
+      "cost": 0.1392998,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 2839,
+      "toolErrors": 1,
+      "denials": 0,
+      "inputTokens": 98164,
+      "cacheRead": 86799,
+      "outputTokens": 1553,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "lspctl",
+      "run": 5,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 49.444,
+      "turns": 10,
+      "cost": 0.18484640000000005,
+      "toolCalls": 8,
+      "semanticCalls": 6,
+      "tools": {
+        "Bash": 7,
+        "Skill": 1
+      },
+      "toolResultBytes": 3991,
+      "toolErrors": 2,
+      "denials": 0,
+      "inputTokens": 186338,
+      "cacheRead": 173552,
+      "outputTokens": 2396,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "scia",
+      "run": 1,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 18.731,
+      "turns": 6,
+      "cost": 0.1339614,
+      "toolCalls": 4,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 7498,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 94732,
+      "cacheRead": 83007,
+      "outputTokens": 1180,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "scia",
+      "run": 2,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 17.123,
+      "turns": 6,
+      "cost": 0.1183194,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 2308,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 93428,
+      "cacheRead": 83657,
+      "outputTokens": 1173,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "scia",
+      "run": 3,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 23.707,
+      "turns": 6,
+      "cost": 0.11706919999999998,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 2550,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 92980,
+      "cacheRead": 83186,
+      "outputTokens": 1106,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "scia",
+      "run": 4,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 17.355,
+      "turns": 6,
+      "cost": 0.12047540000000001,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 2430,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 93073,
+      "cacheRead": 83237,
+      "outputTokens": 1259,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "scia",
+      "run": 5,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 25.06,
+      "turns": 6,
+      "cost": 0.1402834,
+      "toolCalls": 4,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 7812,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 95496,
+      "cacheRead": 83457,
+      "outputTokens": 1366,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "serena",
+      "run": 1,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 21.48,
+      "turns": 6,
+      "cost": 0.1587716,
+      "toolCalls": 5,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 1,
+        "ToolSearch": 1,
+        "mcp__serena__find_referencing_symbols": 2,
+        "mcp__serena__find_symbol": 1
+      },
+      "toolResultBytes": 3838,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 90593,
+      "cacheRead": 76018,
+      "outputTokens": 1350,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "serena",
+      "run": 2,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 21.965,
+      "turns": 6,
+      "cost": 0.1631186,
+      "toolCalls": 5,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 2,
+        "ToolSearch": 1,
+        "mcp__serena__find_referencing_symbols": 1,
+        "mcp__serena__find_symbol": 1
+      },
+      "toolResultBytes": 3774,
+      "toolErrors": 1,
+      "denials": 0,
+      "inputTokens": 114483,
+      "cacheRead": 99993,
+      "outputTokens": 1362,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "serena",
+      "run": 3,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 17.137,
+      "turns": 4,
+      "cost": 0.14399,
+      "toolCalls": 3,
+      "semanticCalls": 0,
+      "tools": {
+        "Bash": 3
+      },
+      "toolResultBytes": 4287,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 85058,
+      "cacheRead": 72690,
+      "outputTokens": 1527,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "serena",
+      "run": 4,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 22.4,
+      "turns": 7,
+      "cost": 0.1671174,
+      "toolCalls": 6,
+      "semanticCalls": 4,
+      "tools": {
+        "Bash": 1,
+        "ToolSearch": 1,
+        "mcp__serena__find_implementations": 1,
+        "mcp__serena__find_referencing_symbols": 2,
+        "mcp__serena__find_symbol": 1
+      },
+      "toolResultBytes": 4015,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 113803,
+      "cacheRead": 99047,
+      "outputTokens": 1465,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "arm": "serena",
+      "run": 5,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 29.016,
+      "turns": 6,
+      "cost": 0.1564612,
+      "toolCalls": 5,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 1,
+        "ToolSearch": 1,
+        "mcp__serena__find_referencing_symbols": 2,
+        "mcp__serena__find_symbol": 1
+      },
+      "toolResultBytes": 3683,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 87696,
+      "cacheRead": 73666,
+      "outputTokens": 1476,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "lspctl",
+      "run": 1,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 32.933,
+      "turns": 9,
+      "cost": 0.17865359999999997,
+      "toolCalls": 7,
+      "semanticCalls": 4,
+      "tools": {
+        "Bash": 6,
+        "Skill": 1
+      },
+      "toolResultBytes": 6395,
+      "toolErrors": 2,
+      "denials": 0,
+      "inputTokens": 164703,
+      "cacheRead": 151188,
+      "outputTokens": 2018,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "lspctl",
+      "run": 2,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 51.948,
+      "turns": 11,
+      "cost": 0.1965264,
+      "toolCalls": 9,
+      "semanticCalls": 4,
+      "tools": {
+        "Bash": 7,
+        "Read": 1,
+        "Skill": 1
+      },
+      "toolResultBytes": 6478,
+      "toolErrors": 2,
+      "denials": 0,
+      "inputTokens": 209467,
+      "cacheRead": 195532,
+      "outputTokens": 2301,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "lspctl",
+      "run": 3,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 26.501,
+      "turns": 9,
+      "cost": 0.1698692,
+      "toolCalls": 7,
+      "semanticCalls": 4,
+      "tools": {
+        "Bash": 6,
+        "Skill": 1
+      },
+      "toolResultBytes": 6381,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 163417,
+      "cacheRead": 150226,
+      "outputTokens": 1718,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "lspctl",
+      "run": 4,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 44.651,
+      "turns": 10,
+      "cost": 0.171198,
+      "toolCalls": 8,
+      "semanticCalls": 5,
+      "tools": {
+        "Bash": 7,
+        "Skill": 1
+      },
+      "toolResultBytes": 5877,
+      "toolErrors": 1,
+      "denials": 0,
+      "inputTokens": 183347,
+      "cacheRead": 170370,
+      "outputTokens": 1669,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "lspctl",
+      "run": 5,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 44.495,
+      "turns": 8,
+      "cost": 0.15819,
+      "toolCalls": 6,
+      "semanticCalls": 4,
+      "tools": {
+        "Bash": 5,
+        "Skill": 1
+      },
+      "toolResultBytes": 3682,
+      "toolErrors": 2,
+      "denials": 0,
+      "inputTokens": 139866,
+      "cacheRead": 127790,
+      "outputTokens": 1804,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "scia",
+      "run": 1,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 18.175,
+      "turns": 7,
+      "cost": 0.11890059999999998,
+      "toolCalls": 5,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 4,
+        "Skill": 1
+      },
+      "toolResultBytes": 4885,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 114763,
+      "cacheRead": 104143,
+      "outputTokens": 658,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "scia",
+      "run": 2,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 24.59,
+      "turns": 6,
+      "cost": 0.11591979999999999,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 4964,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 96078,
+      "cacheRead": 85439,
+      "outputTokens": 688,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "scia",
+      "run": 3,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 15.628,
+      "turns": 6,
+      "cost": 0.11297639999999999,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 4714,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 95761,
+      "cacheRead": 85322,
+      "outputTokens": 622,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "scia",
+      "run": 4,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 28.137,
+      "turns": 6,
+      "cost": 0.1167908,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 4772,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 95948,
+      "cacheRead": 85394,
+      "outputTokens": 766,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "scia",
+      "run": 5,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 20.099,
+      "turns": 6,
+      "cost": 0.11913740000000002,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 5679,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 96752,
+      "cacheRead": 85787,
+      "outputTokens": 715,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "serena",
+      "run": 1,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 20.714,
+      "turns": 6,
+      "cost": 0.15721000000000002,
+      "toolCalls": 5,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 2,
+        "ToolSearch": 1,
+        "mcp__serena__find_referencing_symbols": 1,
+        "mcp__serena__rename_symbol": 1
+      },
+      "toolResultBytes": 3859,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 137019,
+      "cacheRead": 122730,
+      "outputTokens": 920,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "serena",
+      "run": 2,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 26.36,
+      "turns": 7,
+      "cost": 0.15239940000000002,
+      "toolCalls": 6,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "ToolSearch": 1,
+        "mcp__serena__find_symbol": 1,
+        "mcp__serena__rename_symbol": 1
+      },
+      "toolResultBytes": 2497,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 135432,
+      "cacheRead": 121637,
+      "outputTokens": 888,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "serena",
+      "run": 3,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 20.534,
+      "turns": 7,
+      "cost": 0.15424380000000001,
+      "toolCalls": 6,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "ToolSearch": 1,
+        "mcp__serena__find_symbol": 1,
+        "mcp__serena__rename_symbol": 1
+      },
+      "toolResultBytes": 2411,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 135406,
+      "cacheRead": 121579,
+      "outputTokens": 968,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "serena",
+      "run": 4,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 29.547,
+      "turns": 7,
+      "cost": 0.1630716,
+      "toolCalls": 6,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 2,
+        "ToolSearch": 1,
+        "mcp__serena__find_referencing_symbols": 1,
+        "mcp__serena__find_symbol": 1,
+        "mcp__serena__rename_symbol": 1
+      },
+      "toolResultBytes": 4657,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 138651,
+      "cacheRead": 123878,
+      "outputTokens": 1008,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "arm": "serena",
+      "run": 5,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 27.922,
+      "turns": 7,
+      "cost": 0.163924,
+      "toolCalls": 6,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 2,
+        "ToolSearch": 1,
+        "mcp__serena__find_referencing_symbols": 1,
+        "mcp__serena__find_symbol": 1,
+        "mcp__serena__rename_symbol": 1
+      },
+      "toolResultBytes": 4349,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 138126,
+      "cacheRead": 123420,
+      "outputTokens": 1082,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "lspctl",
+      "run": 1,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 22.401,
+      "turns": 8,
+      "cost": 0.1342768,
+      "toolCalls": 6,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Edit": 1,
+        "Read": 1,
+        "Skill": 1
+      },
+      "toolResultBytes": 2865,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 117932,
+      "cacheRead": 106704,
+      "outputTokens": 1158,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "lspctl",
+      "run": 2,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 18.237,
+      "turns": 8,
+      "cost": 0.1434194,
+      "toolCalls": 6,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Edit": 1,
+        "Read": 1,
+        "Skill": 1
+      },
+      "toolResultBytes": 5599,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 122730,
+      "cacheRead": 110317,
+      "outputTokens": 1105,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "lspctl",
+      "run": 3,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 20.586,
+      "turns": 9,
+      "cost": 0.14594000000000001,
+      "toolCalls": 7,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 4,
+        "Edit": 1,
+        "Read": 1,
+        "Skill": 1
+      },
+      "toolResultBytes": 3169,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 138919,
+      "cacheRead": 127320,
+      "outputTokens": 1387,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "lspctl",
+      "run": 4,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 33.932,
+      "turns": 8,
+      "cost": 0.1370992,
+      "toolCalls": 6,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 3,
+        "Edit": 1,
+        "Read": 1,
+        "Skill": 1
+      },
+      "toolResultBytes": 2642,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 117827,
+      "cacheRead": 106596,
+      "outputTokens": 1299,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "lspctl",
+      "run": 5,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 17.731,
+      "turns": 7,
+      "cost": 0.128631,
+      "toolCalls": 5,
+      "semanticCalls": 1,
+      "tools": {
+        "Bash": 2,
+        "Edit": 1,
+        "Read": 1,
+        "Skill": 1
+      },
+      "toolResultBytes": 2800,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 97573,
+      "cacheRead": 86435,
+      "outputTokens": 1114,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "scia",
+      "run": 1,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 25.903,
+      "turns": 6,
+      "cost": 0.1334534,
+      "toolCalls": 4,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 7422,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 99285,
+      "cacheRead": 87447,
+      "outputTokens": 1065,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "scia",
+      "run": 2,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 20.403,
+      "turns": 6,
+      "cost": 0.1290322,
+      "toolCalls": 4,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 7425,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 99027,
+      "cacheRead": 87321,
+      "outputTokens": 898,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "scia",
+      "run": 3,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 21.124,
+      "turns": 6,
+      "cost": 0.13254819999999998,
+      "toolCalls": 4,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 7422,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 99249,
+      "cacheRead": 87421,
+      "outputTokens": 1024,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "scia",
+      "run": 4,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 32.081,
+      "turns": 6,
+      "cost": 0.13409759999999998,
+      "toolCalls": 4,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 7390,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 99373,
+      "cacheRead": 87488,
+      "outputTokens": 1078,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "scia",
+      "run": 5,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 21.904,
+      "turns": 6,
+      "cost": 0.133369,
+      "toolCalls": 4,
+      "semanticCalls": 3,
+      "tools": {
+        "Bash": 3,
+        "Skill": 1
+      },
+      "toolResultBytes": 7390,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 99231,
+      "cacheRead": 87405,
+      "outputTokens": 1066,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "serena",
+      "run": 1,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 19.138,
+      "turns": 5,
+      "cost": 0.1326772,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 1,
+        "ToolSearch": 1,
+        "mcp__serena__find_symbol": 1,
+        "mcp__serena__replace_symbol_body": 1
+      },
+      "toolResultBytes": 857,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 86325,
+      "cacheRead": 73686,
+      "outputTokens": 843,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "serena",
+      "run": 2,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 14.767,
+      "turns": 5,
+      "cost": 0.1337452,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 1,
+        "ToolSearch": 1,
+        "mcp__serena__find_symbol": 1,
+        "mcp__serena__replace_symbol_body": 1
+      },
+      "toolResultBytes": 857,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 86336,
+      "cacheRead": 73686,
+      "outputTokens": 892,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "serena",
+      "run": 3,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 14.646,
+      "turns": 5,
+      "cost": 0.1337572,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 1,
+        "ToolSearch": 1,
+        "mcp__serena__find_symbol": 1,
+        "mcp__serena__replace_symbol_body": 1
+      },
+      "toolResultBytes": 857,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 86335,
+      "cacheRead": 73686,
+      "outputTokens": 893,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "serena",
+      "run": 4,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 26.576,
+      "turns": 5,
+      "cost": 0.1339452,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 1,
+        "ToolSearch": 1,
+        "mcp__serena__find_symbol": 1,
+        "mcp__serena__replace_symbol_body": 1
+      },
+      "toolResultBytes": 858,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 86336,
+      "cacheRead": 73686,
+      "outputTokens": 902,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "arm": "serena",
+      "run": 5,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 15.597,
+      "turns": 5,
+      "cost": 0.1367274,
+      "toolCalls": 4,
+      "semanticCalls": 2,
+      "tools": {
+        "Bash": 1,
+        "ToolSearch": 1,
+        "mcp__serena__find_symbol": 1,
+        "mcp__serena__replace_symbol_body": 1
+      },
+      "toolResultBytes": 857,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 108827,
+      "cacheRead": 96237,
+      "outputTokens": 840,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    }
+  ],
+  "withoutSemanticTool": [
+    {
+      "scenario": "s2",
+      "run": 0,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 18.573,
+      "turns": 4,
+      "cost": 0.098582,
+      "toolCalls": 3,
+      "tools": {
+        "Bash": 3
+      },
+      "toolResultBytes": 3394,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 73219,
+      "cacheRead": 65810,
+      "outputTokens": 1309,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s1",
+      "run": 0,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 14.768,
+      "turns": 4,
+      "cost": 0.13990460000000002,
+      "toolCalls": 3,
+      "tools": {
+        "Bash": 3
+      },
+      "toolResultBytes": 4464,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 84336,
+      "cacheRead": 72163,
+      "outputTokens": 1406,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s2",
+      "run": 0,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 16.797,
+      "turns": 4,
+      "cost": 0.1300792,
+      "toolCalls": 3,
+      "tools": {
+        "Bash": 3
+      },
+      "toolResultBytes": 2815,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 83050,
+      "cacheRead": 71396,
+      "outputTokens": 1130,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    },
+    {
+      "scenario": "s3",
+      "run": 0,
+      "ok": true,
+      "why": "",
+      "subtype": "success",
+      "seconds": 16.154,
+      "turns": 5,
+      "cost": 0.1258362,
+      "toolCalls": 4,
+      "tools": {
+        "Bash": 2,
+        "Edit": 1,
+        "Read": 1
+      },
+      "toolResultBytes": 2635,
+      "toolErrors": 0,
+      "denials": 0,
+      "inputTokens": 82577,
+      "cacheRead": 71101,
+      "outputTokens": 992,
+      "model": [
+        "claude-opus-5-5"
+      ]
+    }
+  ]
+}

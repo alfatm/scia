@@ -160,13 +160,55 @@ The answers of lspctl also list every open document with its digest, which is wh
 - Processor use of the Owner and the server, and the time a request waits in the Owner's queue, were not measured
   apart; the latency under 4 and 8 clients contains the queue.
 
+## Agents with scia, lspctl and Serena
+
+45 runs of Claude Code (Opus 5.5, medium effort) on 2026-12-25: three tasks, three tools, five runs each, every run in a
+fresh copy of lspctl with a cold language server. The three tools ran side by side, so they shared the load of the
+machine, an average of 60 to 160. A script judged each result. Prompts and every run are in
+[agent-comparison.json](agent-comparison.json).
+
+| Tool | How it was given |
+|---|---|
+| scia, lspctl | the command and its own skill |
+| Serena 2.1.0 | language server mode, its classic tools, its context for Claude Code, and the system prompt it prints for Claude Code. Its default interface for this agent, the REPL, was not measured |
+
+Medians; the range is the fastest and the slowest of the five.
+
+| Task | Tool | Right | Seconds | Tool calls | Input tokens | Cost |
+|---|---|---|---|---|---|---|
+| find the calls of two methods of the same name | scia | 5 of 5 | 18.7 (17 to 25) | 4 | 93 000 | $0.12 |
+| | lspctl | 5 of 5 | 25.8 (17 to 54) | 5 | 120 000 | $0.15 |
+| | Serena | 5 of 5 | 22.0 (17 to 29) | 5 | 91 000 | $0.16 |
+| rename one of three functions of the same name | scia | 5 of 5 | 20.1 (16 to 28) | 4 | 96 000 | $0.12 |
+| | lspctl | 5 of 5 | 44.5 (27 to 52) | 7 | 165 000 | $0.17 |
+| | Serena | 5 of 5 | 26.4 (21 to 30) | 6 | 137 000 | $0.16 |
+| change one function | scia | 5 of 5 | 21.9 (20 to 32) | 4 | 99 000 | $0.13 |
+| | lspctl | 5 of 5 | 20.6 (18 to 34) | 6 | 118 000 | $0.14 |
+| | Serena | 5 of 5 | **15.6** (15 to 27) | 4 | **86 000** | $0.13 |
+| all 15 | scia | 15 of 15 | 21.1 | 4 | 96 000 | $0.12 |
+| | lspctl | 15 of 15 | 26.5 | 6 | 139 000 | $0.15 |
+| | Serena | 15 of 15 | 21.5 | 5 | 109 000 | $0.15 |
+
+- **Wall time no worse than Serena's: met over all runs, by 2%, which is within the noise.** The target of 15% faster is not
+  reached. scia was ahead in the rename and the search, and 6 seconds behind in the change of one function.
+- **Context no more than Serena's: met over all runs, by 12%.** In two of the three tasks scia used slightly more. Part of
+  Serena's tokens is the system prompt above.
+- Input tokens count every turn again, cached or not. The output of the tools alone was larger with scia, 5.7 KB against
+  3.7 KB, because it includes the skill.
+- The agents with lspctl lost time to a language server that had not finished its index: they slept, or asked again.
+- One run with Serena used only text search.
+- **Text search does these tasks as well.** In four trials, one or two per task, Serena failed to start and the agent went on
+  with `grep`, `sed` and ordinary edits: all four were right, in 15 to 19 seconds. They are too few to rank, but nothing here
+  shows that a semantic tool pays off on tasks of this size.
+- Five runs of three small tasks, one model and one crate are a first indication, not a statistic.
+
 ## Not run
 
 | | Why |
 |---|---|
-| Comparison with Serena: bytes, tokens, wall time | needs agent runs or a harness for its tools |
-| Agents solving tasks from end to end with scia, lspctl and Serena, five runs each | costs money, and needs the owner's go-ahead |
-| Token counts | no tokenizer was used |
+| Harder tasks, larger repositories, other models and agents | outside the agreed 45 runs |
+| The same tasks with no semantic tool, five runs each | the same; the trials above say that it is the next thing to measure |
+| Memory and processor use during the agent runs | not recorded |
 
-The budgets that rest on them, wall time and context no worse than Serena's, are **open**. The target of 20% less context
-than lspctl for find, read and refs is reached in bytes: 46 to 57% less as JSON, 81 to 91% less in the compact form.
+The target of 20% less context than lspctl for find, read and refs is reached in bytes: 46 to 57% less as JSON, 81 to 91%
+less in the compact form.
