@@ -56,11 +56,6 @@ pub struct Session {
     opened_at: Instant,
 }
 
-/// Whether an answer names a place.
-fn holds_any(locations: &Value) -> bool {
-    !locations.is_null() && locations.as_array().is_none_or(|found| !found.is_empty())
-}
-
 /// What a command cost. Calls count every round trip to the backend, repeated ones and status reads too.
 #[derive(Debug, Default)]
 struct Timings {
@@ -503,16 +498,16 @@ impl Session {
         })
     }
 
-    /// Whether the server knows what stands at each place, in the order of the places; shorter when `time` is over, or half
+    /// Where the server says that what stands at each place is defined, in the order of the places; shorter when `time` is over, or half
     /// of the time that is left, because the command has more to ask. For many small questions after one of `query`, which
     /// has waited for the index.
-    pub fn know(&mut self, places: &[(&str, SourcePosition)], time: Duration) -> Vec<bool> {
+    pub fn definitions(&mut self, places: &[(&str, SourcePosition)], time: Duration) -> Vec<Value> {
         let next = AtomicUsize::new(0);
         let now = Instant::now();
         let until = now + time.min(self.deadline.saturating_duration_since(now) / 2);
         let backend = &self.backend;
         let ask = || {
-            let mut known = Vec::new();
+            let mut found = Vec::new();
             while Instant::now() < until {
                 let index = next.fetch_add(1, Ordering::Relaxed);
                 let Some((file, at)) = places.get(index) else {
@@ -523,21 +518,21 @@ impl Session {
                     std::thread::sleep(POLL);
                     answer = backend.definition(Path::new(file), *at);
                 }
-                known.push((index, answer.is_ok_and(|answer| holds_any(&answer.result))));
+                found.push((index, answer.map_or(Value::Null, |answer| answer.result)));
             }
-            known
+            found
         };
-        let mut known: Vec<(usize, bool)> = std::thread::scope(|scope| {
+        let mut found: Vec<(usize, Value)> = std::thread::scope(|scope| {
             let workers: Vec<_> = (0..WORKERS).map(|_| scope.spawn(ask)).collect();
             let answers = workers.into_iter().filter_map(|worker| worker.join().ok());
             answers.flatten().collect()
         });
-        self.timings.backend_calls += known.len();
-        known.sort_unstable();
+        self.timings.backend_calls += found.len();
+        found.sort_unstable_by_key(|(index, _)| *index);
         // Up to the first that is missing.
-        let in_order = known.into_iter().enumerate();
+        let in_order = found.into_iter().enumerate();
         let in_order = in_order.take_while(|(index, (asked, _))| index == asked);
-        in_order.map(|(_, (_, known))| known).collect()
+        in_order.map(|(_, (_, found))| found).collect()
     }
 
     /// Whether there is time for another question, with some kept back for the answer itself.

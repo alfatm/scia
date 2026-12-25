@@ -55,8 +55,8 @@ is needed: the first command starts the server and waits for its index.
 ## What a list may lack
 
 - The first lines, those with `!`, tell what may be missing. For Rust `unresolved_uses` shows lines that hold the name and
-  that the server does not know: inactive `cfg` and features, macro bodies, `quote!`, doctests, files of no crate. They are
-  not in the list or its count. Read each. To explain code, the list with these lines is enough.
+  that the server does not know or has left out: inactive `cfg` and features, macro bodies, `quote!`, doctests, files of no
+  crate. They are not in the list or its count. Read each. To explain code, the list with these lines is enough.
 - **Before you call something unused, delete it, or change its name or parameters**, run `rg -w NAME` too and account for each
   line that is not in the list. A use the list lacks may break only another platform, feature or doctest, so your own build
   passing does not prove that there is none. Say which uses you found that way.

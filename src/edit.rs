@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::ops::Range;
 use std::path::Path;
+use std::time::Duration;
 
 use lspctl::{Evidence, ExpectedTarget, SourcePosition};
 use serde_json::{Value, json};
@@ -387,7 +388,7 @@ fn rename(
     let references = occurrence.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, true, MAX_REFERENCES)
     })?;
-    let unresolved = occurrence.unresolved(session, &references.spots);
+    let unresolved = occurrence.unresolved(session, &references, Duration::MAX)?;
     if let Some(unsearched) = &references.unsearched {
         return Err(incomplete(unsearched));
     }
@@ -455,7 +456,7 @@ fn rename(
 /// Refuses when the name stands where the server does not look, or does not know what it means: the rename would leave a
 /// use there as it is.
 fn not_mentioned(
-    session: &Session,
+    session: &mut Session,
     target: &Target,
     others: &[String],
     unresolved: &Unresolved,
@@ -475,10 +476,12 @@ fn not_mentioned(
             let message = "after you have looked with `rg -w`, --mentions-checked goes on";
             Err(incomplete(&format!("{cut}; {message}")))
         };
+        // What the server was not asked about is told, and stops nothing.
+        unresolved.warn(session, target.symbol.name());
         return unresolved.cut.as_ref().map_or(Ok(()), unsearched);
     }
     let mut message = format!(
-        "the server does not know what {} is on {} lines, and the rename would leave them as they are; look at each, run the same command again with --mentions-checked, and after the apply change those that are uses by hand",
+        "{} stands on {} lines that the server does not know or leaves out, and the rename would leave them as they are; look at each, run the same command again with --mentions-checked, and after the apply change those that are uses by hand",
         target.symbol.name(),
         mentions.total
     );

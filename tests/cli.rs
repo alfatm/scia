@@ -635,7 +635,7 @@ impl Other {
         self.create();
     }
 }
-type Near = UserService;
+use crate::near::Near;
 type Far = Near;
 #[cfg(any())]
 const FAR: fn() = Far::create;
@@ -652,6 +652,8 @@ impl Pipe {
 }
 ";
         std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+        let near = "pub use crate::service::UserService as Near;\n";
+        std::fs::write(workspace.join("src/near.rs"), near).unwrap();
         let loose = "fn loose(service: &UserService) { service.create(\"loose\"); }\n";
         std::fs::write(workspace.join("src/loose.rs"), loose).unwrap();
     });
@@ -699,6 +701,37 @@ impl Pipe {
     // Whatever it knows is no doubt.
     let known = fixture.scia(&["refs", "Repository/load"]).ok();
     assert_eq!(known["meta"]["warnings"], json!([]));
+}
+
+/// The server knows the name in the second crate, and still lists the uses of the first alone.
+#[test]
+fn uses_that_the_server_leaves_out_are_named() {
+    let fixture = Fixture::cold_with(|workspace| {
+        std::fs::create_dir(workspace.join("tests/common")).unwrap();
+        std::fs::write(
+            workspace.join("tests/common/mod.rs"),
+            "pub fn helper() {}\n",
+        )
+        .unwrap();
+        for file in ["one", "two"] {
+            let text = "mod common;\n#[test]\nfn t() {\n    common::helper();\n}\n";
+            std::fs::write(workspace.join(format!("tests/{file}.rs")), text).unwrap();
+        }
+    });
+    let refs = ["refs", "helper", "--file", "tests/common/mod.rs"];
+    let answer = fixture.scia(&refs).ok();
+    let listed = answer["result"]["items"].as_array().unwrap();
+    let mut lines: Vec<String> = spots(&json!(listed));
+    let warnings = answer["meta"]["warnings"].as_array().unwrap();
+    let told = warnings.iter().find(|one| one["code"] == "unresolved_uses");
+    let told = told.unwrap()["message"].as_str().unwrap();
+    lines.extend(told.lines().skip(1).map(str::to_owned));
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for file in ["tests/one.rs:4", "tests/two.rs:4"] {
+        assert!(lines.iter().any(|line| line.starts_with(file)), "{lines:?}");
+    }
+    let rename = ["rename", "helper", "aid", "--file", "tests/common/mod.rs"];
+    fixture.scia(&rename).refused(5, "still_mentioned");
 }
 
 /// What was not searched may hold a use, so the list proves less, and a rename would guess.

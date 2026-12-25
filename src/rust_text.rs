@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::backend::Session;
 use crate::mentions::is_word;
+use crate::navigation::MAX_LINE_CHARACTERS;
 use crate::projects::MAX_READ;
 use crate::symbols::{Selector, SymbolKind};
 
@@ -45,17 +46,25 @@ pub struct Candidate {
     /// From 0, as the column, which counts characters.
     pub line: u32,
     pub column: u32,
-    /// The line, without the blanks around it.
+    /// The beginning of the line, without the blanks around it.
     pub text: String,
-    /// It stands in a macro or an example, where the server often knows nothing.
+    /// It stands in a macro, an example, or a file with a `cfg`, where the server may know nothing.
     pub doubtful: bool,
+    /// It names a function that is defined there.
+    pub defines: bool,
 }
 
 /// The places in all Rust files that may use it by their text, those in files with the name of its type first.
 pub fn candidates(session: &Session, used: &Used) -> Result<Vec<Candidate>, String> {
     let own_type = used.own_type;
-    let holds =
-        |text: &str| text.contains(used.name) || own_type.is_some_and(|own| text.contains(own));
+    let mut renamed = BTreeSet::new();
+    let holds = |text: &str| {
+        if own_type.is_some() {
+            let pairs = renamed_types(text).into_iter();
+            renamed.extend(pairs.map(|(one, other)| (one.to_owned(), other.to_owned())));
+        }
+        text.contains(used.name)
+    };
     let files = reading(session, holds)?;
     let mut types = BTreeSet::new();
     let mut waiting: Vec<&str> = own_type.into_iter().collect();
@@ -63,7 +72,10 @@ pub fn candidates(session: &Session, used: &Used) -> Result<Vec<Candidate>, Stri
     while let Some(name) = waiting.pop() {
         let new = types.insert(name);
         if new {
-            waiting.extend(files.iter().flat_map(|(_, text)| other_names(text, name)));
+            for (one, other) in &renamed {
+                waiting.extend((one == name).then_some(other.as_str()));
+                waiting.extend((other == name).then_some(one.as_str()));
+            }
         }
     }
     let mut candidates = Vec::new();
@@ -83,14 +95,17 @@ fn in_lines(file: &str, text: &str, places: &[(usize, bool)]) -> Vec<Candidate> 
     let mut start = 0;
     for (number, line) in (0..).zip(text.split_inclusive('\n')) {
         let end = start + line.len();
+        let (mut read, mut column) = (start, 0);
         while let Some((at, doubtful)) = places.next_if(|(at, _)| *at < end) {
-            let column = text[start..*at].chars().count();
+            column += text[read..*at].chars().count();
+            read = *at;
             found.push(Candidate {
                 file: file.to_owned(),
                 line: number,
                 column: u32::try_from(column).unwrap_or(u32::MAX),
-                text: line.trim().to_owned(),
+                text: line.trim().chars().take(MAX_LINE_CHARACTERS).collect(),
                 doubtful: *doubtful,
+                defines: last_word(&text[..*at]) == "fn",
             });
         }
         start = end;
@@ -98,30 +113,35 @@ fn in_lines(file: &str, text: &str, places: &[(usize, bool)]) -> Vec<Candidate> 
     found
 }
 
-/// What else the text calls the type: `B` in `use a::A as B` and in `type B = a::A`.
-fn other_names<'a>(text: &'a str, own: &str) -> Vec<&'a str> {
-    let mut names = Vec::new();
-    for (_, before, after) in places(text, own) {
-        let first = |text: &'a str| text.trim_start().split(|next| !is_word(next)).next();
-        let renamed = after.trim_start().strip_prefix("as ").and_then(first);
-        let line = before
-            .rsplit(['\n', ';', '{', '}'])
-            .next()
-            .unwrap_or_default();
-        let aliased = line
-            .rsplit_once("type ")
-            .filter(|(_, rest)| rest.contains('='));
-        let aliased = aliased.and_then(|(_, rest)| first(rest));
-        names.extend(renamed.into_iter().chain(aliased));
-    }
-    names.retain(|name| !name.is_empty() && *name != "_");
-    names
+/// Two names of one type: `A` and `B` in `use a::A as B` and in `type B = a::A<C>`.
+fn renamed_types(text: &str) -> Vec<(&str, &str)> {
+    let first = |text| words(text).next();
+    let imported = text.match_indices(" as ").filter_map(|(at, found)| {
+        let (before, after) = (last_word(&text[..at]), &text[at + found.len()..]);
+        Some((before, first(after)?))
+    });
+    let aliased = text.match_indices("type ").filter_map(|(at, found)| {
+        let statement = text[at + found.len()..].split([';', '{', '}']).next()?;
+        let (name, path) = statement.split_once('=')?;
+        let path = path.split('<').next()?;
+        Some((first(name)?, last_word(path)))
+    });
+    let is_type = |name: &str| name.starts_with(char::is_uppercase);
+    let renamed = imported.chain(aliased);
+    renamed
+        .filter(|(one, other)| is_type(one) && is_type(other))
+        .collect()
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    let words = text.split(|character| !is_word(character));
+    words.filter(|word| !word.is_empty())
 }
 
 /// The Rust files whose contents are wanted, relative to the workspace, with these contents.
 fn reading(
     session: &Session,
-    wanted: impl Fn(&str) -> bool,
+    mut wanted: impl FnMut(&str) -> bool,
 ) -> Result<Vec<(String, String)>, String> {
     let root = session.root();
     let in_time = || {
@@ -367,20 +387,39 @@ fn may_define(code: &str, name: &str) -> bool {
     })
 }
 
-/// Definitions and calls of macros, with their arguments.
+/// Definitions and calls of macros, with their arguments and all that stands in them, in the order of the text.
 fn macros(code: &str) -> Vec<Range<usize>> {
     let calls = code.match_indices('!').filter_map(|(at, _)| {
         let after = &code[at + 1..];
         // `macro_rules! name {`.
         let named = after.trim_start().trim_start_matches(is_word).trim_start();
         let called = code[..at].trim_end().ends_with(is_word) && named.starts_with(['(', '[', '{']);
-        called.then(|| at..at + 1 + group_end(after))
+        called.then_some((at, at + 1))
     });
     let by_keyword = places(code, "macro").map(|(at, _, after)| {
         let open = after.find('{').unwrap_or(after.len());
-        at..code.len() - after.len() + open + group_end(&after[open..])
+        (at, code.len() - after.len() + open)
     });
-    calls.chain(by_keyword).collect()
+    let mut starts: Vec<(usize, usize)> = calls.chain(by_keyword).collect();
+    starts.sort_unstable();
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for (at, open) in starts {
+        let outside = found.last().is_none_or(|last| at >= last.end);
+        if outside {
+            found.push(at..open + group_end(&code[open..]));
+        }
+    }
+    found
+}
+
+/// Whether a part of the code may be left out of the build. Tests are in it for the server.
+fn has_switch(code: &str) -> bool {
+    let mut switches = ["cfg", "cfg_attr"]
+        .into_iter()
+        .flat_map(|word| places(code, word));
+    switches.any(|(_, before, after)| {
+        before.trim_end().ends_with('[') && !after.trim_start().starts_with("(test)")
+    })
 }
 
 /// The end of the first pair of brackets, with all that stands in it.
@@ -435,11 +474,19 @@ fn examples(text: &str) -> Vec<Range<usize>> {
             examples.push(end - trimmed.len()..end);
             block = !trimmed.contains("*/");
         } else if let Some(shown) = documentation {
-            let fence = ["```", "~~~"]
-                .iter()
-                .any(|fence| shown.trim_start().starts_with(fence));
             let indented =
                 shown.starts_with("     ") || shown.trim_start_matches(' ').starts_with('\t');
+            // Behind the mark of a list or a quotation.
+            let bare = shown.trim_start_matches(|character: char| {
+                character.is_whitespace()
+                    || character.is_ascii_digit()
+                    || ".)-*+>".contains(character)
+            });
+            let info = ["```", "~~~"]
+                .iter()
+                .find_map(|fence| bare.strip_prefix(fence));
+            // Code in a line begins like a fence, and ends in it.
+            let fence = info.is_some_and(|info| !info.trim_start_matches('`').contains('`'));
             if fence {
                 fenced = !fenced;
             } else if fenced || indented {
@@ -462,17 +509,19 @@ impl Used<'_> {
         }
         let has_type = types.iter().any(|name| places(text, name).next().is_some());
         let code = code(text);
-        let macros = macros(&code);
+        let has_switch = has_switch(&code);
+        let mut macros = macros(&code).into_iter().peekable();
         let mut found = Vec::new();
         for (at, before, after) in places(&code, self.name) {
-            let in_macro = macros.iter().any(|range| range.contains(&at));
+            while macros.next_if(|range| range.end <= at).is_some() {}
+            let in_macro = macros.peek().is_some_and(|range| range.contains(&at));
             let may_be = if in_macro {
-                self.may_be_in_macro(types, before)
+                self.may_be_in_macro(types, before, after)
             } else {
                 self.may_be(types, has_type, before, after)
             };
             if may_be {
-                found.push((at, in_macro));
+                found.push((at, in_macro || has_switch));
             }
         }
         for example in examples(text) {
@@ -500,9 +549,10 @@ impl Used<'_> {
             (Some(SymbolKind::Field), _) => {
                 let named = next.starts_with(':') && !next.starts_with("::");
                 let begins = head.is_empty()
-                    || head.ends_with(['{', ',', ']'])
+                    || head.ends_with(['{', ',', ']', '('])
                     || ["mut", "ref"].contains(&last_word(head));
-                let short = begins && (next.is_empty() || next.starts_with([',', '}']));
+                // Also `#[derived(f)]`.
+                let short = begins && (next.is_empty() || next.starts_with([',', '}', ')']));
                 head.ends_with('.') || named || short
             }
             _ => true,
@@ -510,11 +560,12 @@ impl Used<'_> {
     }
 
     /// In a macro any word may become a use. Not the names and the kinds of its arguments, as in `$f:expr`.
-    fn may_be_in_macro(&self, types: &BTreeSet<&str>, before: &str) -> bool {
-        let head = before.trim_end();
+    fn may_be_in_macro(&self, types: &BTreeSet<&str>, before: &str, after: &str) -> bool {
+        let (head, next) = (before.trim_end(), after.trim_start());
         let argument = head
             .strip_suffix(':')
-            .is_some_and(|head| head.trim_end().trim_end_matches(is_word).ends_with('$'));
+            .is_some_and(|head| head.trim_end().trim_end_matches(is_word).ends_with('$'))
+            && !next.starts_with(['(', ':', '.', '{', '<', '!']);
         let path = head.strip_suffix("::");
         let through = |path| self.may_reach(types, true, path);
         !before.ends_with('$')
@@ -529,6 +580,10 @@ impl Used<'_> {
         let plain = word.starts_with(char::is_uppercase)
             && !path.trim_end().trim_end_matches(is_word).ends_with('$');
         let own = types.contains(word) || word == "Self" && has_type;
+        // `T::Item::new`: what this is depends on `T`.
+        let outer = path.trim_end().strip_suffix(word).unwrap_or_default();
+        let outer = outer.trim_end().strip_suffix("::").map(last_word);
+        let own = own || outer.is_some_and(|outer| outer.starts_with(char::is_uppercase));
         !plain || self.own_type.is_none() || own
     }
 }
@@ -681,15 +736,18 @@ mod tests {
     #[test]
     fn a_type_by_another_name_is_still_the_type() {
         for (text, expected) in [
-            ("pub use a::{Stack as Pile, B};", &["Pile"][..]),
-            ("pub(crate) type Pile<T> = a::Stack<T>;", &["Pile"]),
+            ("pub use a::{Stack as Pile, B};", &[("Stack", "Pile")][..]),
             (
-                "use a::Stack;\nfn f(b: Stack) -> B { type_of(b) as Stack }",
+                "pub(crate) type Pile<T> =\n    a::Stack<T>;",
+                &[("Pile", "Stack")],
+            ),
+            (
+                "use a::Stack;\nfn f(b: Stack) -> B { type_of(b) as u32 }",
                 &[],
             ),
             ("use a::Stack as _;", &[]),
         ] {
-            assert_eq!(other_names(text, "Stack"), expected, "{text}");
+            assert_eq!(renamed_types(text), expected, "{text}");
         }
         let used = Used {
             name: "new",
@@ -702,6 +760,7 @@ mod tests {
             ("$crate::Pile::new()", 1),
             ("Vec::new()", 0),
             ("$name::new()", 1),
+            ("T::Item::new()", 1),
             ("pile::new()", 1),
             ("impl Stack { fn a() { Self::new() } }", 1),
             ("impl Vec { fn a() { Self::new() } }", 0),
@@ -722,16 +781,18 @@ fn a() { x.f() } // use
 macro_rules! b { ($x:expr) => { $x.f() } } // doubtful
 fn c() { d!(x.f()); } // doubtful
 fn e() { é(\"é\", x.f()) } // use\r
-#[cfg(windows)]
+#[cfg(test)]
 fn g<A, B>() -> Result<A, B> {
     x.f(); // use
 }
 macro i($x:expr) { $x.f() } // doubtful
 macro_rules! j { ($x:expr, $f:ident) => { each!($x, f) } } // doubtful
 macro_rules! k { ($t:ty) => { impl $t { fn l() { Self::f() } } } } // doubtful
-/// ~~~no_run
-/// x.f(); // doubtful
+/// ```code``` at the start of a line
+///  1. ~~~no_run
+///     x.f(); // doubtful
 /// ~~~
+/// x.f();
 ///     x.f(); // doubtful
 fn m() {}
 /** x.f(); // doubtful
@@ -757,6 +818,10 @@ fn n() { B::f(); f(); }
             }
         }
         assert!(found.next().is_none());
+
+        let switched = "#[cfg(windows)]\nfn g() { x.f(); }";
+        let places = used.places_in(switched, &BTreeSet::from(["A"]));
+        assert_eq!(places, [(switched.len() - 6, true)]);
     }
 
     #[test]
@@ -770,6 +835,8 @@ fn n() { B::f(); f(); }
             "macro_rules! a { ($b:ident, $ty:ty) => { struct $b { pub $b: Conf, c: $ty } } }";
         let found = |name| used(name).places_in(source, &BTreeSet::new()).len();
         assert_eq!(["Conf", "ident", "ty", "b"].map(found), [1, 0, 0, 0]);
+        let source = "macro_rules! a { ($b:ident) => { C { $b: path() } } }";
+        assert_eq!(used("path").places_in(source, &BTreeSet::new()).len(), 1);
     }
 
     #[test]

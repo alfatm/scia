@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use lspctl::{DiagnosticState, Evidence, QueryResult, SourcePosition};
 use serde_json::{Value, json};
@@ -18,7 +19,7 @@ use crate::resolve::{MAX_FILES, Target, inside, resolve_to_read};
 use crate::rust_text::Used;
 use crate::symbols::{Precision, Symbol, SymbolKind, own_type};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
-use crate::unresolved::Unresolved;
+use crate::unresolved::{Listed, PLAIN, Unresolved};
 
 /// The backend's own largest page.
 pub const PAGE: usize = 1000;
@@ -134,18 +135,39 @@ impl Occurrence {
         Ok(everywhere)
     }
 
-    /// The lines that may use it and are not among the known places, because the server does not know what they mean.
-    pub fn unresolved(&self, session: &mut Session, known: &[Spot]) -> Unresolved {
+    /// The lines that may use it and are not listed. The server is asked about plain code for that long.
+    pub fn unresolved(
+        &self,
+        session: &mut Session,
+        listed: &Everywhere,
+        plain: Duration,
+    ) -> Result<Unresolved, Failure> {
         let used = Used {
             name: self.name(),
             kind: self.kind,
             own_type: self.own_type.as_deref(),
         };
         if !is_rust(&self.file.file) || used.name.is_empty() {
-            return Unresolved::default();
+            return Ok(Unresolved::default());
         }
+        // For a method in the impl of a trait the server would name the trait's.
+        let named = self.path.is_some() && self.kind != Some(SymbolKind::Module);
+        let defined = if named {
+            vec![(self.file.file.clone(), self.at.line)]
+        } else {
+            let answer = self.ask(session, lspctl::Backend::definition)?;
+            let found = spots(session, &answer.result.result)?.into_iter();
+            found
+                .map(|spot| (spot.file, spot.name.start.line))
+                .collect()
+        };
+        let listed = Listed {
+            spots: &listed.spots,
+            whole: listed.whole_page(),
+            defined,
+        };
         let itself = (self.file.file.as_str(), self.at);
-        Unresolved::of(session, &used, itself, known)
+        Unresolved::of(session, &used, itself, &listed, plain)
     }
 
     /// Whether the server knows nothing of what stands here: then it does not list the definition among the references.
@@ -377,7 +399,7 @@ pub fn place(session: &Session, uri: &str) -> (String, bool) {
 }
 
 /// Sorted by place, each once.
-fn spots(session: &Session, result: &Value) -> Result<Vec<Spot>, Failure> {
+pub fn spots(session: &Session, result: &Value) -> Result<Vec<Spot>, Failure> {
     let locations = locations(result)?;
     // Asks the disk, so once for each file.
     let mut places = BTreeMap::new();
@@ -655,7 +677,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     let everywhere = place.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, options.declaration, PAGE)
     })?;
-    let unresolved = place.unresolved(session, &everywhere.spots);
+    let unresolved = place.unresolved(session, &everywhere, PLAIN)?;
     let whole_page = everywhere.whole_page();
     let Everywhere {
         answer,
