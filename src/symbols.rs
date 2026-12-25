@@ -140,6 +140,9 @@ pub enum SymbolError {
 
 /// Normalises a `textDocument/documentSymbol` result: hierarchical `DocumentSymbol[]` or flat `SymbolInformation[]`;
 /// null means none.
+///
+/// They come in source order, which servers do not promise. Those of one place, such as what one macro call makes, are
+/// ordered by path and kind, so that no answer depends on the order the server happened to give.
 pub fn from_document_symbols(
     result: &Value,
     file_uri: &str,
@@ -160,6 +163,14 @@ pub fn from_document_symbols(
     } else {
         source.nested(items, "$", &[], &mut symbols)?;
     }
+    // The path of a parent is less than that of its child, which may have the same range.
+    let place = |symbol: &Symbol| (symbol.range.start, Reverse(symbol.range.end));
+    symbols.sort_by(|left, right| {
+        place(left)
+            .cmp(&place(right))
+            .then_with(|| left.path.cmp(&right.path))
+            .then_with(|| left.kind.name().cmp(right.kind.name()))
+    });
     Ok(symbols)
 }
 

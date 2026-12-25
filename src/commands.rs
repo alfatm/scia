@@ -272,13 +272,24 @@ impl Find<'_> {
             .collect();
         ranked.sort_by(|left, right| {
             let key = |(rank, file, candidate): &(MatchRank, String, WorkspaceCandidate)| {
-                let start = candidate.range.map(|range| range.start);
-                (*rank, file.clone(), start, candidate.name.clone())
+                let range = candidate.range.map(|range| (range.start, range.end));
+                let (name, container) = (candidate.name.clone(), candidate.container.clone());
+                (
+                    *rank,
+                    file.clone(),
+                    range,
+                    name,
+                    candidate.kind.name(),
+                    container,
+                )
             };
             key(left).cmp(&key(right))
         });
         ranked.dedup_by(|(_, file, candidate), (_, kept_file, kept)| {
-            file == kept_file && candidate.name == kept.name && candidate.range == kept.range
+            // Of two kinds, or of two containers with no range to compare, are two symbols and not one listed twice.
+            (&*file, &candidate.name, candidate.kind, candidate.range)
+                == (&*kept_file, &kept.name, kept.kind, kept.range)
+                && (candidate.range.is_some() || candidate.container == kept.container)
         });
 
         let mut items = Vec::new();
@@ -432,13 +443,7 @@ fn outline(
 ) -> Result<(Value, Meta), Failure> {
     let file = session.argument(file)?;
     let source = session.file(&file)?;
-    let mut symbols: Vec<&Symbol> = source
-        .symbols
-        .iter()
-        .filter(|symbol| depth.is_none_or(|depth| symbol.depth() < usize::from(depth)))
-        .collect();
-    // Servers do not promise source order. The sort is stable, so a parent stays before a child of the same range.
-    symbols.sort_by_key(|symbol| (symbol.range.start, std::cmp::Reverse(symbol.range.end)));
+    let shown = |symbol: &&Symbol| depth.is_none_or(|depth| symbol.depth() < usize::from(depth));
     let item = |symbol: &Symbol| {
         let mut item = symbol_item(&source, symbol);
         item["depth"] = json!(symbol.depth() + 1);
@@ -447,7 +452,7 @@ fn outline(
         }
         item
     };
-    let items: Vec<Value> = symbols.into_iter().map(item).collect();
+    let items: Vec<Value> = source.symbols.iter().filter(shown).map(item).collect();
     let result = json!({"file": source.file, "items": items});
     Ok((result, session.meta(Completeness::Complete)))
 }

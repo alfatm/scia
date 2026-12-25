@@ -178,6 +178,8 @@ fn bounded(mut data: Value) -> Value {
 
 fn classify(category: &str, code: &str) -> (&'static str, Exit) {
     match (category, code) {
+        // Every position comes from a text that was read, so it is missing only from one that changed since.
+        (_, "invalid_source_position") => ("source_changed", Exit::Conflict),
         ("input", _) => ("invalid_input", Exit::Input),
         (_, "capability_unavailable") => ("capability_unavailable", Exit::Unavailable),
         (_, "request_timeout" | "queue_deadline_exceeded") => ("timeout", Exit::Unavailable),
@@ -235,7 +237,7 @@ impl Report {
         }
     }
 
-    /// Of a failure only the list of candidates can grow, so only that is cut.
+    /// The list of candidates is cut first, then what the backend adds, then the message.
     pub fn failure(
         command: Option<&str>,
         workspace: Option<&str>,
@@ -247,10 +249,10 @@ impl Report {
             Format::Json => failure_json(command, workspace, failure),
             Format::Compact => failure_compact(failure),
         };
-        let mut text = render(failure);
+        let mut cut = failure.clone();
+        let mut text = render(&cut);
         let candidates = failure.data["candidates"].as_array();
         if let Some(candidates) = candidates.filter(|_| text.len() > max_bytes) {
-            let mut cut = failure.clone();
             cut.data["candidatesTruncated"] = json!(true);
             let mut with = |count: usize| {
                 cut.data["candidates"] = json!(candidates[..count]);
@@ -259,6 +261,9 @@ impl Report {
             let count = largest(candidates.len(), |count| with(count).len() <= max_bytes);
             text = with(count);
         }
+        if text.len() > max_bytes {
+            text = shrink_messages(cut, max_bytes, render);
+        }
         Self {
             text,
             exit: failure.exit as u8,
@@ -266,6 +271,60 @@ impl Report {
             record: None,
         }
     }
+}
+
+/// A server words its errors itself, at any length. The message of a pending recovery stays whole even over the limit:
+/// it tells how to settle a write that may have happened.
+fn shrink_messages(
+    mut cut: Failure,
+    max_bytes: usize,
+    render: impl Fn(&Failure) -> String,
+) -> String {
+    if let Some(mut backend) = cut.backend.take() {
+        let size = backend["data"].to_string().len();
+        let omitted = json!({"omittedBytes": size});
+        if omitted.to_string().len() < size {
+            backend["data"] = omitted;
+        }
+        let whole = backend["message"].as_str().unwrap_or_default().to_owned();
+        let mut with = |count: usize| {
+            backend["message"] = json!(without_middle(&whole, count));
+            cut.backend = Some(backend.clone());
+            render(&cut)
+        };
+        let count = largest(whole.chars().count(), |count| {
+            with(count).len() <= max_bytes
+        });
+        let text = with(count);
+        if text.len() <= max_bytes {
+            return text;
+        }
+    }
+    if cut.exit == Exit::Recovery {
+        return render(&cut);
+    }
+    let whole = cut.message.clone();
+    let mut with = |count: usize| {
+        cut.message = without_middle(&whole, count);
+        render(&cut)
+    };
+    let count = largest(whole.chars().count(), |count| {
+        with(count).len() <= max_bytes
+    });
+    with(count)
+}
+
+/// `count` characters of the text. The end is kept as well as the start, because that is where the advice stands.
+fn without_middle(text: &str, count: usize) -> String {
+    let length = text.chars().count();
+    if count >= length {
+        return text.to_owned();
+    }
+    let end = count / 2;
+    let kept = text.chars().take(count - end);
+    kept.chain(['…'])
+        .chain(text.chars().skip(length - end))
+        .collect()
 }
 
 fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String, Failure> {
@@ -855,6 +914,7 @@ mod tests {
     fn backend_failures_keep_their_class() {
         let table = [
             ("input", "invalid_arguments", "invalid_input", 2),
+            ("input", "invalid_source_position", "source_changed", 5),
             (
                 "blocked",
                 "capability_unavailable",
@@ -1028,6 +1088,42 @@ mod tests {
         let report = Report::failure(Some("read"), None, &failure, Format::Json, 1024);
         let envelope: Value = serde_json::from_str(&report.text).unwrap();
         assert_eq!(envelope["error"]["data"]["candidatesTruncated"], true);
+    }
+
+    #[test]
+    fn a_long_refusal_keeps_its_codes_and_its_advice() {
+        let long = format!("start {} advice", "\"🚀".repeat(2000));
+        let refused = |category: &str, data: Value| {
+            let failure = Failure::from(lspctl::Failure {
+                exit_code: 1,
+                category: category.to_owned(),
+                code: "c".to_owned(),
+                message: long.clone(),
+                stage: "s".to_owned(),
+                delivery: "sent".to_owned(),
+                retry: "safe".to_owned(),
+                data,
+                server_error: None,
+                partial_result: None,
+            });
+            let report = Report::failure(Some("read"), Some("/w"), &failure, Format::Json, 1024);
+            let mut envelope: Value = serde_json::from_str(&report.text).unwrap();
+            (report.text.len(), envelope["error"].take())
+        };
+        for (data, kept) in [
+            (json!({"a": 1}), json!({"a": 1})),
+            (json!("x".repeat(3000)), json!({"omittedBytes": 3002})),
+        ] {
+            let (length, error) = refused("query", data);
+            assert!((900..=1024).contains(&length), "{length}");
+            let message = error["message"].as_str().unwrap();
+            assert!(message.starts_with("start ") && message.ends_with(" advice"));
+            assert_eq!(error["backend"]["code"], "c");
+            assert_eq!(error["backend"]["data"], kept);
+        }
+        // It tells how to settle a write that may have happened.
+        let (_, error) = refused("recovery", json!({}));
+        assert_eq!(error["message"], long);
     }
 
     #[test]
