@@ -7,7 +7,7 @@ ordinary edit for a few characters.
 ```bash
 scia inspect Type/method --source --refs 50 --format compact   # the definition, and each use with its line
 scia refs Type/method --limit 1000 --format compact            # every use with its line, in one step
-scia refs Type/method --group-by symbol --format compact       # also the function each use stands in
+scia refs Type/method --group-by symbol --format compact       # also the innermost fn around each use
 scia refs Type/method --count --format compact                 # only how many per file; 0 references: unused
 scia calls name --depth 2 --format compact                     # who calls it; --outgoing: what it calls
 scia find part_of_name --format compact                        # also: outline FILE, implementations Trait/method
@@ -21,10 +21,9 @@ scia apply prv_…                                               # writes the pr
 - The first command starts the server and waits for it. No setup; only when one fails with exit code 4, run
   `scia doctor --start --format compact` and do what it says.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
-- Do not check a list with `rg`: what may be missing is told in the lines with `!`, such as the lines in macro bodies that
-  may use the name. Untold is what the build leaves out or makes: code behind an inactive `cfg`, doctests, `quote!`;
-  and in a macro body a type that another file gives another name.
+- Do not check a list with `rg`: what may be missing is told in the first lines, those with `!`, such as the lines in macro
+  bodies that may use the name. Untold is what the build leaves out or makes: code behind an inactive `cfg`, doctests,
+  `quote!`; and in a macro body a type that another file gives another name.
 - To change a signature, edit the definition and let the compiler list the calls to change: the build has the last word.
-- After an `apply` run the project's formatter and build; after a rename look once with `rg -w OLD_NAME` for comments and
-  strings. Exit code 6: files may have been written, so do not repeat it,
-  run `scia recovery status`.
+- After an `apply` run the project's formatter and build, and after a rename `rg -w OLD_NAME` for comments and strings, all
+  in one command. Exit code 6: files may have been written, so do not repeat it, run `scia recovery status`.

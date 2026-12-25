@@ -744,6 +744,8 @@ fn changed_diagnostics(text: &mut String, delta: &Value) {
 fn success_compact(success: &Success) -> String {
     let result = &success.result;
     let mut text = String::new();
+    // Agents read a long answer through `head`, and a warning at its end cost them another step.
+    meta_lines(&mut text, &meta_json(&success.meta));
     match success.command {
         "refs" if result["files"].is_array() => counts(&mut text, result),
         "refs" => references(&mut text, result),
@@ -775,7 +777,6 @@ fn success_compact(success: &Success) -> String {
         }
         _ => symbols(&mut text, result),
     }
-    meta_lines(&mut text, &meta_json(&success.meta));
     text
 }
 
@@ -807,13 +808,13 @@ fn workspaces(text: &mut String, groups: &[Value]) {
             line(text, &told);
             continue;
         }
+        meta_lines(text, &group["meta"]);
         let cut = group["meta"]["truncated"] == true;
         if cut && group["items"].as_array().is_none_or(Vec::is_empty) {
             line(text, "! no symbols shown");
         } else {
             symbols(text, group);
         }
-        meta_lines(text, &group["meta"]);
     }
 }
 
@@ -1365,7 +1366,7 @@ mod tests {
         whole.result["workspaces"] = json!(cut);
         let shown = success_compact(&whole);
         assert!(
-            shown.contains("workspace /1\n! no symbols shown\n! partial\n! truncated: limit\n")
+            shown.contains("workspace /1\n! partial\n! truncated: limit\n! no symbols shown\n")
         );
     }
 
@@ -1591,11 +1592,11 @@ mod tests {
         success.meta.truncate("limit");
         assert_eq!(
             success_compact(&success),
-            "impl<T> Run for Foo<T> where T: Copy/run  method  a.rs:4-7\n\
-             g  function  b.rs:2\n\
-             ! warning server_indexing: m\n\
+            "! warning server_indexing: m\n\
              ! partial\n\
-             ! truncated: limit\n"
+             ! truncated: limit\n\
+             impl<T> Run for Foo<T> where T: Copy/run  method  a.rs:4-7\n\
+             g  function  b.rs:2\n"
         );
     }
 

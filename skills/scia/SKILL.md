@@ -13,7 +13,7 @@ work. `--format compact` gives short lines for reading; without it a command giv
 ```bash
 scia inspect UserService/create --source --refs 50 --format compact   # the definition, and each use with its line
 scia refs UserService/create --limit 1000 --format compact            # every use with its line
-scia refs UserService/create --group-by symbol --format compact       # also the function each use stands in
+scia refs UserService/create --group-by symbol --format compact       # also the innermost function around each use
 scia refs UserService/create --count --format compact                 # how many uses each file has; 0: unused
 scia calls UserService/create --depth 2 --format compact              # who calls it; --outgoing: what it calls
 scia find create --kind method --format compact                       # symbols by a part of the name
@@ -50,12 +50,12 @@ starts the server and waits for its index.
 - One `inspect` answers what `find`, `read` and `refs` answer in three commands.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
 - The lines come with the uses: there is no need to open the files for them, nor to count them with a script.
-- Do not check a list with `rg`: what may be missing is told in the lines with `!`. `macro_bodies` names the lines in macro
-  bodies that may use it. Untold is what the build leaves out or makes: code behind an inactive `cfg`, doctests, `quote!`;
+- Do not check a list with `rg`: what may be missing is told in the first lines, those with `!`. `macro_bodies` names the
+  lines in macro bodies that may use it. Untold is what the build leaves out or makes: code behind an inactive `cfg`, doctests, `quote!`;
   and in a macro body a type that another file gives another name.
-- The build checks a rename. Look once with `rg -w OLD_NAME`, after the `apply`, for comments, documentation and strings.
 - Look at the preview you were given and apply it; `scia preview show` only repeats it, for a rename with the lines around.
-- After an `apply` run the project's formatter and build once.
+- After an `apply` run the project's formatter and build once, and after a rename, in the same command, `rg -w OLD_NAME` for
+  comments, documentation and strings: the build finds the rest.
 
 ## Exit codes
 
