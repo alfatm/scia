@@ -962,7 +962,14 @@ fn hover(text: &mut String, result: &Value) {
 /// What a server lists is what it knows of, so the count names its scope.
 fn references(text: &mut String, result: &Value) {
     let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
+    // Agents read the first lines through `head`, so a cut is told here too.
     let count = match result["total"].as_u64() {
+        Some(total) if total > items.len() as u64 => {
+            format!(
+                "{total} references (LSP scope), only the first {} listed",
+                items.len()
+            )
+        }
         Some(total) => format!("{total} references (LSP scope)"),
         None => format!("at least {} references (LSP scope)", items.len()),
     };
@@ -1677,5 +1684,8 @@ mod tests {
              b.rs:5  ! stale\n  \
              /std/lib.rs:6  (external)\n"
         );
+        success.result["total"] = json!(7);
+        let head = "7 references (LSP scope), only the first 3 listed\n";
+        assert!(success_compact(&success).starts_with(head));
     }
 }
