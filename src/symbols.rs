@@ -495,14 +495,9 @@ impl Selector {
         self.segments.last().map_or("", String::as_str)
     }
 
-    /// The words of what the symbol stands in, such as its type.
-    pub fn container_words(&self) -> impl Iterator<Item = &str> {
-        let other = |character: char| !(character.is_alphanumeric() || character == '_');
-        // `extern "C"` is no name.
-        let containers = self.segments.iter().rev().skip(1);
-        let containers = containers.filter(|name| !name.starts_with("extern "));
-        let words = containers.flat_map(move |name| name.split(other));
-        words.filter(|word| !word.is_empty() && *word != "impl")
+    /// What the symbol stands in, such as its type, from the inside out.
+    pub fn containers(&self) -> impl Iterator<Item = &str> {
+        self.segments.iter().rev().skip(1).map(String::as_str)
     }
 
     /// Whether it says what the symbol stands in, such as its type.

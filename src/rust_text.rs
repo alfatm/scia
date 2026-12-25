@@ -15,18 +15,18 @@ use crate::symbols::{Selector, SymbolKind};
 const MAX_MACRO_LINES: usize = 10;
 
 /// The files that may define what the selector names; `None` when they are too many to read, or not all can be searched.
-/// It never leaves out a file that does define it, because the caller takes a single hit for the only one.
+/// It never leaves out a file that does define it, because the caller takes a single hit for the only one. Only hidden
+/// directories and what cargo has built are not looked into: other checkouts of the project stand there.
 /// rust-analyzer lists what stands in the text, so the names of what a symbol stands in are there too.
 pub fn files_defining(session: &Session, selector: &Selector) -> Option<Vec<String>> {
     let name = selector.name();
     let name = name.strip_prefix("r#").unwrap_or(name);
+    let containers: Vec<String> = selector.containers().flat_map(words_of).collect();
     let mut defining = Vec::new();
     for (file, text) in holding(session, name).ok()? {
         let code = code(&text);
         let heads = impl_heads(&code);
-        let held = selector
-            .container_words()
-            .all(|word| may_hold(&code, &heads, word));
+        let held = containers.iter().all(|word| may_hold(&code, &heads, word));
         if held && may_define(&code, name) {
             defining.push(file);
         }
@@ -294,10 +294,19 @@ fn last_word(text: &str) -> &str {
     &text[start..]
 }
 
-/// Whether something may stand in what the word names: an item of that name, or an impl block with the word in its head.
+/// The words that name a container; none for a block of `extern "C"`, which has no name.
+fn words_of(container: &str) -> Vec<String> {
+    let code = code(container);
+    let words = code.split(|character| !is_word(character));
+    let words = words.filter(|word| !["", "extern", "impl", "r"].contains(word));
+    words.map(str::to_owned).collect()
+}
+
+/// Whether something may stand in what the word names: an item or a variant of that name, or an impl block with the word
+/// in its head.
 fn may_hold(code: &str, heads: &[Range<usize>], word: &str) -> bool {
-    places(code, word)
-        .any(|(at, before, _)| heads.iter().any(|head| head.contains(&at)) || names_an_item(before))
+    let in_head = |at| heads.iter().any(|head| head.contains(&at));
+    places(code, word).any(|(at, ..)| in_head(at)) || may_define(code, word)
 }
 
 /// Whether the code may define an item, a field or a variant of this name. It may say so of code that does not, never the
@@ -314,10 +323,12 @@ fn may_define(code: &str, name: &str) -> bool {
 
 /// The bodies of the macros that the code defines, with their arguments.
 fn macro_bodies(code: &str) -> Vec<Range<usize>> {
-    let by_rules = places(code, "macro_rules").map(|(at, _, after)| (at, after, false));
-    let by_keyword = places(code, "macro").map(|(at, _, after)| (at, after, true));
+    let by_rules = places(code, "macro_rules").map(|(_, _, after)| (after, false));
+    let by_keyword = places(code, "macro").map(|(_, _, after)| (after, true));
     let mut bodies = Vec::new();
-    for (at, after, braces) in by_rules.chain(by_keyword) {
+    for (after, braces) in by_rules.chain(by_keyword) {
+        let start = after.find(['(', '[', '{']).unwrap_or(after.len());
+        let start = code.len() - after.len() + start;
         let mut depth = 0_usize;
         let end = after.char_indices().find(|(_, character)| {
             match character {
@@ -329,7 +340,7 @@ fn macro_bodies(code: &str) -> Vec<Range<usize>> {
             depth == 0 && (*character == '}' || !braces)
         });
         let end = end.map_or(code.len(), |(end, _)| code.len() - after.len() + end);
-        bodies.push(at..end);
+        bodies.push(start..end);
     }
     bodies
 }
@@ -343,14 +354,14 @@ impl Used<'_> {
         let code = code(text);
         let bodies = macro_bodies(&code);
         let uses = places(&code, self.name).filter(|(at, before, after)| {
-            bodies.iter().any(|body| body.contains(at)) && self.may_be(before, after)
+            bodies.iter().any(|body| body.contains(at)) && self.may_be(&code, before, after)
         });
         uses.map(|(at, ..)| code[..at].matches('\n').count() + 1)
             .collect()
     }
 
     /// Whether the name between the two may be the one asked about.
-    fn may_be(&self, before: &str, after: &str) -> bool {
+    fn may_be(&self, code: &str, before: &str, after: &str) -> bool {
         let (head, next) = (before.trim_end(), after.trim_start());
         // `$f`, and the kind of argument in `$x:f`.
         let argument = head
@@ -361,26 +372,34 @@ impl Used<'_> {
         }
         let defined = last_word(head) == "fn";
         let path = head.strip_suffix("::");
-        let reached = head.ends_with('.') || path.is_some_and(|path| self.may_reach(path));
+        let reached = head.ends_with('.') || path.is_some_and(|path| self.may_reach(code, path));
         match (self.kind, self.own_type) {
             (Some(SymbolKind::Method), _) | (Some(SymbolKind::Function), Some(_)) => {
                 reached || defined
             }
             (Some(SymbolKind::Field), _) => {
                 let named = next.starts_with(':') && !next.starts_with("::");
-                let short = head.ends_with(['{', ',']) && next.starts_with([',', '}']);
+                let begins =
+                    head.ends_with(['{', ',']) || ["mut", "ref"].contains(&last_word(head));
+                let short = begins && next.starts_with([',', '}']);
                 head.ends_with('.') || named || short
             }
             _ => true,
         }
     }
 
-    /// Not through the name of another type, as in `Vec::new` when it is the `new` of `Stack`.
-    fn may_reach(&self, path: &str) -> bool {
+    /// Not through the name of another type, as in `Vec::new` when it is the `new` of `Stack`, unless the file gives a type
+    /// that name.
+    fn may_reach(&self, code: &str, path: &str) -> bool {
         let word = last_word(path);
         let plain = word.starts_with(char::is_uppercase)
             && !path.trim_end().trim_end_matches(is_word).ends_with('$');
-        let own = |own: &str| own == word || word == "Self";
+        let own = |own: &str| {
+            let renames = |before| ["as", "type"].contains(&last_word(before));
+            own == word
+                || word == "Self"
+                || places(code, word).any(|(_, before, _)| renames(before))
+        };
         !plain || self.own_type.is_none_or(own)
     }
 }
@@ -494,6 +513,7 @@ mod tests {
         for text in [
             "struct A;",
             "pub mod r#A {}",
+            "enum B { C, A { f: u8 } }",
             "impl<T> A<T> {\n}",
             "impl<\n    T,\n> B for a::A<T> {\n}",
             "impl B<{ 1 }> for A {}",
@@ -517,6 +537,34 @@ mod tests {
     }
 
     #[test]
+    fn a_container_is_looked_for_by_the_words_that_are_code() {
+        for (container, expected) in [
+            ("r#type", &["type"][..]),
+            ("impl<T> a::B<T> for C", &["T", "a", "B", "T", "for", "C"]),
+            ("impl A<'x', \"y\"> /* z */", &["A"]),
+            ("extern \"C\"", &[]),
+            ("extern", &[]),
+        ] {
+            assert_eq!(words_of(container), expected, "{container}");
+        }
+    }
+
+    #[test]
+    fn a_type_by_another_name_is_still_the_type() {
+        let used = Used {
+            name: "new",
+            kind: Some(SymbolKind::Function),
+            own_type: Some("Stack"),
+        };
+        let body = "macro_rules! new { () => { Pile::new() } }";
+        assert!(used.in_macro_bodies(body).is_empty());
+        for named in ["use a::Stack as Pile;", "type Pile = Stack;"] {
+            let text = format!("{named}\n{body}");
+            assert_eq!(used.in_macro_bodies(&text).len(), 1, "{text}");
+        }
+    }
+
+    #[test]
     fn a_use_in_a_macro_body_is_told_from_other_words() {
         let source = "\
 x.f();
@@ -532,7 +580,7 @@ x.f();
     A::f($x.off());
 };};
     (f: $f:expr) => { C { f: $f } };
-    () => { C { f } }
+    () => { C { f } C { ref mut f } }
 }
 x.f();
 pub macro three($x:expr) { $x.f() }

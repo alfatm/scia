@@ -151,7 +151,7 @@ impl Occurrence {
             backend.references(file, at, true, PAGE)
         })?;
         let listed = spots(session, &answer.result.result)?;
-        Ok(listed.is_empty() && answer.gap.is_none())
+        Ok(listed.is_empty())
     }
 
     /// The word that is asked about; empty when the position is in none.
@@ -206,7 +206,12 @@ fn word_at(snapshot: &Snapshot, at: SourcePosition) -> &str {
         found + before[found..].chars().next().map_or(0, char::len_utf8)
     });
     let end = before.len() + after.find(other).unwrap_or(after.len());
-    &line[start..end]
+    let (word, rest) = (&line[start..end], &line[end..]);
+    // `r#type` is the name `type` in Rust.
+    match rest.strip_prefix('#').filter(|_| word == "r") {
+        Some(rest) => &rest[..rest.find(other).unwrap_or(rest.len())],
+        None => word,
+    }
 }
 
 /// The end of a line is a position too.
@@ -1016,13 +1021,15 @@ mod tests {
 
     #[test]
     fn the_word_at_a_position_is_the_whole_name() {
-        let snapshot = Snapshot::from_text("\n  я.$make_2(x) ".to_owned());
+        let snapshot = Snapshot::from_text("\n  я.$make_2(x) r#type ".to_owned());
         for (column, word) in [
             (2, "я"),
             (3, "я"),
             (4, "$make_2"),
             (11, "$make_2"),
             (14, ""),
+            (15, "type"),
+            (18, "type"),
             (99, ""),
         ] {
             let at = SourcePosition { line: 1, column };

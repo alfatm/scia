@@ -578,6 +578,7 @@ fn a_second_definition_is_never_overlooked_when_the_server_cuts_its_list() {
     let fixture = Fixture::cold_with(|workspace| {
         let mut text = String::from("pub trait Make<T> {\n    fn create();\n}\npub struct Late;\n");
         text.push_str("impl Late {\n    pub fn create() {}\n}\n");
+        text.push_str("pub struct Circle {\n    pub create: u8,\n}\n");
         for number in 0..200 {
             text.push_str(&format!("pub fn create_{number}() {{}}\n"));
         }
@@ -585,14 +586,19 @@ fn a_second_definition_is_never_overlooked_when_the_server_cuts_its_list() {
         let other = "impl Make<[u8; 32]> for Late {\n    fn create() {}\n}\npub struct Early;\nimpl Early {\n    pub fn create() {}\n}\n";
         std::fs::write(
             workspace.join("src/ignored.rs"),
-            format!("use crate::crlf::*;\n{other}"),
+            format!(
+                "use crate::crlf::*;\npub enum Shape {\n    Circle { create: u8 },\n}\n{other}"
+            ),
         )
         .unwrap();
         std::fs::write(workspace.join(".gitignore"), "ignored.rs\n").unwrap();
     });
-    let refused = fixture.scia(&["rename", "Late/create", "made"]);
-    let error = refused.refused(3, "ambiguous_symbol");
-    assert_eq!(error["data"]["candidates"].as_array().unwrap().len(), 2);
+    for twice in ["Late/create", "Circle/create"] {
+        let refused = fixture.scia(&["rename", twice, "made"]);
+        let error = refused.refused(3, "ambiguous_symbol");
+        let candidates = error["data"]["candidates"].as_array().unwrap();
+        assert_eq!(candidates.len(), 2, "{twice}");
+    }
 
     // The file belongs to no crate: that no use is known means nothing.
     let unknown = fixture.scia(&["refs", "Early/create", "--count"]).ok();
