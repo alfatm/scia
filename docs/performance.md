@@ -266,6 +266,46 @@ sources and prompts, with scia at `a1b7570`, at a load average of 20 to 140. "Sk
 - The runs came before `--count` took a `--limit` beside it (2 of the 30 lost a step there), and before the texts told of
   `--max-output-bytes`.
 
+### Six other tasks, and a second round of changes
+
+The tasks above had shaped the changes, so six others were run on the same day, model and sources, three runs each, with
+scia before this round (`1412660`), after it, and without scia. Load average 30 to 180, so the seconds say little. "After"
+is `7608318`; the first task and the last were not run again on it, and are of `c98f687`, the commit before. Medians.
+
+| Task | | Right | Tool calls | Input tokens | Cost |
+|---|---|---|---|---|---|
+| list the functions that call one of many methods `parent`, its file named | without | 3 of 3 | 6 | 152 000 | $0.14 |
+| | block, before and after | 2 of 3, 3 of 3 | 3, **2** | 81 000, **58 000** | $0.10, **$0.05** |
+| | skill, before and after | 3 of 3, 3 of 3 | 4, 3 | 101 000, 80 000 | $0.06, $0.06 |
+| the same, no file named | without | 2 of 3 | 5 | 129 000 | $0.16 |
+| | block, before and after | **1 of 3**, 3 of 3 | 3, 3 | 81 000, **78 000** | $0.09, $0.06 |
+| | skill, before and after | 3 of 3, 3 of 3 | 4, 3 | 101 000, 80 000 | $0.07, **$0.05** |
+| rename a method of a trait, its file named | without | 3 of 3 | 9 | 227 000 | $0.15 |
+| | block, before and after | 3 of 3, 3 of 3 | 6, **3** | 148 000, **86 000** | $0.11, **$0.08** |
+| | skill, before and after | 3 of 3, 3 of 3 | 6, 5 | 154 000, 131 000 | $0.11, $0.09 |
+| the same, no file named | without | 3 of 3 | 6 | 147 000 | $0.15 |
+| | block, before and after | 3 of 3, 3 of 3 | 4, 4 | **103 000**, 109 000 | $0.09, $0.09 |
+| | skill, before and after | 3 of 3, 3 of 3 | 5, 5 | 128 000, 132 000 | $0.09, **$0.08** |
+| which of eight methods are unused | without | 3 of 3 | 7 | 166 000 | $0.13 |
+| | block, before and after | 3 of 3, 3 of 3 | 3, 4 | **84 000**, 103 000 | $0.09, $0.10 |
+| | skill, before and after | 3 of 3, 3 of 3 | 4, 4 | 102 000, 105 000 | $0.09, **$0.08** |
+| text: change a message (a control: no work for scia) | without | 3 of 3 | 6 | **94 000** | $0.06 |
+| | block, before and after | 3 of 3, 3 of 3 | 5, 5 | 96 000, 97 000 | $0.06, $0.06 |
+| | skill, before and after | 3 of 3, 3 of 3 | 6, 6 | 121 000, 122 000 | $0.06, $0.06 |
+
+- **Where scia has work to do, it costs about half of what the agent pays without it**, on tasks that it was not tuned for
+  before. The three wrong lists before this round came from scripts that looked for the function around a line, because the
+  block did not say that `--group-by symbol` tells it.
+- **All 138 runs with the versions of this round were right**, 54, 54 and 30 of them; before it 33 of 36, without scia 17
+  of 18.
+- **This round saved less than the one before**: three of the six tasks cost what they did.
+- `Type/method` without a file used to be refused in a workspace of this size, because the server cuts its list; now it
+  is found.
+- **A warning at the end is not read.** In 21 of 36 runs the agent read a rename through `head`, and in 15 it fetched the
+  warnings in a further step. They stand first now, and none of 18 runs took that step.
+- The skill costs one more step than the block, to load it, also where scia has no work.
+- Three runs of each kind tell a wrong answer from a right one, and not $0.08 from $0.09.
+
 ## One search in several projects
 
 Preliminary: 40 warm runs one after another on 2026-12-25, on a machine with a load average of 80, so only the comparison
