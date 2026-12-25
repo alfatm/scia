@@ -10,9 +10,9 @@ use crate::calls::Calls;
 use crate::cli::{Cli, Command, SkillCommand, SymbolArgs};
 use crate::inspect::inspect;
 use crate::navigation::{self, Occurrence, Refs, Scope};
-use crate::output::{Completeness, Exit, Failure, Meta, Report, SCHEMA_VERSION, Success};
+use crate::output::{Completeness, Exit, Failure, Format, Meta, Report, SCHEMA_VERSION, Success};
 use crate::resolve::{
-    MAX_FILES, Search, Target, parse_selector, range_unknown, resolve_named, search_workspace,
+    MAX_FILES, Search, Target, parse_selector, range_unknown, resolve_to_read, search_workspace,
 };
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
@@ -73,10 +73,10 @@ pub fn run(cli: &Cli) -> Report {
 pub fn in_one_workspace(cli: &Cli, workspace: &mut Option<String>) -> Answer {
     let mut session = Session::open(&cli.options, cli.time_limit())?;
     *workspace = Some(session.workspace().to_owned());
-    answer(&mut session, &cli.command)
+    answer(&mut session, &cli.command, cli.options.format)
 }
 
-fn answer(session: &mut Session, command: &Command) -> Answer {
+fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
     if asks_about_all_files(command) {
         // Before the first call, which may start the server.
         session.look_for_idle()?;
@@ -116,12 +116,15 @@ fn answer(session: &mut Session, command: &Command) -> Answer {
             limit,
             group_by,
             include_source,
+            count,
             include_declaration,
         } => {
             let options = Refs {
                 limit: usize::from(*limit),
+                count: *count,
                 group: group_by.is_some(),
-                source: *include_source,
+                // Who reads the places reads their lines next, one step later.
+                source: *include_source || format == Format::Compact,
                 declaration: *include_declaration,
             };
             let occurrence = Occurrence::named(session, target)?;
@@ -160,7 +163,7 @@ fn answer(session: &mut Session, command: &Command) -> Answer {
                 let file = session.argument(file)?;
                 Scope::File(session.file(&file)?)
             } else {
-                Scope::Symbol(resolve_named(session, target)?)
+                Scope::Symbol(resolve_to_read(session, target)?)
             };
             let part = navigation::diagnostics(session, &scope, usize::from(*limit))?;
             Ok(part.answer(session))
@@ -172,11 +175,12 @@ fn answer(session: &mut Session, command: &Command) -> Answer {
             group_by,
             diagnostics,
         } => {
-            let target = resolve_named(session, target)?;
+            let target = resolve_to_read(session, target)?;
             let refs = refs.map(|limit| Refs {
                 limit: usize::from(limit),
+                count: false,
                 group: group_by.is_some(),
-                source: false,
+                source: true,
                 declaration: false,
             });
             Ok(inspect(session, target, *source, refs, *diagnostics))
@@ -517,7 +521,7 @@ pub fn definition_text(target: &Target) -> Result<&str, Failure> {
 }
 
 fn read(session: &mut Session, target: &SymbolArgs) -> Result<(Value, Meta), Failure> {
-    let target = resolve_named(session, target)?;
+    let target = resolve_to_read(session, target)?;
     let (source, symbol) = (&target.file, &target.symbol);
     let text = definition_text(&target)?;
     let mut result = symbol_item(source, symbol);

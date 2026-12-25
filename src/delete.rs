@@ -98,6 +98,7 @@ fn refused(symbol: &Symbol, reason: &str) -> Failure {
 
 fn still_used(session: &mut Session, target: &Target, place: &Occurrence, total: usize) -> Failure {
     let options = Refs {
+        count: false,
         limit: SHOWN,
         group: true,
         source: false,

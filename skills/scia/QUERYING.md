@@ -11,7 +11,9 @@ scia outline src/service.rs --depth 1 --format compact
 `find` takes a part of a name; in a path such as `Type/method` only the last name may be a part. It searches the
 server's index, which leaves out fields and, in Rust, impl blocks: name their file with `--file`. In a repository of
 several languages it asks every server whose files hold the name. A name that fits several
-symbols is refused with the candidates (exit code 3), never guessed.
+symbols is refused with the candidates (exit code 3). The one exception is in Rust: `Type/method` means the type's own
+method when traits of the type have one of that name too, as in a call, and `trait_methods_left_out` names the others.
+A command that edits refuses this case as well.
 
 In several projects at once, up to 8, and only with `find`:
 
@@ -36,13 +38,14 @@ scia hover UserService/create --format compact
 the locator back as it is instead of a name; it is refused once the file has changed.
 
 `inspect` finds the symbol once and gives each part a `status`: `ok`, `partial`, `stale`, `unsupported` or
-`unavailable`, with a `reason`. It costs less than the same commands one by one. `--group-by symbol` names the function
+`unavailable`, with a `reason`. Each use comes with its line. It costs less than the same commands one by one. `--group-by symbol` names the function
 or type each use stands in, here and in `refs`.
 
 ## Follow it
 
 ```bash
-scia refs UserService/create --include-source --format compact
+scia refs UserService/create --format compact
+scia refs UserService/create --count
 scia refs UserService/create --group-by symbol --limit 100
 scia calls UserService/create --depth 3 --format compact
 scia calls UserService/create --outgoing
@@ -74,9 +77,10 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word. F
 ## Keep the answer small
 
 - `--format compact` for reading, JSON when you need a locator or a `previewId`.
-- `--limit N` for lists. `--max-output-bytes N` cuts an answer to N bytes: at least 1024, by default 16384 for compact
+- `refs --count` when only the number matters, or which files it touches.
+- `--limit N` for lists; more than the largest N there is counts as that one. `--max-output-bytes N` cuts an answer to N bytes: at least 1024, by default 16384 for compact
   and 1048576 for JSON. A cut answer says `truncated`.
-- Ask for sources only when you will read them: `refs` without `--include-source` gives places alone.
+- `refs` gives the line of each use in the compact form, and in JSON only with `--include-source`.
 
 ## What an answer may lack
 

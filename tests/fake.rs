@@ -512,14 +512,16 @@ fn the_order_of_the_servers_answers_changes_nothing() {
         let in_workspace = [&all[..], &["push_all function src/other.rs:1"]].concat();
         assert_eq!(found(&["push"]), in_workspace);
 
-        let refused = |selector: &str| {
-            let refused = fake.scia(&["read", selector]);
+        let refused = |command: &[&str]| {
+            let refused = fake.scia(command);
             let error = refused.refused(3, "ambiguous_symbol");
             places(&error["data"]["candidates"])
         };
-        assert_eq!(refused("push"), all);
-        assert_eq!(refused("Stack/push"), of_type);
+        assert_eq!(refused(&["read", "push"]), all);
+        assert_eq!(refused(&["rename", "Stack/push", "add"]), of_type);
+        // A question means the type's own method, as a call does.
         for (selector, source) in [
+            ("Stack/push", "pub fn push(&mut self, item: T) {}"),
             ("inner/push", "pub fn push() {}"),
             ("impl<T> Run for Stack<T>/push", "fn push(&mut self) {}"),
         ] {
@@ -780,7 +782,16 @@ fn a_cut_list_of_references_tells_the_total_or_that_it_is_unknown() {
         cut(&fake, "1000"),
         (1000, Value::Null, json!("server_limit"))
     );
+    // Whoever asks for more than that gets as much.
+    assert_eq!(cut(&fake, "100000"), cut(&fake, "1000"));
     assert_eq!(cut(&fake, "10"), (10, Value::Null, json!("limit")));
+    fake.scia(&["refs", "target", "--limit", "0"])
+        .refused(2, "invalid_arguments");
+    let count = fake.scia(&["refs", "target", "--file", LIB, "--count"]);
+    let count = count.ok();
+    assert_eq!(count["result"]["total"], Value::Null);
+    assert_eq!(count["result"]["files"][0]["count"], 1000);
+    assert_eq!(count["meta"]["truncationReason"], "server_limit");
 }
 
 /// One function that calls itself, so that every part of `inspect` is about the file it was resolved in.

@@ -495,6 +495,11 @@ impl Selector {
         self.segments.last().map_or("", String::as_str)
     }
 
+    /// Whether it says what the symbol stands in, such as its type.
+    pub fn has_container(&self) -> bool {
+        self.segments.len() > 1
+    }
+
     /// An unanchored selector matches the end of the symbol's path, an anchored one the whole path. A segment matches
     /// an equal name; one before the last also matches a Rust impl block of the type it names. The last does not, or
     /// `Foo` would name both the type and every impl block of it.
@@ -536,6 +541,13 @@ fn impl_target(name: &str) -> Option<&str> {
         return None;
     }
     path.rsplit("::").next()
+}
+
+/// Whether a Rust impl block, by its name, implements a trait; `None` when the name is no impl block.
+pub fn impl_of_trait(name: &str) -> Option<bool> {
+    let header = impl_header(name)?;
+    let header = split_at_word(header, "where").map_or(header, |(before, _)| before);
+    Some(split_at_word(header, "for").is_some())
 }
 
 /// What follows `impl` in the name of a Rust impl block; `None` for any other name.

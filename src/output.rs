@@ -620,7 +620,7 @@ fn failure_json(command: Option<&str>, workspace: Option<&str>, failure: &Failur
 }
 
 /// The files of a preview or of what was written, and the diff at the end.
-fn changes(text: &mut String, result: &Value, files: &[Value]) {
+fn changes(text: &mut String, result: &Value, files: &[Value], short: bool) {
     let mut rest = result.clone();
     if let Some(rest) = rest.as_object_mut() {
         rest.retain(|name, _| !["files", "diff", "diagnostics"].contains(&name.as_str()));
@@ -631,10 +631,83 @@ fn changes(text: &mut String, result: &Value, files: &[Value]) {
         let name = file["file"].as_str().unwrap_or_default();
         fields(text, name, detail.unwrap_or(&Value::Null));
     }
-    text.push_str(result["diff"].as_str().unwrap_or_default());
+    let diff = result["diff"].as_str().unwrap_or_default();
+    if short {
+        // In a rename the lines around the change tell nothing, and they are most of the text.
+        line(
+            text,
+            "only the changed lines; `scia preview show` has those around them",
+        );
+        text.push_str(&changed_lines(diff));
+    } else {
+        text.push_str(diff);
+    }
     if result["diagnostics"].is_object() {
         changed_diagnostics(text, &result["diagnostics"]);
     }
+}
+
+/// A unified diff without its context: a head for each run of changed lines, as `diff -U0` gives it.
+fn changed_lines(diff: &str) -> String {
+    let mut short = String::new();
+    let (mut old, mut new) = (Side::default(), Side::default());
+    let mut in_run = false;
+    for text in diff.split_inclusive('\n') {
+        // Within a hunk every line is one of the source, also one that looks like a header.
+        let in_hunk = old.left > 0 || new.left > 0;
+        if !in_hunk && let Some(sides) = hunk(text) {
+            (old, new) = sides;
+            in_run = false;
+            continue;
+        }
+        let changed = in_hunk && text.starts_with(['-', '+']);
+        if changed && !in_run {
+            // Writing to a String cannot fail.
+            let _ = writeln!(short, "@@ -{} +{} @@", old.line, new.line);
+        }
+        in_run = changed;
+        let context = in_hunk && !changed && !text.starts_with('\\');
+        if context || (changed && text.starts_with('-')) {
+            old.pass();
+        }
+        if context || (changed && text.starts_with('+')) {
+            new.pass();
+        }
+        if !context {
+            short.push_str(text);
+        }
+    }
+    short
+}
+
+/// The next line of one side of a hunk, and how many of its lines are still to come.
+#[derive(Default)]
+struct Side {
+    line: usize,
+    left: usize,
+}
+
+impl Side {
+    /// Reads `12,7`, or `12` for a single line.
+    fn parse(text: &str) -> Option<Self> {
+        let (line, left) = text.split_once(',').unwrap_or((text, "1"));
+        Some(Self {
+            line: line.parse().ok()?,
+            left: left.parse().ok()?,
+        })
+    }
+
+    fn pass(&mut self) {
+        self.line += 1;
+        self.left = self.left.saturating_sub(1);
+    }
+}
+
+/// Both sides of `@@ -12,7 +12,7 @@`.
+fn hunk(line: &str) -> Option<(Side, Side)> {
+    let (sides, _) = line.strip_prefix("@@ -")?.split_once(" @@")?;
+    let (old, new) = sides.split_once(" +")?;
+    Side::parse(old).zip(Side::parse(new))
 }
 
 fn changed_diagnostics(text: &mut String, delta: &Value) {
@@ -662,6 +735,7 @@ fn success_compact(success: &Success) -> String {
     let result = &success.result;
     let mut text = String::new();
     match success.command {
+        "refs" if result["files"].is_array() => counts(&mut text, result),
         "refs" => references(&mut text, result),
         "calls" => calls(&mut text, result),
         "definition" | "declaration" | "type-definition" | "implementations" => {
@@ -686,7 +760,8 @@ fn success_compact(success: &Success) -> String {
         }
         _ if result["files"].is_array() => {
             let files = result["files"].as_array().map_or(&[][..], Vec::as_slice);
-            changes(&mut text, result, files);
+            let short = success.command == "rename";
+            changes(&mut text, result, files, short);
         }
         _ => symbols(&mut text, result),
     }
@@ -863,6 +938,7 @@ fn installed(text: &mut String, result: &Value) {
     }
     let next = result["next"].as_str().unwrap_or_default();
     line(text, &format!("next: {next}"));
+    block(text, result["instructions"].as_str().unwrap_or_default());
 }
 
 /// Text of several lines as it is, closed by a line end.
@@ -893,6 +969,23 @@ fn references(text: &mut String, result: &Value) {
     line(text, &count);
     for item in items {
         line(text, &format!("  {}", location_line(item)));
+    }
+}
+
+/// How many uses each file has.
+fn counts(text: &mut String, result: &Value) {
+    let files = result["files"].as_array().map_or(&[][..], Vec::as_slice);
+    let listed: u64 = files.iter().filter_map(|file| file["count"].as_u64()).sum();
+    let count = match result["total"].as_u64() {
+        Some(total) => total.to_string(),
+        None => format!("at least {listed}"),
+    };
+    line(text, &format!("{count} references (LSP scope)"));
+    for file in files {
+        line(
+            text,
+            &format!("  {}  {}", location_line(file), file["count"]),
+        );
     }
 }
 
@@ -1422,6 +1515,39 @@ mod tests {
         assert_eq!(
             success_compact(&success(preview)),
             "previewId  prv_1\na.rs  2\n@@\n-  a \n+\tb\n"
+        );
+    }
+
+    #[test]
+    fn a_compact_rename_shows_the_changed_lines_with_their_numbers() {
+        let mut success = success(json!({
+            "previewId": "prv_1",
+            "files": [{"file": "a.sql", "edits": 3}],
+            // The third line of the source begins with two dashes itself.
+            "diff": "--- a.sql\n+++ a.sql\n@@ -3,6 +3,6 @@\n one\n--- old\n+-- new\n same\n-old 2\n-old 3\n+new 2\n+new 3\n end\n@@ -20 +20 @@\n-old\n+new\n",
+        }));
+        success.command = "rename";
+        assert_eq!(
+            success_compact(&success),
+            "previewId  prv_1\na.sql  3\n\
+             only the changed lines; `scia preview show` has those around them\n\
+             --- a.sql\n+++ a.sql\n\
+             @@ -4 +4 @@\n--- old\n+-- new\n\
+             @@ -6 +6 @@\n-old 2\n-old 3\n+new 2\n+new 3\n\
+             @@ -20 +20 @@\n-old\n+new\n"
+        );
+    }
+
+    #[test]
+    fn compact_counts_have_a_line_for_each_file() {
+        let mut success = success(json!({"total": 3, "files": [
+            {"file": "a.rs", "count": 2},
+            {"file": "/std/lib.rs", "count": 1, "external": true},
+        ]}));
+        success.command = "refs";
+        assert_eq!(
+            success_compact(&success),
+            "3 references (LSP scope)\n  a.rs  2\n  /std/lib.rs  (external)  1\n"
         );
     }
 

@@ -1,72 +1,79 @@
 ---
 name: scia
-description: Finds, reads, renames and changes code by symbol through a language server, with the scia command line. Use for the callers of a function, methods that share a name, the implementations of a trait or interface, a whole definition without its file, a rename across files, or replacing a function. Not for text, comments, configuration or a line you already know.
+description: Finds, reads, renames and changes code by symbol through a language server, with the scia command line. Use to list or count every use of a function, method or type, to tell apart methods that share a name, for callers and implementations, for one definition out of a large file, for a rename across files, or to replace a whole function. Not for text, comments, configuration, a line you already know, or a changed signature in a compiled language, where the compiler lists the calls.
 ---
 
 # scia
 
-`scia` asks the project's language server, so it tells apart what only looks the same. Every command gives one JSON
-object on stdout; `--format compact` gives short lines, and is the better choice for reading.
+`scia` asks the project's language server, so it tells apart what only looks the same. This page is enough for ordinary
+work. `--format compact` gives short lines for reading; without it a command gives one JSON object.
+
+## The commands
+
+```bash
+scia inspect UserService/create --source --refs 50 --format compact   # the definition, and each use with its line
+scia refs UserService/create --limit 1000 --format compact            # every use with its line
+scia refs UserService/create --count                                  # how many uses each file has
+scia calls UserService/create --depth 2 --format compact              # who calls it; --outgoing: what it calls
+scia find create --kind method --format compact                       # symbols by a part of the name
+scia outline src/service.rs --format compact                          # the symbols of a file
+scia implementations Repository/load --format compact
+
+scia rename UserService/create register --format compact              # each edit command gives a preview …
+scia replace UserService/create --format compact --stdin < new.rs     # … of the whole definition, doc comments too
+scia insert --after UserService/create --format compact --stdin < more.rs
+scia apply prv_0123456789abcdef0123456789abcdef                       # … and only this writes it
+```
+
+A symbol is `name`, `Type/method`, or `/name` for the top level of a file; `--file` and `--kind` narrow it. No setup is
+needed: the first command starts the server and waits for its index.
 
 ## When
 
-| Use scia for | Use `rg`, a file read or an ordinary edit for |
+| Use scia for | Use something else for |
 |---|---|
-| methods with the same name on different types | text, messages, comments, documentation |
-| the uses of a symbol, without lookalikes | configuration, scripts, generated files |
-| the implementations of a trait or interface | the bodies of `macro_rules!`, or code behind a disabled feature |
-| one definition out of a large file | a file you need whole |
-| a rename across files | a line you already know |
-| replacing one whole function | a few characters inside a function |
-| a missing import, an extraction, an inlining, through `scia actions` | a small change you can type |
-| deleting a function or type that nothing uses | deleting what is `pub`, or a few lines |
+| the uses of a symbol, without lookalikes | text, messages, comments, documentation, configuration: `rg` |
+| methods with the same name on different types | the bodies of `macro_rules!`, code behind an inactive `cfg`: `rg` |
+| the implementations of a trait or interface | a file you need whole: read it |
+| one definition out of a large file | a few characters, or a line you already know: an ordinary edit |
+| a rename across files | a changed signature: edit the definition, and the compiler lists the calls to change |
+| replacing one whole function | deleting a few lines: an ordinary edit |
+| deleting what nothing uses, with a check: `scia delete` | |
+| a missing import, an extraction, an inlining: `scia actions` | |
 
-## First, once per workspace
+## Fewer steps
 
-```bash
-scia doctor --start --format compact
-```
-
-It starts the server and waits for its index. `not ready` comes with one `fix` per problem. Do that, except for
-`scia backend trust …`: it lets the project start a program, so show it to the user and let them decide. Without a
-working server, go on with `rg` and ordinary edits.
-
-## The chain
-
-```bash
-scia find create --kind method --format compact
-scia inspect UserService/create --refs 20 --group-by symbol --diagnostics --format compact
-scia read UserService/create
-scia rename UserService/create register
-scia preview show prv_0123456789abcdef0123456789abcdef
-scia apply prv_0123456789abcdef0123456789abcdef
-```
-
-find → inspect → read → edit → `preview show` → `apply` → the project's own build and tests. An edit command writes
-nothing: it gives a `previewId`, and only `apply` writes. Read [QUERYING.md](QUERYING.md) for questions and
-[EDITING.md](EDITING.md) before the first edit.
-
-A symbol is `name`, `Type/method`, or `/name` for the top level of a file; `--file` and `--kind` narrow it.
+- One `inspect` answers what `find`, `read` and `refs` answer in three commands.
+- The lines come with the uses: there is no need to open the files for them, nor to count them with a script.
+- A list without `! partial` is all the server knows. Do not search for the same again with `rg`, except in the places
+  named above.
+- Look at the preview you were given; `scia preview show` only repeats it, for a rename with the lines around.
+- After an `apply` run the project's formatter and build once.
 
 ## Exit codes
 
 | Code | Meaning | Next |
 |---|---|---|
-| 0 | answered | look at `meta` before you trust an empty or short list |
+| 0 | answered | look at the lines with `!` before you trust an empty or short list |
 | 2 | wrong input | correct the command; `scia schema COMMAND` tells its arguments |
-| 3 | no such symbol, or several | take a candidate from `error.data`, add `--file` or the type |
-| 4 | the server cannot answer, or not yet | retry when `error.retry` is `safe`, else `scia doctor`, else `rg` |
+| 3 | no such symbol, or several | take a candidate from the answer, add `--file` or the type |
+| 4 | the server cannot answer, or not yet | retry when `error.retry` is `safe`, else `scia doctor --start --format compact` |
 | 5 | refused: a file changed, or the change is not safe | read the symbol again and make a new preview |
 | 6 | files may have been written | never repeat; `scia receipt show ID`, then `scia recovery status` |
 | 8 | scia or the server failed | go on without scia; when stderr says `the answer was lost about ID`, first `scia receipt show ID` |
 
+`doctor` gives one `fix` per problem. Do that, except for `scia backend trust …`: it lets the project start a program, so
+show it to the user and let them decide. Without a working server go on with `rg` and ordinary edits.
+
 ## Rules
 
-- `partial`: something is missing, and `meta.warnings` or `meta.truncationReason` says what. `unknown`: the list is
-  what the server knows, not a proof that there is no more. `stale`: a file changed meanwhile, ask again.
-- `server_indexing`: the index is not finished. Ask again, or raise `--timeout`; do not conclude that nothing exists.
-- `project_not_loaded`: the server knows nothing of the project. Repair what the message names, do not work around it.
+- `partial`: something is missing, and the warnings say what. `server_indexing`: ask again, or raise `--timeout`; do not
+  conclude that nothing exists. `project_not_loaded`: repair what the message names. `stale`: ask again.
 - Never repeat an `apply` whose outcome is unknown.
 - Keep the environment as it is: with another exported variable scia starts another server, with an index of its own.
-- Work in the current git worktree: scia takes the one around the current directory. Do not pass another worktree with
-  `--workspace`, and do not reuse its locators or previews.
+- Work in the current git worktree. Do not pass another one with `--workspace`, and do not reuse its locators or previews.
+
+## More, only when you need it
+
+[QUERYING.md](QUERYING.md): several projects at once, places by line and column, diagnostics, what each warning means.
+[EDITING.md](EDITING.md): a refused edit, deleting, the server's fixes and refactorings, an apply that was interrupted.

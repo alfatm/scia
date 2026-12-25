@@ -518,6 +518,35 @@ fn an_ambiguous_name_is_refused_with_its_candidates() {
 }
 
 #[test]
+fn a_question_takes_the_types_own_method_and_an_edit_takes_none() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let text = "pub struct Two;\npub trait Sized2 {\n    fn size(&self) -> u8;\n}\npub trait Wide {\n    fn size(&self) -> u8;\n    fn width(&self) -> u8;\n}\npub trait Broad {\n    fn width(&self) -> u8;\n}\nimpl Sized2 for Two {\n    fn size(&self) -> u8 {\n        1\n    }\n}\nimpl Two {\n    pub fn size(&self) -> u8 {\n        2\n    }\n}\nimpl Wide for Two {\n    fn size(&self) -> u8 {\n        3\n    }\n    fn width(&self) -> u8 {\n        3\n    }\n}\nimpl Broad for Two {\n    fn width(&self) -> u8 {\n        4\n    }\n}\nimpl Two {\n    pub fn default() -> Two {\n        Two\n    }\n}\npub struct Other;\nimpl Default for Other {\n    fn default() -> Other {\n        Other\n    }\n}\n";
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+    });
+    let read = fixture.scia(&["read", "Two/size"]).ok();
+    assert_eq!(read["result"]["path"], "impl Two/size");
+    let warning = &read["meta"]["warnings"][0];
+    assert_eq!(warning["code"], "trait_methods_left_out");
+    let message = warning["message"].as_str().unwrap();
+    for other in ["impl Sized2 for Two/size", "impl Wide for Two/size"] {
+        assert!(message.contains(other), "{message}");
+    }
+    // Two traits have it and the type itself does not; and a bare name says nothing of the type.
+    for selector in ["Two/width", "size", "default"] {
+        let refused = fixture.scia(&["read", selector]);
+        refused.refused(3, "ambiguous_symbol");
+    }
+    let replaced = fixture.edit(&["replace", "Two/size"], "fn size() {}");
+    replaced.refused(3, "ambiguous_symbol");
+    for edit in [
+        &["rename", "Two/size", "bytes"][..],
+        &["delete", "Two/size"],
+    ] {
+        fixture.scia(edit).refused(3, "ambiguous_symbol");
+    }
+}
+
+#[test]
 fn two_definitions_that_only_a_locator_tells_apart_can_both_be_named() {
     let fixture = Fixture::cold_with(|workspace| {
         let twins = "#[cfg(unix)]\npub fn twin() {}\n#[cfg(not(unix))]\npub fn twin() {}\n";
@@ -794,6 +823,39 @@ fn refs_give_the_exact_places_of_one_symbol_only() {
         "src/service.rs:8:12"
     );
     assert_eq!(declared["result"]["total"], 4);
+}
+
+#[test]
+fn refs_can_be_counted_by_file() {
+    let fixture = Fixture::shared();
+    let count = ["refs", "UserService/create", "--count"];
+    let answer = fixture.scia(&count).ok();
+    assert_eq!(
+        answer["result"],
+        json!({"total": 3, "files": [
+            {"file": "src/api.rs", "count": 1},
+            {"file": "tests/service.rs", "count": 2},
+        ]})
+    );
+    assert_eq!(answer["meta"]["truncated"], false);
+    let listed = [&count[..], &["--limit", "1"]].concat();
+    fixture.scia(&listed).refused(2, "invalid_arguments");
+}
+
+#[test]
+fn places_come_with_their_lines_where_they_are_read() {
+    let fixture = Fixture::shared();
+    let line = "service.create(name)";
+    let inspected = fixture
+        .scia(&["inspect", "UserService/create", "--refs", "5"])
+        .ok();
+    assert_eq!(inspected["result"]["refs"]["items"][0]["text"], line);
+    let refs = ["refs", "UserService/create"];
+    let bare = fixture.scia(&refs).ok();
+    assert!(bare["result"]["items"][0].get("text").is_none());
+    let compact = [&refs[..], &["--format", "compact"]].concat();
+    let compact = fixture.scia(&compact);
+    assert!(compact.stdout().contains(line), "{}", compact.stdout());
 }
 
 #[test]
@@ -1705,6 +1767,37 @@ fn neighbours_in_a_windows_file_with_wide_characters_keep_their_bytes() {
 }
 
 #[test]
+fn an_edit_that_names_only_the_symbol_shows_what_goes() {
+    let fixture = Fixture::cold();
+    // What somebody wrote since the caller has read it is in the diff.
+    let changed = fixture_text(SERVICE).replace("self.created += 1", "self.created += 2");
+    fixture.write(SERVICE, &changed);
+    let replace = ["replace", "UserService/create"];
+    let preview = fixture.edit(&replace, NEW_CREATE).ok();
+    let diff = preview["result"]["diff"].as_str().unwrap();
+    let gone = diff.lines().filter(|line| line.starts_with('-'));
+    let gone: Vec<&str> = gone.collect();
+    assert!(gone.iter().any(|line| line.contains("+= 2")), "{diff}");
+    fixture.apply(&preview);
+    assert!(fixture.text(SERVICE).contains(NEW_CREATE));
+
+    let insert = ["insert", "--after", "UserService/create"];
+    fixture.apply(&fixture.edit(&insert, "\n    // mine").ok());
+    let expected = format!("{NEW_CREATE}\n    // mine\n");
+    assert!(fixture.text(SERVICE).contains(&expected));
+
+    let digests = fixture.digests();
+    for (arguments, exit, code) in [
+        (&["replace", "create"][..], 3, "ambiguous_symbol"),
+        (&["replace", "--file", SERVICE], 2, "invalid_arguments"),
+        (&["insert", "--after"], 2, "invalid_arguments"),
+    ] {
+        fixture.edit(arguments, NEW_CREATE).refused(exit, code);
+    }
+    assert_eq!(fixture.digests(), digests);
+}
+
+#[test]
 fn an_edit_of_a_text_that_was_not_read_is_refused() {
     let fixture = Fixture::cold();
     let locator = fixture.locator("UserService/create", SERVICE);
@@ -1722,7 +1815,6 @@ fn an_edit_of_a_text_that_was_not_read_is_refused() {
         assert_eq!(fixture.previews().len(), 0);
     };
 
-    refused(&[&unread], 2, "invalid_arguments");
     refused(
         &[&["OrderService/create"], &by_locator],
         5,

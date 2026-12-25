@@ -970,6 +970,7 @@ mod linux {
         let mut session = Session::open(&cli.options, None).unwrap();
         let place = Occurrence::named(&mut session, target).unwrap();
         let options = Refs {
+            count: false,
             limit: RECORDS,
             group,
             source: group,

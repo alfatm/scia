@@ -134,6 +134,11 @@ fn one_place() -> ArgGroup {
         .required(true)
 }
 
+/// A symbol next to a locator is compared with what the locator names.
+fn one_or_both() -> ArgGroup {
+    one_symbol().multiple(true)
+}
+
 fn one_range() -> ArgGroup {
     ArgGroup::new("range")
         .args(["text", "position"])
@@ -147,8 +152,24 @@ fn diagnosed() -> ArgGroup {
         .multiple(true)
 }
 
-fn parse_items() -> clap::builder::RangedI64ValueParser<u16> {
-    clap::value_parser!(u16).range(1..=1000)
+/// A caller that wants everything asks for more than there can be: it gets the most there is, and `truncated` when that
+/// is not all.
+fn parse_items(text: &str) -> Result<u16, String> {
+    up_to(text, 1000)
+}
+
+fn parse_symbols(text: &str) -> Result<u16, String> {
+    up_to(text, 200)
+}
+
+fn up_to(text: &str, most: u16) -> Result<u16, String> {
+    let count: u64 = text
+        .parse()
+        .map_err(|_| "it must be a whole number".to_owned())?;
+    if count == 0 {
+        return Err("it must be at least 1".to_owned());
+    }
+    Ok(u16::try_from(count).unwrap_or(most).min(most))
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -166,8 +187,8 @@ pub enum Command {
         /// function, method, struct, …
         #[arg(long, value_parser = parse_kind)]
         kind: Option<SymbolKind>,
-        /// Largest number of symbols
-        #[arg(long, value_name = "N", default_value = "20", value_parser = clap::value_parser!(u16).range(1..=200))]
+        /// Largest number of symbols, at most 200
+        #[arg(long, value_name = "N", default_value = "20", value_parser = parse_symbols)]
         limit: u16,
     },
     /// List the symbols of one file
@@ -189,15 +210,18 @@ pub enum Command {
     Refs {
         #[command(flatten)]
         target: PlaceArgs,
-        /// Largest number of items
-        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items())]
+        /// Largest number of items, at most 1000
+        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items)]
         limit: u16,
         /// Name the definition each use stands in
         #[arg(long, value_enum)]
         group_by: Option<GroupBy>,
-        /// Add the line of each use
+        /// Add the line of each use; `--format compact` always has it
         #[arg(long)]
         include_source: bool,
+        /// Only how many uses each file has, of all of them
+        #[arg(long, conflicts_with_all = ["limit", "group_by", "include_source"])]
+        count: bool,
         /// List the symbol's own definition too
         #[arg(long)]
         include_declaration: bool,
@@ -213,8 +237,8 @@ pub enum Command {
         /// How many calls away from the function; 1 is the direct ones
         #[arg(long, value_name = "N", default_value = "1", value_parser = clap::value_parser!(u8).range(1..=10))]
         depth: u8,
-        /// Largest number of items
-        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items())]
+        /// Largest number of items, at most 1000
+        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items)]
         limit: u16,
     },
     /// Show where a symbol is defined
@@ -255,8 +279,8 @@ pub enum Command {
         /// The whole workspace, where the server supports it
         #[arg(long, conflicts_with_all = ["symbol", "file", "kind", "locator"])]
         all: bool,
-        /// Largest number of items
-        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items())]
+        /// Largest number of items, at most 1000
+        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items)]
         limit: u16,
     },
     /// Show a symbol with its source, uses and diagnostics in one answer
@@ -267,8 +291,8 @@ pub enum Command {
         /// Add the full definition
         #[arg(long)]
         source: bool,
-        /// Add up to N uses
-        #[arg(long, value_name = "N", value_parser = parse_items())]
+        /// Add up to N uses, each with its line; at most 1000
+        #[arg(long, value_name = "N", value_parser = parse_items)]
         refs: Option<u16>,
         /// Name the definition each use stands in
         #[arg(long, value_enum, requires = "refs")]
@@ -292,10 +316,12 @@ pub enum Command {
         place: RangeArgs,
     },
     /// Preview the replacement of one whole definition; `scia apply` then writes it
+    #[command(group = one_or_both())]
     Replace(EditArgs),
     /// Preview new text before or after one definition, on lines of its own
     ///
     /// No blank line is added around the text: put the ones you want into it.
+    #[command(group = one_or_both())]
     Insert {
         #[command(flatten)]
         side: SideArgs,
@@ -386,7 +412,7 @@ pub struct EditArgs {
     /// The locator that `scia read` gave; the edit is refused when the file has changed since
     #[arg(long, value_name = "JSON", value_parser = parse_locator, conflicts_with = "expected_digest")]
     pub locator: Option<SourceLocator>,
-    /// Digest of the file as you read it, instead of a locator; needs SYMBOL and --file
+    /// Digest of the file as you read it, instead of a locator, to be refused when it has changed since; needs SYMBOL and --file
     #[arg(long, value_name = "SHA256", value_parser = parse_digest, requires_all = ["symbol", "file"])]
     pub expected_digest: Option<String>,
     #[command(flatten)]

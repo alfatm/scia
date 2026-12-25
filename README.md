@@ -14,7 +14,7 @@ impl UserService/create  method  src/service.rs:8-11
 impl OrderService/create  method  src/service.rs:20-23
 $ scia outline src/service.rs --depth 1
 $ scia read UserService/create
-$ scia refs UserService/create --include-source --format compact
+$ scia refs UserService/create --format compact
 3 references (LSP scope)
   src/api.rs:4:13  service.create(name)
   tests/service.rs:7:22  assert_eq!(users.create("Анна"), "Пользователь 🚀 Анна #1");
@@ -24,7 +24,7 @@ $ scia refs UserService/create --include-source --format compact
 | Command | Answer |
 |---|---|
 | `find PATTERN`, `outline FILE`, `read SYMBOL` | symbols by name, the symbols of a file, one full definition |
-| `refs SYMBOL [--limit N] [--group-by symbol] [--include-source] [--include-declaration]` | the uses the server knows of |
+| `refs SYMBOL [--limit N] [--group-by symbol] [--include-source] [--include-declaration]`, `refs SYMBOL --count` | the uses the server knows of, each with its line in the compact form; or how many each file has |
 | `definition`, `declaration`, `type-definition`, `implementations SYMBOL` | places in the code |
 | `hover SYMBOL` | type, signature and documentation |
 | `diagnostics (--file FILE \| SYMBOL \| --all) [--limit N]` | what the server finds wrong, and whether that is `fresh`, `stale` or `unknown` |
@@ -41,12 +41,14 @@ what a command cost.
 `--max-output-bytes` are for the whole answer. Every other command works in one workspace.
 
 The default output is one JSON object. A name that fits several symbols is refused with the candidates, never guessed.
+Only a question about a Rust `Type/method` takes the type's own method before those of its traits, as a call does, and
+warns of the others (`trait_methods_left_out`); an edit refuses there too.
 
 A change is a preview first. Nothing is written until `apply`, which writes exactly what the preview shows:
 
 ```console
-$ scia replace --locator "$LOCATOR" --stdin < new.rs    # LOCATOR is result.locator of `scia read`
-$ scia insert --after --locator "$LOCATOR" --from-file more.rs
+$ scia replace UserService/create --stdin < new.rs
+$ scia insert --after UserService/create --from-file more.rs
 $ scia rename UserService/create register
 $ scia delete never_called
 $ scia act 'Extract into function' --file src/service.rs --text '1 + 2'
@@ -56,7 +58,7 @@ $ scia apply prv_…
 
 | Command | What it does |
 |---|---|
-| `replace`, `insert --before`, `insert --after` | need the locator, or the symbol, `--file` and `--expected-digest`; refused when the file is no longer the one that was read |
+| `replace`, `insert --before`, `insert --after` | take the definition as it stands now. With `--locator` from `scia read`, or with `--file` and `--expected-digest`, they are refused when the file is no longer the one that was read |
 | `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server has loaded, not macro bodies, inactive `cfg`, doc links or strings, and says so (`rename_scope`). Refused too when the name stands in a file the server does not look into (`still_mentioned` lists the lines; `--mentions-checked` goes on after you have looked) |
 | `actions --file FILE (--text CODE \| --position L:C [--end L:C]) [--kind KIND]` | lists the fixes and refactorings the server offers for that code, such as an import, an extraction or an inlining |
 | `act TITLE`, with the same place | previews one of them. Refused when it changes other files or only runs a command of the server's (`action_refused`) |
@@ -132,6 +134,9 @@ The skill teaches a coding agent when to use scia, and how:
 | `scia skill install --target claude --user` | `~/.claude/skills/scia`, or below `CLAUDE_CONFIG_DIR` |
 | `scia skill install --target opencode` | `.opencode/skills/scia` in the project |
 | `scia skill install --target opencode --user` | `~/.config/opencode/skills/scia`, or below `XDG_CONFIG_HOME` |
+
+Its answer also has `instructions`, a short block for the project's CLAUDE.md or AGENTS.md: an agent that always has them
+in its context can start without loading the skill.
 
 A later install updates the files, but keeps one you have changed and says so (`skill_modified`); `--force` overwrites it.
 

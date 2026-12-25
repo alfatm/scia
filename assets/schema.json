@@ -333,9 +333,25 @@
       "type": "object",
       "properties": {
         "total": {"type": ["integer", "null"], "description": "null when the server did not list all"},
-        "items": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}}
+        "items": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}},
+        "files": {
+          "type": "array",
+          "description": "with --count instead of `items`: how many uses each file has",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
+              "count": {"type": "integer", "minimum": 1},
+              "external": {"const": true}
+            },
+            "required": ["file", "count"],
+            "additionalProperties": false
+          }
+        },
+        "filesTruncated": {"const": true, "description": "the size limit cut `files`"}
       },
-      "required": ["total", "items"],
+      "required": ["total"],
+      "oneOf": [{"required": ["items"]}, {"required": ["files"]}],
       "additionalProperties": false
     },
     "calls": {
@@ -957,9 +973,10 @@
             "additionalProperties": false
           }
         },
-        "next": {"type": "string", "description": "a line to suggest for the client's instructions"}
+        "next": {"type": "string"},
+        "instructions": {"type": "string", "description": "a block for the file the client always reads, such as CLAUDE.md"}
       },
-      "required": ["target", "directory", "files", "next"],
+      "required": ["target", "directory", "files", "next", "instructions"],
       "additionalProperties": false
     },
     "version": {

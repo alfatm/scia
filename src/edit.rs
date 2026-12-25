@@ -146,10 +146,6 @@ enum Place {
 }
 
 fn range(session: &mut Session, edit: &EditArgs, place: Place) -> Result<Value, Failure> {
-    if edit.locator.is_none() && edit.expected_digest.is_none() {
-        let message = "run `scia read SYMBOL` first, and pass the locator it gives with --locator";
-        return Err(Failure::new("invalid_arguments", Exit::Input, message));
-    }
     let input = input(&edit.text)?;
     let target = edit_target(session, edit)?;
     let (file, symbol) = (&target.file, &target.symbol);
@@ -188,8 +184,13 @@ fn input(from: &TextArgs) -> Result<String, Failure> {
     String::from_utf8(bytes).map_err(|_| refused("standard input is not valid UTF-8".to_owned()))
 }
 
-/// The definition the caller has read, in a file that still has the bytes the caller has read.
+/// The definition as it is now, or with a locator or a digest only as the caller has read it. A name alone is enough:
+/// the preview shows what would go, and `apply` writes it on these bytes only.
 fn edit_target(session: &mut Session, edit: &EditArgs) -> Result<Target, Failure> {
+    let symbol = edit.symbol.as_deref().unwrap_or_default();
+    if edit.locator.is_none() && edit.expected_digest.is_none() {
+        return resolve_target(session, symbol, edit.file.as_deref(), None);
+    }
     let Some(locator) = &edit.locator else {
         let file = edit.file.as_deref().unwrap_or_default();
         let path = session.argument(file)?;
@@ -205,7 +206,6 @@ fn edit_target(session: &mut Session, edit: &EditArgs) -> Result<Target, Failure
                 )
             });
         }
-        let symbol = edit.symbol.as_deref().unwrap_or_default();
         return resolve_target(session, symbol, Some(file), None);
     };
     let selector = edit.symbol.as_deref().map(parse_selector).transpose()?;

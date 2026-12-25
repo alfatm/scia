@@ -133,7 +133,7 @@ Classic tool mapping, REPL-анализ и conformance criteria — [Serena audi
 | `scia find PATTERN [--file FILE] [--kind KIND]` | Символы по имени/пути, кандидаты с диапазонами и locator | workspace/document symbols |
 | `scia outline FILE [--depth N]` | Компактное дерево (без тел по умолчанию) | document symbols |
 | `scia read SYMBOL [--body] [--signature] [--docs]` | Полное определение или указанные части, если достоверно доступны | document symbols + filesystem snapshot + hover при необходимости |
-| `scia refs SYMBOL [--group-by symbol\|file] [--include-source]` | Locations по умолчанию, опционально enclosing symbols/snippets | references; document symbols только по запросу |
+| `scia refs SYMBOL [--group-by symbol] [--include-source] [--count]` | Locations по умолчанию, в compact со строкой; опционально enclosing symbols; `--count` — сколько использований в каждом файле | references; document symbols только по запросу |
 | `scia inspect SYMBOL [--source] [--refs N] [--diagnostics]` | Single resolve, составной read-only context | те же queries и verified snapshot |
 | `scia definition SYMBOL` | Определение символа | definition |
 | `scia declaration SYMBOL` | Объявление, если отличается от определения | declaration |
@@ -208,9 +208,9 @@ Structure/output budget: не дублировать URI, абсолютный �
 | Команда | Действие |
 |---|---|
 | `scia rename SYMBOL NEW_NAME` | Semantic rename; prepareRename при поддержке выполняется внутри, затем verified preview |
-| `scia replace SYMBOL --stdin --locator LOCATOR` | Замена полного определения символа |
-| `scia insert SYMBOL --before --stdin --locator LOCATOR` | Вставка перед определением |
-| `scia insert SYMBOL --after --stdin --locator LOCATOR` | Вставка после определения |
+| `scia replace SYMBOL --stdin [--locator LOCATOR]` | Замена полного определения символа |
+| `scia insert SYMBOL --before --stdin [--locator LOCATOR]` | Вставка перед определением |
+| `scia insert SYMBOL --after --stdin [--locator LOCATOR]` | Вставка после определения |
 | `scia delete SYMBOL --safe` | Проверка ссылок и предложение удаления |
 | `scia edit action ID` | Preview изменений из code action |
 | `scia format FILE [--range RANGE]` | Preview отдельной операции форматирования |
@@ -451,7 +451,7 @@ scia/
 2. Запросить `document-symbols` или `workspace-symbols`; применять ранние ограничения, не сканировать все файлы автоматически.
 3. Уточнить кандидатов по документам, группировать по файлу и не запрашивать один файл повторно в рамках операции.
 4. Разрешить путь/вид/сигнатуру, ранжировать точное совпадение выше префикса, затем подстроки. Детерминированная сортировка с tie-breaker по относительному пути и диапазону.
-5. При нескольких кандидатах для операции, требующей один символ, вернуть `ambiguous_symbol` и компактный список локаторов. Никакого выбора первого совпадения или предпочтительного kind. Использовать идеи `resolve.rs` Leta (минимальный селектор, проверка уникальности) с повторной проверкой полного scoped result; [Leta audit](scia-audit-leta.md). Неполная выдача не доказывает глобальную уникальность; для write уточнить scoped target и проверяемый диапазон.
+5. При нескольких кандидатах для операции, требующей один символ, вернуть `ambiguous_symbol` и компактный список локаторов. Никакого выбора первого совпадения или предпочтительного kind. Исключение только для чтения в Rust: из `Type/method` собственного impl и impl трейтов берётся собственный, как при вызове, остальные названы в предупреждении `trait_methods_left_out`; правки отказывают. Использовать идеи `resolve.rs` Leta (минимальный селектор, проверка уникальности) с повторной проверкой полного scoped result; [Leta audit](scia-audit-leta.md). Неполная выдача не доказывает глобальную уникальность; для write уточнить scoped target и проверяемый диапазон.
 6. Для чтения/редактирования проверить снимок, конвертировать диапазоны согласно согласованной position encoding и убедиться, что они валидны.
 
 Поддержать UTF-8/UTF-16, Unicode scalar coordinates существующего CLI lspctl, LF/CRLF, BOM (если поддерживается backend), конец файла, emoji и пустые диапазоны. Все конвертации централизовать. При невозможности без потерь определить позицию — отказ.
@@ -460,7 +460,7 @@ scia/
 
 Все write ops — только через backend:
 
-1. SCIA проверяет переданный SourceLocator (workspace/file/range/digest), если он есть; для всех replace/insert требовать locator или expected digest + scoped selector, не молча редактировать изменившийся текст. Затем свежий scoped resolve + SessionEvidence, проверка bytes и ranges; ошибка при несовпадении. Restart сам по себе не инвалидирует locator, а созданный preview сохраняет строгую session/generation linkage.
+1. SCIA проверяет переданный SourceLocator (workspace/file/range/digest), если он есть; replace/insert с locator или expected digest + scoped selector отказывают, если текст изменился. Одного имени тоже достаточно: правится определение в текущем виде, и preview показывает, что уйдёт (locator, который агент собирал скриптом, стоил шагов и ошибок). Затем свежий scoped resolve + SessionEvidence, проверка bytes и ranges; ошибка при несовпадении. Restart сам по себе не инвалидирует locator, а созданный preview сохраняет строгую session/generation linkage.
 2. Range edits: одна функция TextEdit для replace/insert. Semantic edits: prepareRename при поддержке внутри rename, затем настоящий LSP WorkspaceEdit. Общий путь — expected paths/existence/raw digests + WorkspaceEdit. Для rename заранее синхронизировать известный набор targets, проверить actual LSP edit; неизвестный target, отсутствие pre-query evidence или mismatch → отказ. Не выдавать after-the-fact hashes за исходный snapshot.
 3. Typed planner проверяет expected target set и digest/existence против точного before manifest, связывает guard metadata с preview до выдачи ID. В форке переиспользовать существующий verified record или минимально расширить его (F03); SCIA не сохраняет sidecar/journal. При несовпадении discard, без исполнимого preview. Не принимать произвольный foreign ID в guarded SCIA path.
 4. `apply ID` проверяет ту же запись, workspace/session/generation, expiry, trust и preconditions; применяет именно сохранённый план, возвращает receipt или observable recovery. При неизвестном delivery/outcome не повторять write автоматически.

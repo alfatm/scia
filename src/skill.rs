@@ -27,6 +27,9 @@ const FILES: [(&str, &str); 3] = [
     ("EDITING.md", include_str!("../skills/scia/EDITING.md")),
 ];
 
+/// For the file an agent always has in its context: with it, ordinary work needs no skill to be loaded.
+const INSTRUCTIONS: &str = include_str!("../skills/instructions.md");
+
 /// What scia installed, so that it overwrites nothing else.
 const MANIFEST: &str = ".scia-skill.json";
 
@@ -73,7 +76,7 @@ pub fn install(
     // Last: after an interruption the old one still vouches for the files that were not reached.
     write_manifest(&directory)?;
 
-    let (target, instructions) = match client {
+    let (target, always_read) = match client {
         Client::Claude => ("claude", "CLAUDE.md"),
         Client::Opencode => ("opencode", "AGENTS.md"),
     };
@@ -81,9 +84,8 @@ pub fn install(
         "target": target,
         "directory": directory,
         "files": files,
-        "next": format!(
-            "add to {instructions}: Use the scia skill to find, read, rename and change code by symbol; use rg for text."
-        ),
+        "next": format!("add `instructions` to {always_read}: an agent has them without loading the skill first"),
+        "instructions": INSTRUCTIONS,
     });
     Ok((result, Meta::without_server()))
 }
@@ -281,7 +283,7 @@ mod tests {
 
     #[test]
     fn every_command_in_the_texts_is_one_scia_takes() {
-        for (name, text) in FILES {
+        for (name, text) in FILES.into_iter().chain([("instructions.md", INSTRUCTIONS)]) {
             let commands = commands(text);
             assert!(!commands.is_empty(), "{name}");
             for line in commands {

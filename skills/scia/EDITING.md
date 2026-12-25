@@ -4,13 +4,12 @@ Every edit is a preview first. scia refuses when it is in doubt, and nothing is 
 
 ## Replace or insert
 
-Read the symbol, and pass its `result.locator` back as it is. The new text comes from standard input or from a file.
+Name the symbol. The new text comes from standard input or from a file.
 
 ```bash
-scia read UserService/create
-scia replace --locator "$LOCATOR" --stdin < new.rs
-scia insert --after --locator "$LOCATOR" --from-file more.rs
-scia insert --before --locator "$LOCATOR" --from-file more.rs
+scia replace UserService/create --stdin < new.rs
+scia insert --after UserService/create --from-file more.rs
+scia insert --before UserService/create --from-file more.rs
 ```
 
 - `replace` replaces exactly what `read` shows, its doc comments and attributes included. Give the whole definition.
@@ -23,7 +22,9 @@ scia insert --before --locator "$LOCATOR" --from-file more.rs
   or use an ordinary edit when there is none.
 - In TypeScript the definition of `export const a = 1;` is `a = 1`, without what stands around it: replace what `read` shows.
 - `definition_range_unknown`: the server gives only the place of the name. Use an ordinary edit.
-- Instead of a locator, SYMBOL with `--file` and `--expected-digest` works too, with the digest of the file you read.
+- The definition goes as it stands now, so look in the preview for lines you have not seen. Where somebody else edits
+  the same files, let scia refuse such an edit: pass the `result.locator` of `scia read` with `--locator`, as it is, or
+  the digest of the file you read with `--expected-digest`, next to SYMBOL and `--file`.
 
 ## Rename
 
@@ -94,7 +95,8 @@ scia apply prv_0123456789abcdef0123456789abcdef --diagnostics
 scia preview discard prv_0123456789abcdef0123456789abcdef
 ```
 
-Read the whole diff. With `diffTruncated` the warning gives the command that shows all of it. `unchanged` means that
+Read the whole diff. That of a `rename` has in the compact form only the changed lines, and `preview show` has those
+around them too. With `diffTruncated` the warning gives the command that shows all of it. `unchanged` means that
 the edit changes nothing, and there is no preview.
 
 `apply` writes exactly the preview. It is refused (exit code 5) when a file changed since, or the language server was

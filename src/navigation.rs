@@ -14,7 +14,7 @@ use crate::backend::{Answer, Session, SourceFile, Text};
 use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
 use crate::projects::{self, PROJECTS_NOT_SEARCHED};
-use crate::resolve::{MAX_FILES, Target, inside, resolve_named};
+use crate::resolve::{MAX_FILES, Target, inside, resolve_to_read};
 use crate::symbols::{Precision, Symbol};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
 
@@ -33,7 +33,7 @@ pub struct Occurrence {
 impl Occurrence {
     pub fn named(session: &mut Session, place: &PlaceArgs) -> Result<Self, Failure> {
         let Some(at) = place.position else {
-            let target = resolve_named(session, &place.symbol)?;
+            let target = resolve_to_read(session, &place.symbol)?;
             return Self::of(&target);
         };
         let file = session.argument(place.symbol.file.as_deref().unwrap_or_default())?;
@@ -605,6 +605,8 @@ fn marked(value: &Value) -> Result<String, Failure> {
 
 pub struct Refs {
     pub limit: usize,
+    /// Only how many each file has.
+    pub count: bool,
     /// Name the definition each reference stands in.
     pub group: bool,
     /// Add the line.
@@ -624,6 +626,24 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         others: _,
     } = everywhere;
     let total = spots.len();
+    let known = whole_page && unsearched.is_none() && answer.gap.is_none();
+    let known = known.then_some(total);
+    let lacks = |mut part: Part, cut: bool| {
+        if unsearched.is_some() {
+            part.lacks(PROJECTS_NOT_SEARCHED);
+        }
+        if cut {
+            part.truncated = Some("limit");
+        } else if !whole_page {
+            part.truncated = Some("server_limit");
+        }
+        part
+    };
+    if options.count {
+        let result = json!({"total": known, "files": by_file(&spots)});
+        let part = Part::new(result, Completeness::Unknown, &answer);
+        return Ok(lacks(part, false));
+    }
     spots.truncate(options.limit);
 
     let mut items = Items::default();
@@ -652,8 +672,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         }
     }
 
-    let known = whole_page && unsearched.is_none() && answer.gap.is_none();
-    let result = json!({"total": known.then_some(total), "items": items.items});
+    let result = json!({"total": known, "items": items.items});
     let mut part = Part::new(result, Completeness::Unknown, &answer);
     part.take_state(&items);
     if !grouped {
@@ -662,15 +681,21 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         session.warn("grouping_limited", message);
         part.lacks("grouping_limited");
     }
-    if unsearched.is_some() {
-        part.lacks(PROJECTS_NOT_SEARCHED);
-    }
-    if total > options.limit {
-        part.truncated = Some("limit");
-    } else if !whole_page {
-        part.truncated = Some("server_limit");
-    }
-    Ok(part)
+    Ok(lacks(part, total > options.limit))
+}
+
+/// How many of the places each file has, in the order of the files.
+fn by_file(spots: &[Spot]) -> Vec<Value> {
+    let groups = spots.chunk_by(|left, right| left.file == right.file);
+    groups
+        .map(|group| {
+            let mut file = json!({"file": group[0].file, "count": group.len()});
+            if group[0].external {
+                file["external"] = json!(true);
+            }
+            file
+        })
+        .collect()
 }
 
 /// What a list of references with the declaration says of a definition.

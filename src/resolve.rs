@@ -15,7 +15,7 @@ use crate::projects::{
 };
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
-    from_workspace_symbols, resolve,
+    from_workspace_symbols, impl_of_trait, resolve,
 };
 use crate::text::{LspRange, PositionEncoding};
 
@@ -303,15 +303,27 @@ pub fn parse_selector(text: &str) -> Result<Selector, Failure> {
 
 /// The definition a command line names, by its locator or by its selector.
 pub fn resolve_named(session: &mut Session, target: &SymbolArgs) -> Result<Target, Failure> {
-    match &target.locator {
-        Some(locator) => resolve_locator(session, locator),
-        None => resolve_target(
+    named(session, target, false)
+}
+
+/// For a command that changes nothing: of a type's own method and its trait methods of the same name it takes the own
+/// one, as a call does in Rust, and warns of the others.
+pub fn resolve_to_read(session: &mut Session, target: &SymbolArgs) -> Result<Target, Failure> {
+    named(session, target, true)
+}
+
+fn named(session: &mut Session, target: &SymbolArgs, own_first: bool) -> Result<Target, Failure> {
+    let Some(locator) = &target.locator else {
+        let symbol = target.symbol.as_deref().unwrap_or_default();
+        return resolve_by(
             session,
-            target.symbol.as_deref().unwrap_or_default(),
+            symbol,
             target.file.as_deref(),
             target.kind,
-        ),
-    }
+            own_first,
+        );
+    };
+    resolve_locator(session, locator)
 }
 
 pub fn resolve_target(
@@ -319,6 +331,16 @@ pub fn resolve_target(
     selector: &str,
     file: Option<&str>,
     kind: Option<SymbolKind>,
+) -> Result<Target, Failure> {
+    resolve_by(session, selector, file, kind, false)
+}
+
+fn resolve_by(
+    session: &mut Session,
+    selector: &str,
+    file: Option<&str>,
+    kind: Option<SymbolKind>,
+    own_first: bool,
 ) -> Result<Target, Failure> {
     let parsed = parse_selector(selector)?;
     let mut names = BTreeSet::new();
@@ -357,6 +379,21 @@ pub fn resolve_target(
             ),
         }
     }
+    let own = own_method(&matches).filter(|_| own_first && parsed.has_container() && cut.is_none());
+    if let Some(own) = own {
+        let (file, symbol) = matches.swap_remove(own);
+        let others: Vec<String> = matches
+            .iter()
+            .map(|(file, symbol)| format!("{} in {}", quoted(&symbol.qualified()), file.file))
+            .collect();
+        let message = format!(
+            "this is about {}, the type's own; not about {}",
+            quoted(&symbol.qualified()),
+            others.join(", ")
+        );
+        session.warn("trait_methods_left_out", message);
+        return Ok(target(session, file, symbol));
+    }
     match matches.len() {
         0 => Err(gap.map_or_else(
             || not_found(selector, file.is_some(), cut.as_ref()),
@@ -368,6 +405,20 @@ pub fn resolve_target(
         }
         _ => Err(ambiguous(selector, &matches, cut.as_ref())),
     }
+}
+
+/// The one of several matches that stands in an impl block of the type itself, when all others are in impls of traits.
+fn own_method(matches: &[(Rc<SourceFile>, Symbol)]) -> Option<usize> {
+    let mut own = None;
+    for (index, (_, symbol)) in matches.iter().enumerate() {
+        let block = symbol.path.iter().rev().nth(1)?;
+        match impl_of_trait(block) {
+            Some(true) => {}
+            Some(false) if own.is_none() => own = Some(index),
+            _ => return None,
+        }
+    }
+    own.filter(|_| matches.len() > 1)
 }
 
 /// Resolves only what the locator was made for: this workspace, these bytes, this range.
