@@ -503,10 +503,13 @@ impl Session {
         })
     }
 
-    /// Whether the server knows what stands at each place, in the order of the places; shorter when the time ran out. For
-    /// many small questions after one of `query`, which has waited for the index.
-    pub fn know(&mut self, places: &[(&str, SourcePosition)]) -> Vec<bool> {
-        let (next, until) = (AtomicUsize::new(0), self.deadline - RESERVE);
+    /// Whether the server knows what stands at each place, in the order of the places; shorter when `time` is over, or half
+    /// of the time that is left, because the command has more to ask. For many small questions after one of `query`, which
+    /// has waited for the index.
+    pub fn know(&mut self, places: &[(&str, SourcePosition)], time: Duration) -> Vec<bool> {
+        let next = AtomicUsize::new(0);
+        let now = Instant::now();
+        let until = now + time.min(self.deadline.saturating_duration_since(now) / 2);
         let backend = &self.backend;
         let ask = || {
             let mut known = Vec::new();

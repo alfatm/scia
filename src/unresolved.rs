@@ -5,6 +5,7 @@
 //! out of its list, or it would have to say so: the caller has to look.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use lspctl::SourcePosition;
 
@@ -12,8 +13,10 @@ use crate::backend::Session;
 use crate::navigation::{MAX_LINE_CHARACTERS, Spot};
 use crate::rust_text::{Candidate, Used, candidates};
 
-/// How many places the server is asked about. Each is a question of its own.
+/// How many places the server is asked about where it may know nothing. Each is a question of its own.
 const MAX_ASKED: usize = 2000;
+/// How long it is asked about the other places: it says nothing there only where the code does not compile.
+const PLAIN: Duration = Duration::from_secs(5);
 /// How many lines a warning shows.
 const SHOWN: usize = 20;
 
@@ -22,6 +25,8 @@ pub struct Unresolved {
     pub lines: Vec<Line>,
     /// Why there may be more.
     pub cut: Option<String>,
+    /// How many places of plain code were left out.
+    plain: usize,
 }
 
 pub struct Line {
@@ -48,46 +53,39 @@ impl Unresolved {
             }
         };
         places.retain(|place| place.at() != itself && !known.iter().any(|spot| place.is(spot)));
-        // Where the server lists a use or knows one place, it has loaded the file, and knows the rest of its plain code.
-        let mut loaded: BTreeSet<&str> = known.iter().map(|spot| spot.file.as_str()).collect();
-        let mut first = Vec::new();
-        for place in places.iter().filter(|place| !place.unsure) {
-            let new = loaded.insert(&place.file);
-            if new {
-                first.push(place);
-            }
+        // The first of a file tells whether the server has loaded it, and a listed one shows that it has.
+        let mut seen: BTreeSet<&str> = known.iter().map(|spot| spot.file.as_str()).collect();
+        let (doubtful, plain): (Vec<usize>, Vec<usize>) = (0..places.len()).partition(|index| {
+            let first = seen.insert(&places[*index].file);
+            first || places[*index].doubtful
+        });
+        let mut ask = |wanted: &[usize], time| {
+            let at: Vec<_> = wanted.iter().map(|index| places[*index].at()).collect();
+            let answers = session.know(&at, time);
+            let left = wanted.len() - answers.len();
+            let unknown = wanted.iter().zip(answers).filter(|(_, known)| !known);
+            (unknown.map(|(index, _)| *index).collect(), left)
+        };
+        let some = &doubtful[..doubtful.len().min(MAX_ASKED)];
+        let (mut unknown, left): (BTreeSet<usize>, _) = ask(some, Duration::MAX);
+        let left = left + doubtful.len() - some.len();
+        if left > 0 {
+            unresolved.cut = Some(format!(
+                "{left} more places that hold the name were not looked into; `rg -w {}` finds them",
+                used.name
+            ));
         }
-        let first = unresolved.ask(session, &first, used.name);
-        let not_loaded: BTreeSet<&str> = first.iter().map(|place| place.file.as_str()).collect();
-        let doubtful = |place: &&Candidate| place.unsure || not_loaded.contains(&*place.file);
-        let doubtful: Vec<&Candidate> = places.iter().filter(doubtful).collect();
-        let unknown = unresolved.ask(session, &doubtful, used.name);
-        unresolved.lines = unknown.into_iter().map(Line::of).collect();
+        let (more, left) = ask(&plain, PLAIN);
+        unknown.extend(more);
+        unresolved.plain = left;
+        let lines = unknown.into_iter().map(|index| Line::of(&places[index]));
+        unresolved.lines = lines.collect();
         // A line may hold the name twice.
         let same = |next: &mut Line, line: &mut Line| {
             (&next.file, next.number) == (&line.file, line.number)
         };
         unresolved.lines.dedup_by(same);
         unresolved
-    }
-
-    /// Those of the places of which the server does not know what stands there.
-    fn ask<'a>(
-        &mut self,
-        session: &mut Session,
-        places: &[&'a Candidate],
-        name: &str,
-    ) -> Vec<&'a Candidate> {
-        let wanted = places.iter().take(MAX_ASKED).map(|place| place.at());
-        let known = session.know(&wanted.collect::<Vec<_>>());
-        let rest = places.len() - known.len();
-        if rest > 0 {
-            self.cut = Some(format!(
-                "{rest} more places that hold the name were not looked into; `rg -w {name}` finds them"
-            ));
-        }
-        let unknown = places.iter().zip(known).filter(|(_, known)| !known);
-        unknown.map(|(place, _)| *place).collect()
     }
 
     pub fn warn(&self, session: &mut Session, name: &str) {
@@ -107,6 +105,12 @@ impl Unresolved {
         }
         if let Some(cut) = &self.cut {
             session.warn("uses_not_searched", cut.clone());
+        } else if self.plain > 0 {
+            let message = format!(
+                "the server was not asked about {} other places that hold the name; one of them may be a use only where the code does not compile",
+                self.plain
+            );
+            session.warn("uses_not_searched", message);
         }
     }
 }

@@ -94,8 +94,8 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word. F
 | `project_not_loaded` | the server could not load the project, so "nothing found" means nothing; the message says what to repair |
 | `project_partly_loaded` | the server loaded it, but complains: uses in macros or of dependencies may be missing. Check with `rg` |
 | `other_languages`, `other_projects` | the server cannot look into the named files, for example components: `rg` there |
-| `unresolved_uses` | Rust: the name stands on these lines too, and the server does not know what it is there: inactive `cfg` and features, macro bodies, `quote!`, doctests, files of no crate. They are not in the list or its count: look at each. Lines with the name of a type nearby come first. Not told: names in strings, and a name that a macro puts together |
-| `uses_not_searched` | there are more such places than were looked into, or the time ran out: `rg -w NAME` |
+| `unresolved_uses` | Rust: the name stands on these lines too, and the server does not know what it is there: inactive `cfg` and features, macro bodies, `quote!`, doctests, files of no crate. They are not in the list or its count: look at each. Not told: names in strings, a name that a macro puts together, code that a build script writes, and doctests in Markdown files |
+| `uses_not_searched` | some places that hold the name were not looked into: do what the message says. When it speaks of code that does not compile, repair that and ask again |
 | `definition_unknown` | no use was found, but the server does not know the definition either: its file is in no loaded project, or the code is switched off. It says nothing about uses: `rg` |
 | `callers_missing` | `calls` covers one TypeScript project; `refs` has the uses in the others |
 | `projects_not_searched`, `server_not_searched`, `text_search_failed` | only a part of the projects or languages was searched: give `--file` |

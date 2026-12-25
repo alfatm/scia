@@ -618,8 +618,9 @@ fn uses_that_the_server_does_not_know_are_named() {
 //! ```
 use crate::service::UserService;
 #[cfg(any())]
-fn off(service: &UserService) {
+fn off<'a, T>(service: &'a UserService, _: T) -> Result<(), T> {
     service.create(\"off\");
+    Ok(())
 }
 macro_rules! made {
     ($service:expr) => {
@@ -634,6 +635,21 @@ impl Other {
         self.create();
     }
 }
+type Near = UserService;
+type Far = Near;
+#[cfg(any())]
+const FAR: fn() = Far::create;
+fn broken(service: &UserService) {
+    service.create(\"known\");
+    crate::nowhere::get().create(\"broken\");
+}
+struct Pipe;
+impl Pipe {
+    #[cfg(unix)]
+    fn open(&self) {}
+    #[cfg(not(unix))]
+    fn open(&self) {}
+}
 ";
         std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
         let loose = "fn loose(service: &UserService) { service.create(\"loose\"); }\n";
@@ -642,7 +658,9 @@ impl Other {
     let expected = [
         "src/crlf.rs:2  //! service.create(\"example\");",
         "src/crlf.rs:7  service.create(\"off\");",
-        "src/crlf.rs:11  $service.create(\"macro\")",
+        "src/crlf.rs:12  $service.create(\"macro\")",
+        "src/crlf.rs:26  const FAR: fn() = Far::create;",
+        "src/crlf.rs:29  crate::nowhere::get().create(\"broken\");",
         "src/loose.rs:1  fn loose(service: &UserService) { service.create(\"loose\"); }",
     ];
     for command in [
@@ -668,6 +686,15 @@ impl Other {
     let refused = fixture.scia(&["rename", "UserService/create", "enrol"]);
     let error = refused.refused(5, "still_mentioned");
     assert_eq!(error["data"]["total"], expected.len());
+
+    // The same method for another platform.
+    let pipe = ["refs", "--file", "src/crlf.rs", "--position", "34:8"];
+    let pipe = fixture.scia(&pipe).ok();
+    let told = pipe["meta"]["warnings"][0]["message"].as_str().unwrap();
+    assert!(
+        told.ends_with("src/crlf.rs:36  fn open(&self) {}"),
+        "{told}"
+    );
 
     // Whatever it knows is no doubt.
     let known = fixture.scia(&["refs", "Repository/load"]).ok();
@@ -1285,11 +1312,11 @@ fn inspect_answers_everything_with_one_resolution() {
         "--timings",
     ];
     let in_file = [&parts[..], &["--file", "src/service.rs"]].concat();
-    // Whether the server is idle, one file, the references, what stands at another `create`, the diagnostics, and the
-    // capabilities.
+    // Whether the server is idle, one file, the references, what stands at the three other places of `create`, the
+    // diagnostics, and the capabilities.
     let answer = fixture.scia(&in_file).ok();
     let calls = |answer: &Value| answer["meta"]["timings"]["backendCalls"].as_u64().unwrap();
-    assert!(calls(&answer) <= 6, "{answer}");
+    assert!(calls(&answer) <= 8, "{answer}");
     let result = &answer["result"];
     assert_eq!(result["target"]["path"], "impl UserService/create");
     assert_eq!(result["target"]["locator"]["file"], "src/service.rs");
@@ -1307,7 +1334,7 @@ fn inspect_answers_everything_with_one_resolution() {
 
     // Also the workspace symbols.
     let searched = fixture.scia(&parts).ok();
-    assert!(calls(&searched) <= 7, "{searched}");
+    assert!(calls(&searched) <= 9, "{searched}");
     assert_eq!(&searched["result"], result);
 
     let bare = fixture.scia(&["inspect", "UserService/create"]).ok();

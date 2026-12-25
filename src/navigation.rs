@@ -656,7 +656,6 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         backend.references(file, at, options.declaration, PAGE)
     })?;
     let unresolved = place.unresolved(session, &everywhere.spots);
-    unresolved.warn(session, place.name());
     let whole_page = everywhere.whole_page();
     let Everywhere {
         answer,
@@ -673,6 +672,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         );
         session.warn("definition_unknown", message);
     }
+    unresolved.warn(session, place.name());
     let known = !unknown && whole_page && unsearched.is_none() && answer.gap.is_none();
     let known = known.then_some(total);
     let lacks = |mut part: Part, cut: bool| {

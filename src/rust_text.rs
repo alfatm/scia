@@ -47,8 +47,8 @@ pub struct Candidate {
     pub column: u32,
     /// The line, without the blanks around it.
     pub text: String,
-    /// It stands where the server may know nothing although it has loaded the file.
-    pub unsure: bool,
+    /// It stands in a macro or an example, where the server often knows nothing.
+    pub doubtful: bool,
 }
 
 /// The places in all Rust files that may use it by their text, those in files with the name of its type first.
@@ -57,31 +57,45 @@ pub fn candidates(session: &Session, used: &Used) -> Result<Vec<Candidate>, Stri
     let holds =
         |text: &str| text.contains(used.name) || own_type.is_some_and(|own| text.contains(own));
     let files = reading(session, holds)?;
-    let mut types: BTreeSet<&str> = own_type.into_iter().collect();
-    if let Some(own) = own_type {
-        types.extend(files.iter().flat_map(|(_, text)| other_names(text, own)));
+    let mut types = BTreeSet::new();
+    let mut waiting: Vec<&str> = own_type.into_iter().collect();
+    // Another name may have another name in turn.
+    while let Some(name) = waiting.pop() {
+        let new = types.insert(name);
+        if new {
+            waiting.extend(files.iter().flat_map(|(_, text)| other_names(text, name)));
+        }
     }
     let mut candidates = Vec::new();
     for (file, text) in &files {
         let about_type = types.iter().any(|name| text.contains(name));
-        let places = used.places_in(text, &types).into_iter();
-        candidates.extend(places.map(|place| (!about_type, candidate(file, text, place))));
+        let found = in_lines(file, text, &used.places_in(text, &types));
+        candidates.extend(found.into_iter().map(|found| (!about_type, found)));
     }
     candidates.sort_by_key(|(last, _)| *last);
     Ok(candidates.into_iter().map(|(_, found)| found).collect())
 }
 
-fn candidate(file: &str, text: &str, (at, unsure): (usize, bool)) -> Candidate {
-    let start = text[..at].rfind('\n').map_or(0, |end| end + 1);
-    let whole = text[start..].lines().next().unwrap_or_default();
-    let number = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
-    Candidate {
-        file: file.to_owned(),
-        line: number(text[..start].matches('\n').count()),
-        column: number(text[start..at].chars().count()),
-        text: whole.trim().to_owned(),
-        unsure,
+/// The places, which are in the order of the text, with their lines.
+fn in_lines(file: &str, text: &str, places: &[(usize, bool)]) -> Vec<Candidate> {
+    let mut found = Vec::new();
+    let mut places = places.iter().peekable();
+    let mut start = 0;
+    for (number, line) in (0..).zip(text.split_inclusive('\n')) {
+        let end = start + line.len();
+        while let Some((at, doubtful)) = places.next_if(|(at, _)| *at < end) {
+            let column = text[start..*at].chars().count();
+            found.push(Candidate {
+                file: file.to_owned(),
+                line: number,
+                column: u32::try_from(column).unwrap_or(u32::MAX),
+                text: line.trim().to_owned(),
+                doubtful: *doubtful,
+            });
+        }
+        start = end;
     }
+    found
 }
 
 /// What else the text calls the type: `B` in `use a::A as B` and in `type B = a::A`.
@@ -369,22 +383,6 @@ fn macros(code: &str) -> Vec<Range<usize>> {
     calls.chain(by_keyword).collect()
 }
 
-/// What stands under a `cfg`: from the attribute to the end of the item, or of the file for an inner attribute.
-fn switched(code: &str) -> Vec<Range<usize>> {
-    let words = ["cfg", "cfg_attr"].into_iter();
-    let switched = words.flat_map(|word| places(code, word));
-    let switched = switched.filter_map(|(at, before, after)| {
-        let head = before.trim_end().strip_suffix('[')?.trim_end();
-        if head.ends_with('!') {
-            return Some(at..code.len());
-        }
-        let start = code.len() - after.len() + after.find(']').unwrap_or(after.len());
-        head.ends_with('#')
-            .then(|| at..start + item_end(&code[start..]))
-    });
-    switched.collect()
-}
-
 /// The end of the first pair of brackets, with all that stands in it.
 fn group_end(code: &str) -> usize {
     let mut depth = 0_usize;
@@ -399,42 +397,56 @@ fn group_end(code: &str) -> usize {
     end.map_or(code.len(), |(end, _)| end + 1)
 }
 
-/// The end of the item, field or statement behind the `]` of its attribute.
-fn item_end(code: &str) -> usize {
-    let mut depth = 0_usize;
-    let mut characters = code.char_indices().skip(1);
-    let end = characters.find(|(_, character)| match character {
-        '(' | '[' | '{' => {
-            depth += 1;
-            false
-        }
-        ')' | ']' | '}' if depth == 0 => true,
-        ')' | ']' | '}' => {
-            depth -= 1;
-            depth == 0 && *character == '}'
-        }
-        ';' | ',' => depth == 0,
-        _ => false,
-    });
-    end.map_or(code.len(), |(end, _)| end + 1)
-}
+/// The kinds of argument that a macro may take, as in `$x:expr`.
+const FRAGMENTS: [&str; 15] = [
+    "block",
+    "expr",
+    "expr_2021",
+    "ident",
+    "item",
+    "lifetime",
+    "literal",
+    "meta",
+    "pat",
+    "pat_param",
+    "path",
+    "stmt",
+    "tt",
+    "ty",
+    "vis",
+];
 
-/// The lines of examples in documentation comments, without the marks of the comments.
+/// The lines of the documentation that may stand in an example, without the marks of the comments. In `/** … */` that is
+/// each line, because its indentation tells nothing.
 fn examples(text: &str) -> Vec<Range<usize>> {
     let mut examples = Vec::new();
-    let mut inside = false;
+    let mut fenced = false;
+    let mut block = false;
     let mut start = 0;
     for line in text.split_inclusive('\n') {
         let end = start + line.len();
         let trimmed = line.trim_start();
+        let opens = ["/**", "/*!"].iter().any(|mark| trimmed.starts_with(mark));
+        block |= opens && !trimmed.starts_with("/***");
         let documentation = ["///", "//!"]
             .iter()
             .find_map(|mark| trimmed.strip_prefix(mark));
-        match documentation {
-            Some(shown) if shown.trim_start().starts_with("```") => inside = !inside,
-            Some(shown) if inside => examples.push(end - shown.len()..end),
-            Some(_) => {}
-            None => inside = false,
+        if block {
+            examples.push(end - trimmed.len()..end);
+            block = !trimmed.contains("*/");
+        } else if let Some(shown) = documentation {
+            let fence = ["```", "~~~"]
+                .iter()
+                .any(|fence| shown.trim_start().starts_with(fence));
+            let indented =
+                shown.starts_with("     ") || shown.trim_start_matches(' ').starts_with('\t');
+            if fence {
+                fenced = !fenced;
+            } else if fenced || indented {
+                examples.push(end - shown.len()..end);
+            }
+        } else {
+            fenced = false;
         }
         start = end;
     }
@@ -442,56 +454,72 @@ fn examples(text: &str) -> Vec<Range<usize>> {
 }
 
 impl Used<'_> {
-    /// Where the text may use it, in code and in the examples of the documentation, and whether the server may know
-    /// nothing there. `types` are all names of its type.
+    /// Where the text may use it, in code and in the examples of the documentation, and whether the server is likely to
+    /// know nothing there. `types` are all names of its type.
     fn places_in(&self, text: &str, types: &BTreeSet<&str>) -> Vec<(usize, bool)> {
         if !text.contains(self.name) {
             return Vec::new();
         }
         let has_type = types.iter().any(|name| places(text, name).next().is_some());
-        let may_be =
-            |(_, before, after): &(usize, &str, &str)| self.may_be(types, has_type, before, after);
         let code = code(text);
-        let unsure = [macros(&code), switched(&code)].concat();
-        let unsure = |at: usize| unsure.iter().any(|range| range.contains(&at));
-        let in_code = places(&code, self.name).filter(may_be);
-        let mut found: Vec<(usize, bool)> = in_code.map(|(at, ..)| (at, unsure(at))).collect();
+        let macros = macros(&code);
+        let mut found = Vec::new();
+        for (at, before, after) in places(&code, self.name) {
+            let in_macro = macros.iter().any(|range| range.contains(&at));
+            let may_be = if in_macro {
+                self.may_be_in_macro(types, before)
+            } else {
+                self.may_be(types, has_type, before, after)
+            };
+            if may_be {
+                found.push((at, in_macro));
+            }
+        }
         for example in examples(text) {
-            let uses = places(&text[example.clone()], self.name).filter(may_be);
+            let uses = places(&text[example.clone()], self.name);
+            // The type may stand in another line, or in a hidden one.
+            let uses = uses.filter(|(_, before, after)| self.may_be(types, true, before, after));
             found.extend(uses.map(|(at, ..)| (example.start + at, true)));
         }
         found.sort_unstable();
         found
     }
 
-    /// Whether the name between the two may be the one asked about.
+    /// Whether the name between the two may be the one asked about, in code that the compiler reads as it stands.
     fn may_be(&self, types: &BTreeSet<&str>, has_type: bool, before: &str, after: &str) -> bool {
         let (head, next) = (before.trim_end(), after.trim_start());
-        // `$f`, and the kind of argument in `$x:f`.
-        let argument = head
-            .strip_suffix(':')
-            .is_some_and(|head| head.trim_end().trim_end_matches(is_word).ends_with('$'));
-        if before.ends_with('$') || argument {
-            return false;
-        }
-        // Only that of a trait is defined more than once.
-        let defined = self.own_type.is_none() && last_word(head) == "fn";
+        // That of a trait is defined for each type, and that of a type once more under another `cfg`.
+        let defined = last_word(head) == "fn" && (self.own_type.is_none() || has_type);
         let path = head.strip_suffix("::");
-        let reached =
-            head.ends_with('.') || path.is_some_and(|path| self.may_reach(types, has_type, path));
+        let through = |path| self.may_reach(types, has_type, path);
+        let reached = head.ends_with('.') || path.is_some_and(through);
         match (self.kind, self.own_type) {
             (Some(SymbolKind::Method), _) | (Some(SymbolKind::Function), Some(_)) => {
                 reached || defined
             }
             (Some(SymbolKind::Field), _) => {
                 let named = next.starts_with(':') && !next.starts_with("::");
-                let begins =
-                    head.ends_with(['{', ',']) || ["mut", "ref"].contains(&last_word(head));
-                let short = begins && next.starts_with([',', '}']);
+                let begins = head.is_empty()
+                    || head.ends_with(['{', ',', ']'])
+                    || ["mut", "ref"].contains(&last_word(head));
+                let short = begins && (next.is_empty() || next.starts_with([',', '}']));
                 head.ends_with('.') || named || short
             }
             _ => true,
         }
+    }
+
+    /// In a macro any word may become a use. Not the names and the kinds of its arguments, as in `$f:expr`.
+    fn may_be_in_macro(&self, types: &BTreeSet<&str>, before: &str) -> bool {
+        let head = before.trim_end();
+        let argument = head
+            .strip_suffix(':')
+            .is_some_and(|head| head.trim_end().trim_end_matches(is_word).ends_with('$'));
+        let path = head.strip_suffix("::");
+        let through = |path| self.may_reach(types, true, path);
+        !before.ends_with('$')
+            && !(argument && FRAGMENTS.contains(&self.name))
+            && path.is_none_or(through)
     }
 
     /// Not through the name of another type, as in `Vec::new` when it is the `new` of `Stack`, nor through `Self` in a file
@@ -684,56 +712,64 @@ mod tests {
     }
 
     #[test]
-    fn places_the_server_may_know_nothing_of_are_marked() {
+    fn every_place_that_may_be_a_use_is_found_with_its_line() {
         let source = "\
 //! ```
-//! x.f(); // unsure
+//! x.f(); // doubtful
 //! ```
 //! x.f();
-fn a() { x.f() }
-macro_rules! b { ($x:expr) => { $x.f() } } // unsure
-fn c() { d!(x.f()); } // unsure
-fn e() { !(x.f()) }
+fn a() { x.f() } // use
+macro_rules! b { ($x:expr) => { $x.f() } } // doubtful
+fn c() { d!(x.f()); } // doubtful
+fn e() { é(\"é\", x.f()) } // use\r
 #[cfg(windows)]
-fn g() {
-    x.f(); // unsure
+fn g<A, B>() -> Result<A, B> {
+    x.f(); // use
 }
-fn h() { x.f() }
-macro i($x:expr) { $x.f() } // unsure
-fn j() {
-    #[cfg(windows)]
-    x.f(); // unsure
-    x.f();
-}
-struct K {
-    #[cfg(windows)]
-    a: [u8; { x.f() }], // unsure
-    b: [u8; { x.f() }],
-}
-/// ```no_run
-/// x.f(); // unsure
-fn l() { x.f() }
-mod m {
-    #![cfg(windows)]
-    x.f(); // unsure
-}
+macro i($x:expr) { $x.f() } // doubtful
+macro_rules! j { ($x:expr, $f:ident) => { each!($x, f) } } // doubtful
+macro_rules! k { ($t:ty) => { impl $t { fn l() { Self::f() } } } } // doubtful
+/// ~~~no_run
+/// x.f(); // doubtful
+/// ~~~
+///     x.f(); // doubtful
+fn m() {}
+/** x.f(); // doubtful
+    x.f(); // doubtful
+*/
+fn n() { B::f(); f(); }
 ";
         let used = Used {
             name: "f",
             kind: Some(SymbolKind::Method),
             own_type: Some("A"),
         };
-        let lines: Vec<&str> = source.lines().collect();
-        let mut found = 0;
-        for place in used.places_in(source, &BTreeSet::from(["A"])) {
-            let candidate = candidate("", source, place);
-            let line = lines[candidate.line as usize];
-            assert_eq!(candidate.unsure, line.contains("// unsure"), "{line}");
-            assert_eq!(&line[candidate.column as usize..][..1], "f", "{line}");
-            found += 1;
+        let places = used.places_in(source, &BTreeSet::from(["A"]));
+        let mut found = in_lines("", source, &places).into_iter();
+        for (number, line) in (0..).zip(source.lines()) {
+            let doubtful = line.contains("// doubtful");
+            if doubtful || line.contains("// use") {
+                let place = found.next().unwrap();
+                assert_eq!((place.line, place.doubtful), (number, doubtful), "{line}");
+                assert_eq!(place.text, line.trim());
+                let name = line.chars().nth(place.column as usize);
+                assert_eq!(name, Some('f'), "{line}");
+            }
         }
-        // All but the line of the documentation that is no example.
-        assert_eq!(found, source.matches(".f()").count() - 1);
+        assert!(found.next().is_none());
+    }
+
+    #[test]
+    fn an_argument_of_a_macro_is_told_from_a_type_by_its_kind() {
+        let used = |name| Used {
+            name,
+            kind: Some(SymbolKind::Struct),
+            own_type: None,
+        };
+        let source =
+            "macro_rules! a { ($b:ident, $ty:ty) => { struct $b { pub $b: Conf, c: $ty } } }";
+        let found = |name| used(name).places_in(source, &BTreeSet::new()).len();
+        assert_eq!(["Conf", "ident", "ty", "b"].map(found), [1, 0, 0, 0]);
     }
 
     #[test]
@@ -741,7 +777,7 @@ mod m {
         let source = "\
 x.f();
 fn f() {}
-($f:expr, $g:f);
+(g);
 f(1);
 A::f(x);
 C { f: 1, g };
@@ -757,14 +793,12 @@ x
                 own_type,
             };
             let types = own_type.into_iter().collect();
-            let found = used.places_in(source, &types).into_iter();
-            found
-                .map(|place| candidate("", source, place).line + 1)
-                .collect()
+            let found = in_lines("", source, &used.places_in(source, &types));
+            found.iter().map(|place| place.line + 1).collect()
         };
-        // A method of a trait has a definition in every type.
+        // A method of a trait has a definition in every type, and that of a type may have one for each platform.
         assert_eq!(lines(SymbolKind::Method, None), [1, 2, 5, 8, 10]);
-        assert_eq!(lines(SymbolKind::Method, Some("A")), [1, 5, 8, 10]);
+        assert_eq!(lines(SymbolKind::Method, Some("A")), [1, 2, 5, 8, 10]);
         assert_eq!(lines(SymbolKind::Function, Some("B")), [1, 8, 10]);
         assert_eq!(lines(SymbolKind::Field, None), [1, 6, 7, 10]);
         assert_eq!(lines(SymbolKind::Function, None), [1, 2, 4, 5, 6, 7, 8, 10]);

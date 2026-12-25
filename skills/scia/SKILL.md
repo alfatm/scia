@@ -27,9 +27,8 @@ scia apply prv_0123456789abcdef0123456789abcdef                       # … and 
 ```
 
 A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level of a file. You need not know its file.
-When several fit, the answer lists them: take one with `--file`, `--kind` or a longer path, as
-the answer says. No setup is needed: the first command
-starts the server and waits for its index.
+When several fit, the answer lists them: take one with `--file`, `--kind` or a longer path, as the answer says. No setup
+is needed: the first command starts the server and waits for its index.
 
 ## When
 
@@ -39,7 +38,7 @@ starts the server and waits for its index.
 | methods with the same name on different types | names in strings, such as `#[serde(default = "name")]`: `rg` |
 | the implementations of a trait or interface | a file you need whole: read it |
 | one definition out of a large file | a few characters, or a line you already know: an ordinary edit |
-| a rename across files | a changed signature: edit the definition, and the compiler lists the calls to change |
+| a rename across files | a changed signature: edit the definition, and the compiler lists the calls it sees |
 | replacing one whole function | deleting a few lines: an ordinary edit |
 | deleting what nothing uses, with a check: `scia delete` | |
 | a missing import, an extraction, an inlining: `scia actions` | |
@@ -51,15 +50,13 @@ starts the server and waits for its index.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
 - The lines come with the uses: there is no need to open the files for them, nor to count them with a script.
 - Look at the preview you were given and apply it; `scia preview show` only repeats it, for a rename with the lines around.
-- After an `apply` run the project's formatter and build once, and after a rename, in the same command, `rg -w OLD_NAME`: for
-  comments and strings, and for uses that this build leaves out.
+- After an `apply` run the project's formatter and build once, and after a rename `rg -w OLD_NAME` in the same command.
 
 ## What a list may lack
 
-- The first lines, those with `!`, tell what may be missing. `unresolved_uses` shows, for Rust, the lines where the name stands and the
-  server does not know what it is: inactive `cfg` and features, macro bodies, `quote!`, doctests, files of no crate. None is
-  in the list or the count. Read each: it is a use when it means this symbol.
-- To read or explain code the list with these lines is enough.
+- The first lines, those with `!`, tell what may be missing. For Rust `unresolved_uses` shows lines that hold the name and
+  that the server does not know: inactive `cfg` and features, macro bodies, `quote!`, doctests, files of no crate. They are
+  not in the list or its count. Read each. To explain code, the list with these lines is enough.
 - **Before you call something unused, delete it, or change its name or parameters**, run `rg -w NAME` too and account for each
   line that is not in the list. A use the list lacks may break only another platform, feature or doctest, so your own build
   passing does not prove that there is none. Say which uses you found that way.
