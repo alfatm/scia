@@ -243,6 +243,9 @@ function, to a name of its own, and wrote a doc comment on it. One run, to see t
 Each worktree had an Owner of its own. A preview made in b and applied from a was refused (`mutation_refused`, exit
 code 5), and nothing was written.
 
+The same with two OpenCode agents (qwen3.8-flash-next), again one run: both right within 38 s, with nothing of the other
+one in either worktree. One wrote the doc comment with `scia insert`, the other with an ordinary edit.
+
 ## After the fixes and the simplification of 2026-12-25
 
 The same program on the commit before (`ab40dd8`) and after (`38782c6`) the changes found by the

@@ -14,7 +14,7 @@ object on stdout; `--format compact` gives short lines, and is the better choice
 |---|---|
 | methods with the same name on different types | text, messages, comments, documentation |
 | the uses of a symbol, without lookalikes | configuration, scripts, generated files |
-| the implementations of a trait or interface | code inside macros, or behind a disabled feature |
+| the implementations of a trait or interface | the bodies of `macro_rules!`, or code behind a disabled feature |
 | one definition out of a large file | a file you need whole |
 | a rename across files | a line you already know |
 | replacing one whole function | a few characters inside a function |
