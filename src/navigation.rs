@@ -19,7 +19,7 @@ use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
 
 /// The backend's own largest page.
 pub const PAGE: usize = 1000;
-const MAX_LINE_CHARACTERS: usize = 200;
+pub const MAX_LINE_CHARACTERS: usize = 200;
 
 /// The name an LSP question is asked about.
 pub struct Occurrence {

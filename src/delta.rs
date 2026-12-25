@@ -24,6 +24,7 @@ impl Found {
         ["severity", "code", "source", "message"]
             .iter()
             .all(|name| self.item[name] == other.item[name])
+            && self.line == other.line
     }
 }
 
@@ -99,6 +100,10 @@ fn answer(status: &str, reason: Option<&str>, delta: &Delta) -> Value {
 }
 
 fn known(session: &mut Session, file: &str) -> Known {
+    let in_time = session.has_time();
+    if !in_time {
+        return Err("timeout");
+    }
     let part = session.file(file).and_then(|source| {
         let part = diagnostics(session, &Scope::File(source.clone()), PAGE)?;
         Ok((source, part))
@@ -131,20 +136,16 @@ struct Delta {
 }
 
 impl Delta {
-    /// An edit moves the lines behind it, so a diagnostic is known again by what it says. Of several that say the same,
-    /// those on a line with the same text belong together.
+    /// An edit moves the lines behind it, so a diagnostic is known again by what it says and by the text of its line. One
+    /// on a line that was edited is both new and gone: whether it is still the same mistake, nobody can tell.
     fn add(&mut self, mut before: Vec<Found>, mut after: Vec<Found>) {
-        for same_line in [true, false] {
-            after.retain(|new| {
-                let same = before
-                    .iter()
-                    .position(|old| old.says_the_same(new) && (!same_line || old.line == new.line));
-                if let Some(at) = same {
-                    before.remove(at);
-                }
-                same.is_none()
-            });
-        }
+        after.retain(|new| {
+            let same = before.iter().position(|old| old.says_the_same(new));
+            if let Some(at) = same {
+                before.remove(at);
+            }
+            same.is_none()
+        });
         self.new.extend(after.into_iter().map(|found| found.item));
         self.gone.extend(before.into_iter().map(|found| found.item));
     }
@@ -176,12 +177,12 @@ mod tests {
                 vec![],
                 vec![],
             ),
-            // Its own line was edited, but it still says the same.
+            // Its own line was edited, and it may be about something else there.
             (
                 vec![found(1, "m", "a")],
                 vec![found(1, "m", "b")],
-                vec![],
-                vec![],
+                vec![1],
+                vec![1],
             ),
             (
                 vec![found(1, "m", "a")],

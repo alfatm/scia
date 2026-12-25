@@ -45,8 +45,11 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
             warnings.push(rename_scope(target.symbol.name()));
             rename(session, &target, names.last().map_or("", String::as_str))?
         }
-        Command::Delete { target } => {
-            let (preview, scope) = delete(session, target)?;
+        Command::Delete {
+            target,
+            mentions_checked,
+        } => {
+            let (preview, scope) = delete(session, target, *mentions_checked)?;
             completeness = Completeness::Unknown;
             warnings.push(scope);
             preview
@@ -271,7 +274,7 @@ pub fn shared_line(side: &str, code: &str, enclosed: bool) -> Failure {
     };
     let shown: String = code.trim().chars().take(40).collect();
     let message = format!(
-        "`{shown}` stands {side} the definition on the same line, and an insertion there would break it; {advice} instead"
+        "`{shown}` stands {side} the definition on the same line, and this edit would break it; {advice} instead"
     );
     Failure::new("shared_line", Exit::Conflict, message)
 }

@@ -1434,7 +1434,6 @@ fn an_unused_definition_is_deleted_with_its_lines() {
     let start = old.find("\n#[allow(dead_code)]\nfn never_called").unwrap();
     let preview = fixture.scia(&["delete", "never_called"]).ok();
     assert_eq!(fixture.text(SERVICE), old);
-    assert_eq!(preview["result"]["mentions"], json!([]));
     assert_eq!(preview["meta"]["completeness"], "unknown");
     assert_eq!(preview["meta"]["warnings"][0]["code"], "delete_scope");
     fixture.apply(&preview);
@@ -1443,13 +1442,21 @@ fn an_unused_definition_is_deleted_with_its_lines() {
     // A function that only calls itself is unused; the macro's body is no use to the server, but is mentioned.
     let more = "\npub(crate) fn again(n: u32) -> u32 {\n    again(n)\n}\n\nmacro_rules! hidden {\n    () => {\n        again(1)\n    };\n}\n";
     fixture.write(SERVICE, &format!("{}{more}", &old[..start]));
-    let preview = fixture.scia(&["delete", "again"]).ok();
+    let error = fixture
+        .scia(&["delete", "again"])
+        .refused(5, "still_mentioned");
     let text = fixture.text(SERVICE);
     let line = text[..text.find("        again(1)").unwrap()]
         .matches('\n')
         .count()
         + 1;
-    assert_eq!(preview["result"]["mentions"], json!([line]));
+    assert_eq!(
+        error["data"]["mentions"],
+        json!([{"file": SERVICE, "line": line, "text": "again(1)"}])
+    );
+    let preview = fixture
+        .scia(&["delete", "again", "--mentions-checked"])
+        .ok();
     fixture.apply(&preview);
     let left = &more[more.find("\nmacro_rules").unwrap()..];
     assert_eq!(fixture.text(SERVICE), format!("{}{left}", &old[..start]));
@@ -1477,6 +1484,11 @@ impl Pair {
 trait Shape {
     fn area(&self);
 }
+const SIZE: () = assert!(true);
+fn nests() {
+    #[unsafe(no_mangle)]
+    extern \"C\" fn plugin() {}
+}
 fn holder() {
     impl Shape for Pair {
         fn area(&self) {}
@@ -1487,11 +1499,21 @@ fn one() {} fn two() {}
 pub(crate) fn shared() {}
 ";
         std::fs::write(workspace.join("src/own.rs"), own).unwrap();
-        std::fs::write(workspace.join("src/main.rs"), "fn main() {}\n").unwrap();
+        // Both crates of the package have the file, and the server answers for one of them.
+        std::fs::write(
+            workspace.join("src/main.rs"),
+            "mod both;\nfn main() {\n    both::for_main();\n    both::for_lib();\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            workspace.join("src/both.rs"),
+            "pub(crate) fn for_main() {}\npub(crate) fn for_lib() {}\n",
+        )
+        .unwrap();
         std::fs::write(workspace.join("src/unlinked.rs"), "fn stray() {}\n").unwrap();
         let lib = workspace.join("src/lib.rs");
         let text = std::fs::read_to_string(&lib).unwrap();
-        let text = format!("{text}mod own;\nfn uses() {{\n    own::shared();\n}}\n");
+        let text = format!("{text}mod both;\nmod own;\nfn uses() {{\n    own::shared();\n}}\n");
         std::fs::write(lib, text).unwrap();
     });
     let before = fixture.digests();
@@ -1516,7 +1538,9 @@ pub(crate) fn shared() {}
         ("tested", own, "the attribute `test`"),
         ("main", "src/main.rs", "a program starts"),
         ("Shape/area", own, "Shape needs it"),
-        ("holder", own, "it holds an impl block"),
+        ("holder", own, "it holds other items"),
+        ("nests", own, "it holds other items"),
+        ("SIZE", own, "a constant without a value"),
         ("inner", own, "only functions"),
     ] {
         let error = delete(symbol, file).refused(5, "delete_refused");
@@ -1536,6 +1560,14 @@ pub(crate) fn shared() {}
     );
     let error = delete("shared", own).refused(5, "still_used");
     assert_eq!(error["data"]["uses"][0]["file"], "src/lib.rs");
+    for symbol in ["for_main", "for_lib"] {
+        let error = delete(symbol, "src/both.rs").json();
+        let code = &error["error"]["code"];
+        assert!(
+            code == "still_used" || code == "still_mentioned",
+            "{symbol}: {error}"
+        );
+    }
     // The impl blocks use the type.
     delete("Pair", own).refused(5, "still_used");
 

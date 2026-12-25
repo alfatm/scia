@@ -56,7 +56,7 @@ $ scia apply prv_…
 |---|---|
 | `replace`, `insert --before`, `insert --after` | need the locator, or the symbol, `--file` and `--expected-digest`; refused when the file is no longer the one that was read |
 | `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server has loaded, not macro bodies, inactive `cfg`, doc links or strings, and says so (`rename_scope`) |
-| `delete SYMBOL` | refused when the server knows a use (`still_used` lists them), and for what may be used out of its sight: what is `pub`, implements a trait, or has an attribute such as `#[test]` or `#[no_mangle]` (`delete_refused`). Rust only |
+| `delete SYMBOL` | refused when the server knows a use (`still_used` lists them), when the name stands anywhere else in the Rust files (`still_mentioned`; `--mentions-checked` goes on after you have looked), and for what may be used out of its sight: what is `pub`, implements a trait, or has an attribute such as `#[test]` or `#[no_mangle]` (`delete_refused`). Rust only |
 | `preview show ID`, `preview discard ID` | show the diff and why it can no longer be applied; drop it |
 | `apply ID [--diagnostics]` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing; `--diagnostics` tells which ones the change added to and removed from the files it wrote |
 | `receipt show ID`, `recovery status` | tell what an apply did, and which one was interrupted |

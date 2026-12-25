@@ -1,9 +1,11 @@
 //! Deleting one definition that nothing is known to use.
 //!
 //! That a server lists no use proves little: other crates, macros, attributes and code behind an inactive `cfg` use
-//! things too. So only what its own text shows to be out of their reach is deleted, and every doubt is a refusal.
+//! things too, and of a file that two crates share it answers for one of them. So only what its own text shows to be out
+//! of reach is deleted, a search of all sources has to find its name nowhere else, and every doubt is a refusal.
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use lspctl::ExpectedTarget;
 use serde_json::{Value, json};
@@ -11,12 +13,12 @@ use serde_json::{Value, json};
 use crate::backend::Session;
 use crate::cli::SymbolArgs;
 use crate::edit::{MAX_REFERENCES, advised, complete, created, range_edit, shared_line};
-use crate::navigation::{self, Occurrence, Refs};
+use crate::navigation::{self, MAX_LINE_CHARACTERS, Occurrence, Refs};
 use crate::output::{Exit, Failure, Warning};
 use crate::resolve::{Target, range_unknown, resolve_named};
 use crate::symbols::{Precision, Symbol, SymbolKind};
 
-/// How many uses a refusal lists, and how many mentions an answer.
+/// How many uses or mentions a refusal lists.
 const SHOWN: usize = 20;
 
 /// The attributes that make nothing else use what they stand on.
@@ -38,7 +40,12 @@ const HARMLESS: [&str; 15] = [
     "warn",
 ];
 
-pub fn delete(session: &mut Session, target: &SymbolArgs) -> Result<(Value, Warning), Failure> {
+/// `checked` is the caller's word that the other places with this name do not mean this definition.
+pub fn delete(
+    session: &mut Session,
+    target: &SymbolArgs,
+    checked: bool,
+) -> Result<(Value, Warning), Failure> {
     let target = resolve_named(session, target)?;
     let (file, symbol) = (&target.file, &target.symbol);
     if symbol.precision != Precision::Definition {
@@ -63,6 +70,9 @@ pub fn delete(session: &mut Session, target: &SymbolArgs) -> Result<(Value, Warn
     if uses.elsewhere > 0 {
         return Err(still_used(session, &target, &place, uses.elsewhere));
     }
+    if !checked {
+        nowhere_mentioned(session, &target)?;
+    }
 
     let edit = range_edit(file, lines, String::new());
     let expected = [ExpectedTarget {
@@ -70,19 +80,12 @@ pub fn delete(session: &mut Session, target: &SymbolArgs) -> Result<(Value, Warn
         digest: file.snapshot.digest().to_owned(),
     }];
     let preview = session.once(|backend| backend.preview_edit(&edit, &file.evidence, &expected));
-    let mut result = created(session, preview.map_err(advised)?.as_ref())?;
-    result["mentions"] = json!(mentions(source, symbol));
-    Ok((result, scope(symbol.name())))
-}
-
-fn scope(name: &str) -> Warning {
-    let message = format!(
-        "the server knows of no use, but it does not see code in macro bodies, behind an inactive cfg, in doc links and doctests, or in a file or target added since it started: check with `rg -w {name}` before the apply, `mentions` has the lines of this file, and build after it"
-    );
-    Warning {
+    let result = created(session, preview.map_err(advised)?.as_ref())?;
+    let warning = Warning {
         code: "delete_scope",
-        message,
-    }
+        message: "that nothing uses it is likely and not proven, for example when a macro puts its name together: build after the apply".to_owned(),
+    };
+    Ok((result, warning))
 }
 
 fn refused(symbol: &Symbol, reason: &str) -> Failure {
@@ -155,13 +158,24 @@ fn out_of_reach(target: &Target) -> Option<String> {
             && other.range.start <= symbol.range.start
             && symbol.range.end <= other.range.end
     };
+    let is_code = matches!(
+        symbol.kind,
+        SymbolKind::Function | SymbolKind::Method | SymbolKind::Constant
+    );
     let within = |other: &Symbol| {
-        other.is_impl_block()
+        other != symbol
             && symbol.range.start <= other.range.start
             && other.range.end <= symbol.range.end
     };
-    if file.symbols.iter().any(within) {
-        return Some("it holds an impl block, which counts everywhere".to_owned());
+    if is_code && file.symbols.iter().any(within) {
+        return Some("it holds other items, and these can matter without a use".to_owned());
+    }
+    let after_name = &file.snapshot.text()[symbol.selection.end..symbol.range.end];
+    let its_type = after_name.trim_start().strip_prefix(':');
+    if symbol.kind == SymbolKind::Constant
+        && its_type.is_some_and(|its_type| its_type.trim_start().starts_with("()"))
+    {
+        return Some("a constant without a value is there for the check in it".to_owned());
     }
     let ancestors: Vec<&Symbol> = file.symbols.iter().filter(around).collect();
     if ancestors.len() != symbol.depth() {
@@ -319,21 +333,96 @@ fn lines(source: &str, definition: &Range<usize>, enclosed: bool) -> Result<Rang
     }
 }
 
-/// The lines of the file outside the definition that hold its name as a word.
-fn mentions(source: &str, symbol: &Symbol) -> Vec<usize> {
-    let name = symbol.name();
+/// Refuses when a source file of the workspace holds the name outside the definition.
+fn nowhere_mentioned(session: &Session, target: &Target) -> Result<(), Failure> {
+    let unread = |reason: String| {
+        let message = format!("the sources could not all be searched for the name: {reason}");
+        Failure::new("search_incomplete", Exit::Unavailable, message)
+    };
+    let root = Path::new(session.workspace());
+    let name = target.symbol.name();
     let name = name.strip_prefix("r#").unwrap_or(name);
-    let is_name = |at: usize| {
+    let mut total = 0;
+    let mut shown = Vec::new();
+    for path in sources(root).map_err(unread)? {
+        let in_time = session.has_time();
+        if !in_time {
+            return Err(unread("the time ran out; raise --timeout".to_owned()));
+        }
+        let bytes =
+            std::fs::read(&path).map_err(|error| unread(format!("{}: {error}", path.display())))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let file = session.relative(&path)?;
+        let own = (file == target.file.file).then_some(&target.symbol.range);
+        let lines = mentions(&text, name, own);
+        total += lines.len();
+        let room = SHOWN - shown.len();
+        shown.extend(lines.into_iter().take(room).map(|(line, text)| {
+            let text: String = text.trim().chars().take(MAX_LINE_CHARACTERS).collect();
+            json!({"file": file, "line": line, "text": text})
+        }));
+    }
+    if total == 0 {
+        return Ok(());
+    }
+    let message = format!(
+        "the server knows of no use of {}, but the name stands on {total} other lines, and it does not see macro bodies, inactive cfgs, strings in attributes, or every crate that shares a file; when none of the lines means it, run this again with --mentions-checked",
+        target.symbol.qualified()
+    );
+    Err(Failure {
+        data: json!({"total": total, "mentionsTruncated": shown.len() < total, "mentions": shown}),
+        ..Failure::new("still_mentioned", Exit::Conflict, message)
+    })
+}
+
+/// The Rust files below `root` in the order of their paths, without those in hidden directories and in cargo's `target`.
+fn sources(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut found = Vec::new();
+    let mut directories = vec![root.to_owned()];
+    while let Some(directory) = directories.pop() {
+        let failed = |error: std::io::Error| format!("{}: {error}", directory.display());
+        let built = directory.join("CACHEDIR.TAG").is_file();
+        if built {
+            continue;
+        }
+        for entry in std::fs::read_dir(&directory).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let kind = entry.file_type().map_err(failed)?;
+            let path = entry.path();
+            let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
+            if kind.is_dir() && !hidden {
+                directories.push(path);
+            } else if kind.is_file() && path.extension().is_some_and(|extension| extension == "rs")
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The lines that hold the name as a word outside `definition`, with their numbers from 1.
+fn mentions<'a>(
+    source: &'a str,
+    name: &str,
+    definition: Option<&Range<usize>>,
+) -> Vec<(usize, &'a str)> {
+    let is_mention = |at: usize| {
         let before = source[..at].chars().next_back();
         let after = source[at + name.len()..].chars().next();
-        !symbol.range.contains(&at) && ![before, after].into_iter().flatten().any(is_word)
+        let inside = definition.is_some_and(|definition| definition.contains(&at));
+        !inside && ![before, after].into_iter().flatten().any(is_word)
     };
-    let places = source.match_indices(name).filter(|(at, _)| is_name(*at));
-    let mut lines: Vec<usize> = places
-        .map(|(at, _)| source[..at].matches('\n').count() + 1)
-        .collect();
-    lines.dedup();
-    lines.truncate(SHOWN);
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (index, line) in source.split_inclusive('\n').enumerate() {
+        let mut places = line.match_indices(name);
+        if places.any(|(at, _)| is_mention(start + at)) {
+            lines.push((index + 1, line));
+        }
+        start += line.len();
+    }
     lines
 }
 
@@ -412,16 +501,34 @@ mod tests {
 
     #[test]
     fn a_mention_is_the_whole_name_outside_the_definition() {
-        let source = "// f\nfn f() { f() }\nfn ff() {}\n// `f` and f_ and яf\nm!(f, f);\n";
+        let source = "// f\nfn f() { f() }\nfn ff() {}\n// f_ and яf\nm!(f, f);\n\"f\"; r#f";
         let start = source.find("fn f()").unwrap();
-        let symbol = Symbol {
-            path: vec!["f".to_owned()],
-            kind: SymbolKind::Function,
-            detail: None,
-            range: start..start + "fn f() { f() }".len(),
-            selection: start + 3..start + 4,
-            precision: Precision::Definition,
+        let definition = start..start + "fn f() { f() }".len();
+        let numbers = |definition| -> Vec<usize> {
+            let lines = mentions(source, "f", definition);
+            lines.into_iter().map(|(number, _)| number).collect()
         };
-        assert_eq!(mentions(source, &symbol), [1, 4, 5]);
+        assert_eq!(numbers(Some(&definition)), [1, 5, 6]);
+        assert_eq!(numbers(None), [1, 2, 5, 6]);
+    }
+
+    #[test]
+    fn built_and_hidden_sources_are_not_searched() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        for file in [
+            "src/a.rs",
+            "b.rs",
+            "b.txt",
+            ".git/c.rs",
+            "target/debug/d.rs",
+        ] {
+            let file = root.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        std::fs::write(root.join("target/CACHEDIR.TAG"), "").unwrap();
+        let expected = ["b.rs", "src/a.rs"].map(|file| root.join(file));
+        assert_eq!(sources(root).unwrap(), expected);
     }
 }

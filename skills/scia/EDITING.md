@@ -48,13 +48,18 @@ implementation.
 scia delete never_called --file src/service.rs
 ```
 
-It takes a Rust function, type, trait or constant that is not `pub`, with its doc comments, attributes and lines.
+It takes a Rust function, type, trait or constant that is not `pub`, with its doc comments, attributes, and the comments
+right above it.
 
 - `still_used`: `uses` lists where, also in tests. Change those first, or leave the code.
-- `delete_refused`: something out of the server's sight may use it, and the message says what. When you know that nothing
-  does, use an ordinary edit.
-- Before the apply look at the lines under `mentions`, and run `rg -w NAME`: the server does not see code in macro bodies
-  and behind an inactive `cfg`, and a build on this machine does not either in the latter case. Build after it.
+- `still_mentioned`: the server knows of no use, but the name stands on the lines under `mentions`. It does not see macro
+  bodies, code behind an inactive `cfg`, names in strings such as `#[serde(default = "name")]`, and every use of a file
+  that two crates share, such as `tests/common/mod.rs`. Look at each line (`mentionsTruncated`: `rg -w NAME` has the
+  rest). Only when none means this definition, run it again with `--mentions-checked`.
+- `delete_refused`: something out of sight may use it, and the message says what. When you know that nothing does, use an
+  ordinary edit.
+
+Build after the apply.
 
 ## Look, then apply
 
@@ -71,8 +76,9 @@ the edit changes nothing, and there is no preview.
 restarted: read the symbol again and make a new preview. Never force an old one by hand.
 
 With `--diagnostics` the answer has what the change added (`new`) and removed (`gone`) in the files it wrote. Fix the
-`new` ones first. It says nothing of other files, such as those that call a function whose parameters you changed: build
-for these. With a `status` other than `ok` the files under `unchecked` are not known, and empty lists mean nothing for
+`new` ones first; one on a line you edited is under both. An empty `new` is no build: these are the server's own checks,
+and rust-analyzer finds only a part of the compiler's errors. Nor does it say anything of other files, such as those that
+call a function whose parameters you changed. With a `status` other than `ok` the files under `unchecked` are not known, and empty lists mean nothing for
 them; the apply itself is done all the same.
 
 Let it end by itself: `--timeout` does not bound it, and a killed `apply` leaves some files written and others not.

@@ -950,8 +950,9 @@ fn applied_with(fake: &Fake, before: &Value, after: &Value, options: &[&str]) ->
     ran
 }
 
+/// On the first line, which the edit of `applied_with` leaves alone.
 fn reported(messages: &[&str]) -> Value {
-    let place = json!({"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 10}});
+    let place = json!({"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 9}});
     let item = |message| json!({"range": place, "severity": 1, "message": message});
     let items: Vec<Value> = messages.iter().map(item).collect();
     json!({"result": {"kind": "full", "items": items}})
@@ -1002,6 +1003,71 @@ fn an_apply_is_told_whatever_becomes_of_the_diagnostics() {
 }
 
 #[test]
+fn an_apply_asks_about_so_many_files_and_only_while_there_is_time() {
+    let text = "fn alpha() {}\n";
+    let files: Vec<String> = (10..31).map(|at| format!("src/f{at}.rs")).collect();
+    let sources: Vec<(&str, &str)> = files.iter().map(|file| (file.as_str(), text)).collect();
+    let mut fake = Fake::new(&sources);
+    fake.capabilities["renameProvider"] = json!(true);
+    fake.configure("2s");
+    let name = range(text, "alpha");
+    let uses = |new: bool| -> Vec<Value> {
+        let place = |file: &String| {
+            let mut place = json!({"uri": fake.uri(file), "range": name});
+            if new {
+                place = json!({"range": name, "newText": "omega"});
+            }
+            place
+        };
+        files.iter().map(place).collect()
+    };
+    let edits: serde_json::Map<String, Value> = files
+        .iter()
+        .zip(uses(true))
+        .map(|(file, edit)| (fake.uri(file), json!([edit])))
+        .collect();
+    let mut answers = json!({
+        DOCUMENT_SYMBOLS: {"result": [symbol(text, "alpha", FUNCTION, text.trim_end(), json!([]))]},
+        REFERENCES: {"result": uses(false)},
+        "textDocument/rename": {"result": {"changes": edits}},
+        DIAGNOSTICS: reported(&[]),
+    });
+    let first = files[0].as_str();
+    let renamed = |answers: &Value, options: &[&str]| {
+        fake.answers(answers);
+        let preview = fake
+            .scia(&["rename", "alpha", "omega", "--file", first])
+            .ok();
+        let id = preview["result"]["previewId"].as_str().unwrap().to_owned();
+        let all = [&["apply", &id, "--diagnostics"], options].concat();
+        fake.asked();
+        let answer = fake.scia(&all).ok();
+        assert_eq!(fake.text(first), "fn omega() {}\n");
+        for file in &files {
+            std::fs::write(fake.path("workspace").join(file), text).unwrap();
+        }
+        answer["result"]["diagnostics"].clone()
+    };
+    let delta = renamed(&answers, &[]);
+    assert_eq!(
+        (&delta["status"], &delta["reason"], &delta["unchecked"]),
+        (
+            &json!("partial"),
+            &json!("file_limit"),
+            &json!([{"file": files[20], "reason": "file_limit"}])
+        )
+    );
+
+    // Each question would take the two seconds the backend gives it.
+    answers[DIAGNOSTICS] = json!({"silent": "until_cancelled"});
+    let delta = renamed(&answers, &["--timeout", "2s"]);
+    assert_eq!(delta["status"], "unavailable");
+    let asked = fake.asked();
+    let asked = asked.iter().filter(|(method, _)| method == DIAGNOSTICS);
+    assert_eq!(asked.count(), 1);
+}
+
+#[test]
 fn an_apply_gives_up_diagnostics_for_its_limit_but_not_its_receipt() {
     let fake = Fake::new(&[(LIB, ITSELF)]);
     let long = |name: &str| -> Vec<String> {
@@ -1034,7 +1100,7 @@ fn an_apply_gives_up_diagnostics_for_its_limit_but_not_its_receipt() {
         &compact,
     );
     let lines =
-        "diagnostics: ok\nnew  src/lib.rs:2:5  error  caused\ngone  src/lib.rs:2:5  error  cured\n";
+        "diagnostics: ok\nnew  src/lib.rs:1:4  error  caused\ngone  src/lib.rs:1:4  error  cured\n";
     assert!(ran.stdout().contains(lines), "{}", ran.stdout());
     let ran = applied_with(&fake, &reported(&[]), &reported(&[]), &compact);
     let lines = "diagnostics: ok\nno new diagnostics in the changed files\n";

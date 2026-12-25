@@ -278,6 +278,9 @@ pub enum Command {
     Delete {
         #[command(flatten)]
         target: SymbolArgs,
+        /// Go on although the name stands elsewhere, after a look at the lines that `still_mentioned` lists
+        #[arg(long)]
+        mentions_checked: bool,
     },
     /// Show or discard a preview
     Preview {
@@ -290,7 +293,7 @@ pub enum Command {
     Apply {
         /// The `previewId` of a preview
         id: String,
-        /// Tell which diagnostics the change added to and removed from the files it wrote; --timeout bounds this part
+        /// Tell which diagnostics the change added to and removed from the files it wrote; when --timeout is over, no further file is asked about
         #[arg(long)]
         diagnostics: bool,
     },

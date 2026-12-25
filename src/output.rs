@@ -277,9 +277,10 @@ impl Report {
 }
 
 /// The lists in the data of a refusal, each with the field that says it was cut.
-const FAILURE_LISTS: [(&str, &str); 2] = [
+const FAILURE_LISTS: [(&str, &str); 3] = [
     ("candidates", "candidatesTruncated"),
     ("uses", "usesTruncated"),
+    ("mentions", "mentionsTruncated"),
 ];
 
 /// A server words its errors itself, at any length. The message of a pending recovery stays whole even over the limit:
@@ -1004,8 +1005,10 @@ fn failure_compact(failure: &Failure) -> String {
     for candidate in failure.data["candidates"].as_array().into_iter().flatten() {
         line(&mut text, &symbol_line(candidate, &Value::Null));
     }
-    for item in failure.data["uses"].as_array().into_iter().flatten() {
-        line(&mut text, &location_line(item));
+    for list in ["uses", "mentions"] {
+        for item in failure.data[list].as_array().into_iter().flatten() {
+            line(&mut text, &location_line(item));
+        }
     }
     for (list, truncated) in FAILURE_LISTS {
         if failure.data[truncated] == true {

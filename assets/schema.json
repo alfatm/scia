@@ -66,9 +66,15 @@
               "properties": {
                 "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
                 "candidatesTruncated": {"type": "boolean"},
-                "total": {"type": "integer", "minimum": 1, "description": "how many uses the server knows outside the definition"},
+                "total": {"type": "integer", "minimum": 1, "description": "how many uses the server knows outside the definition, or how many lines hold its name"},
                 "uses": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}},
                 "usesTruncated": {"type": "boolean"},
+                "mentions": {
+                  "type": "array",
+                  "items": {"$ref": "#/$defs/referenceItem"},
+                  "description": "the lines of the workspace's Rust files that hold the name"
+                },
+                "mentionsTruncated": {"type": "boolean"},
                 "reason": {"type": "string"},
                 "mismatch": {"type": "string"},
                 "delivery": {"type": "string"},
@@ -599,16 +605,10 @@
           }
         },
         "diff": {"type": "string"},
-        "mentions": {
-          "type": "array",
-          "maxItems": 20,
-          "items": {"type": "integer", "minimum": 1},
-          "description": "the first 20 lines of the file, as it is now, that hold the name outside the definition; the server takes none for a use"
-        },
         "diffTruncated": {"const": true},
         "filesTruncated": {"const": true}
       },
-      "required": ["previewId", "expiresAt", "files", "diff", "mentions"],
+      "required": ["previewId", "expiresAt", "files", "diff"],
       "additionalProperties": false
     },
     "preview show": {
