@@ -495,6 +495,14 @@ impl Selector {
         self.segments.last().map_or("", String::as_str)
     }
 
+    /// The words of what the symbol stands in, such as its type.
+    pub fn container_words(&self) -> impl Iterator<Item = &str> {
+        let other = |character: char| !(character.is_alphanumeric() || character == '_');
+        let containers = self.segments.iter().rev().skip(1);
+        let words = containers.flat_map(move |name| name.split(other));
+        words.filter(|word| !word.is_empty() && *word != "impl")
+    }
+
     /// Whether it says what the symbol stands in, such as its type.
     pub fn has_container(&self) -> bool {
         self.segments.len() > 1

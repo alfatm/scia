@@ -386,6 +386,7 @@ fn rename(
     let references = occurrence.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, true, MAX_REFERENCES)
     })?;
+    occurrence.warn_of_macro_bodies(session);
     if let Some(unsearched) = &references.unsearched {
         return Err(incomplete(unsearched));
     }

@@ -11,7 +11,8 @@ use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
 use crate::output::{Exit, Failure};
 use crate::projects::{
-    PROJECTS_NOT_SEARCHED, Places, Servers, is_imported, places_to_look_in, servers_for,
+    PROJECTS_NOT_SEARCHED, Places, Servers, is_imported, places_to_look_in, rust_files_defining,
+    servers_for,
 };
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
@@ -53,9 +54,14 @@ pub struct Search {
     pub servers: usize,
 }
 
-/// Asks each server that may know a symbol called `name`, or with `exact: false` one whose name holds it.
-pub fn search_workspace(session: &mut Session, name: &str, exact: bool) -> Result<Search, Failure> {
+/// Asks each server that may know a symbol called `name`: with a selector the one it names, else any whose name holds it.
+pub fn search_workspace(
+    session: &mut Session,
+    name: &str,
+    selector: Option<&Selector>,
+) -> Result<Search, Failure> {
     session.look_for_idle()?;
+    let exact = selector.is_some();
     let Servers {
         servers,
         failed: unsearched,
@@ -77,6 +83,7 @@ pub fn search_workspace(session: &mut Session, name: &str, exact: bool) -> Resul
         let asked = Asked {
             name,
             exact,
+            selector,
             server: &server,
             own_files: several,
         };
@@ -106,6 +113,7 @@ pub fn search_workspace(session: &mut Session, name: &str, exact: bool) -> Resul
 struct Asked<'a> {
     name: &'a str,
     exact: bool,
+    selector: Option<&'a Selector>,
     server: &'a str,
     /// Whether only its own files count: several servers may know the symbols of one file.
     own_files: bool,
@@ -123,10 +131,13 @@ impl Asked<'_> {
             // rust-analyzer drops every `#`, so a raw identifier is asked for without its prefix. The `#` at the end
             // makes it return functions even when a type matches.
             let query = format!("{}#", bare(self.name));
-            let found = self.ask(session, &backend, &query, search)?;
+            let mut found = self.ask(session, &backend, &query, search)?;
             search.servers += 1;
             if found.len() >= RUST_ANALYZER_LIMIT {
-                search.cut = Some(server_limit());
+                match self.defined(session) {
+                    Some(defined) => found.extend(defined),
+                    None => search.cut = Some(server_limit()),
+                }
             }
             return self.take(session, found, search);
         }
@@ -182,6 +193,21 @@ impl Asked<'_> {
             });
         }
         self.take(session, found, search)
+    }
+
+    /// All that the selector names, by the symbols of every file whose text may define it; `None` when these are too
+    /// many or cannot be read, so that there may be more.
+    fn defined(&self, session: &mut Session) -> Option<Vec<WorkspaceCandidate>> {
+        let selector = self.selector?;
+        let mut found = Vec::new();
+        for file in rust_files_defining(session, selector)? {
+            let file = session.file(&file).ok()?;
+            let named = file.symbols.iter().any(|symbol| selector.matches(symbol));
+            if named {
+                found.extend(self.symbols_of(&file));
+            }
+        }
+        Some(found)
     }
 
     /// The definitions in the file that the search is for.
@@ -349,7 +375,7 @@ fn resolve_by(
     if let Some(file) = file {
         names.insert(session.argument(file)?);
     } else {
-        let search = search_workspace(session, parsed.name(), true)?;
+        let search = search_workspace(session, parsed.name(), Some(&parsed))?;
         names.extend(
             search
                 .candidates
@@ -519,7 +545,7 @@ fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], cut: Option<&
         message.push_str(&format!(", and there may be more: {}", cut.message));
     }
     message.push_str(
-        "; narrow it with --file FILE, Type/method, the full `impl …/method`, or /name for the top level",
+        "; narrow it with --file FILE, --kind KIND, Type/method, the full `impl …/method`, or /name for the top level",
     );
     if let Some(file) = twins(matches) {
         message.push_str(&format!(

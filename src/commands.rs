@@ -253,7 +253,7 @@ impl Find<'_> {
             return Ok((self.items(found, &mut meta), meta));
         }
         let name = self.pattern.rsplit('/').next().unwrap_or_default();
-        let mut search = search_workspace(session, name, false)?;
+        let mut search = search_workspace(session, name, None)?;
         if search.external > 0 {
             let message = format!("{} symbols outside the workspace", search.external);
             session.warn("external_symbols_omitted", message);

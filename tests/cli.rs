@@ -547,6 +547,49 @@ fn a_question_takes_the_types_own_method_and_an_edit_takes_none() {
 }
 
 #[test]
+fn a_name_among_more_than_the_server_lists_is_still_found() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let mut text = String::from("pub struct Late;\nimpl Late {\n    pub fn create() {}\n}\n");
+        text.push_str(
+            "pub struct Twice {\n    pub create: u8,\n}\nimpl Twice {\n    pub fn create(&self) {}\n}\n",
+        );
+        // The server stops at 128 names that hold the one asked for.
+        for number in 0..200 {
+            text.push_str(&format!("pub fn create_{number}() {{}}\n"));
+        }
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+    });
+    for path in ["Late/create", "UserService/create"] {
+        let read = fixture.scia(&["read", path]).ok();
+        assert_eq!(read["result"]["path"], format!("impl {path}"));
+    }
+    let refused = fixture.scia(&["read", "Twice/create"]);
+    let error = refused.refused(3, "ambiguous_symbol");
+    assert_eq!(error["data"]["candidates"].as_array().unwrap().len(), 2);
+    let method = fixture.scia(&["read", "Twice/create", "--kind", "method"]);
+    assert_eq!(method.ok()["result"]["path"], "impl Twice/create");
+    let error = fixture.scia(&["read", "Nobody/create"]);
+    error.refused(3, "symbol_not_found");
+}
+
+#[test]
+fn uses_in_macro_bodies_are_named() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let text = "macro_rules! made {\n    ($service:expr) => {\n        $service.create(\"\")\n    };\n}\npub(crate) use made;\n";
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+    });
+    let named = |arguments: &[&str]| -> bool {
+        let answer = fixture.scia(arguments).ok();
+        let warnings = answer["meta"]["warnings"].as_array().unwrap();
+        let macros = warnings.iter().find(|one| one["code"] == "macro_bodies");
+        macros.is_some_and(|one| one["message"].as_str().unwrap().contains("src/crlf.rs:3"))
+    };
+    assert!(named(&["refs", "UserService/create"]));
+    assert!(named(&["rename", "UserService/create", "enrol"]));
+    assert!(!named(&["refs", "Repository/load"]));
+}
+
+#[test]
 fn two_definitions_that_only_a_locator_tells_apart_can_both_be_named() {
     let fixture = Fixture::cold_with(|workspace| {
         let twins = "#[cfg(unix)]\npub fn twin() {}\n#[cfg(not(unix))]\npub fn twin() {}\n";

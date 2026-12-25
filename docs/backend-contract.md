@@ -35,7 +35,7 @@ rust-analyzer 1.102.0-nightly (61893d5 2026-12-04), Linux.
 | `workspace/symbol` gives the range of the name only, and calls methods functions | candidates only say where to look; path, kind, lines and locator come from `documentSymbol` |
 | it returns functions only when no type matched, unless the query has a `#` | appends `#` |
 | it leaves out impl blocks and fields | "not found" suggests `--file` |
-| it stops at 128 items and does not say so | 128 or more is a cut answer; a single hit in it is `ambiguous_symbol`, reason `incomplete_search` |
+| it stops at 128 items and does not say so | 128 or more is a cut answer. For a path or an exact name the Rust files whose text may define it are read instead, up to 80, so that `Type/method` is found in a large workspace too; only beyond that a single hit is `ambiguous_symbol`, reason `incomplete_search`. A file that git ignores counts only when the server lists it |
 | while indexing it answers `[]` with success | waits until the server is idle before the question and at the answer; else `partial` and `server_indexing` |
 | progress tokens `rust-analyzer/flycheck/…` are `cargo check` | does not wait for them |
 | a definition's range starts at the comments of the code before it on the same line (`a: u32, // metres`) | leaves out those that end that line; a comment that ends on the definition's own line counts as its own |

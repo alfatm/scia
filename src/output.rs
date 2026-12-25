@@ -645,6 +645,11 @@ fn changes(text: &mut String, result: &Value, files: &[Value], short: bool) {
     if result["diagnostics"].is_object() {
         changed_diagnostics(text, &result["diagnostics"]);
     }
+    // Agents read a long preview through `tail`, and then its ID was lost.
+    let id = result["previewId"].as_str().filter(|_| !diff.is_empty());
+    if let Some(id) = id {
+        line(text, &format!("write it with: scia apply {id}"));
+    }
 }
 
 /// A unified diff without its context: a head for each run of changed lines, as `diff -U0` gives it.
@@ -1518,7 +1523,7 @@ mod tests {
     }
 
     #[test]
-    fn a_compact_preview_ends_with_its_exact_diff() {
+    fn a_compact_preview_has_its_exact_diff_and_the_way_to_write_it() {
         let preview = json!({
             "previewId": "prv_1",
             "files": [{"file": "a.rs", "edits": 2}],
@@ -1526,7 +1531,7 @@ mod tests {
         });
         assert_eq!(
             success_compact(&success(preview)),
-            "previewId  prv_1\na.rs  2\n@@\n-  a \n+\tb\n"
+            "previewId  prv_1\na.rs  2\n@@\n-  a \n+\tb\nwrite it with: scia apply prv_1\n"
         );
     }
 
@@ -1546,7 +1551,7 @@ mod tests {
              --- a.sql\n+++ a.sql\n\
              @@ -4 +4 @@\n--- old\n+-- new\n\
              @@ -6 +6 @@\n-old 2\n-old 3\n+new 2\n+new 3\n\
-             @@ -20 +20 @@\n-old\n+new\n"
+             @@ -20 +20 @@\n-old\n+new\nwrite it with: scia apply prv_1\n"
         );
     }
 

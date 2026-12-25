@@ -94,6 +94,7 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word. F
 | `project_not_loaded` | the server could not load the project, so "nothing found" means nothing; the message says what to repair |
 | `project_partly_loaded` | the server loaded it, but complains: uses in macros or of dependencies may be missing. Check with `rg` |
 | `other_languages`, `other_projects` | the server cannot look into the named files, for example components: `rg` there |
+| `macro_bodies` | the name stands on these lines of `macro_rules!` bodies too, and the server does not say whose it is: look at them. Without the warning scia found none |
 | `callers_missing` | `calls` covers one TypeScript project; `refs` has the uses in the others |
 | `projects_not_searched`, `server_not_searched`, `text_search_failed` | only a part of the projects or languages was searched: give `--file` |
 | `capability_unavailable` | this server cannot do it; `scia doctor --start` lists what it can |

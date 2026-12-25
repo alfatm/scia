@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use crate::backend::{Answer, Session, SourceFile, Text};
 use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
-use crate::projects::{self, PROJECTS_NOT_SEARCHED};
+use crate::projects::{self, PROJECTS_NOT_SEARCHED, is_rust};
 use crate::resolve::{MAX_FILES, Target, inside, resolve_to_read};
-use crate::symbols::{Precision, Symbol};
+use crate::symbols::{Precision, Symbol, SymbolKind};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
 
 /// The backend's own largest page.
@@ -28,6 +28,7 @@ pub struct Occurrence {
     at: SourcePosition,
     /// The symbol's path, when a symbol was named and not a position.
     pub path: Option<String>,
+    kind: Option<SymbolKind>,
 }
 
 impl Occurrence {
@@ -47,6 +48,7 @@ impl Occurrence {
             file,
             at,
             path: None,
+            kind: None,
         })
     }
 
@@ -80,6 +82,7 @@ impl Occurrence {
             file: Rc::clone(&target.file),
             at: SourcePosition { line, column },
             path: Some(target.symbol.qualified()),
+            kind: Some(target.symbol.kind),
         })
     }
 
@@ -123,6 +126,20 @@ impl Occurrence {
             session.warn(PROJECTS_NOT_SEARCHED, message.clone());
         }
         Ok(everywhere)
+    }
+
+    /// Names the lines in macro bodies that may use it: the server looks into none.
+    pub fn warn_of_macro_bodies(&self, session: &mut Session) {
+        let name = self.name();
+        if is_rust(&self.file.file) && !name.is_empty() {
+            let members = [
+                SymbolKind::Method,
+                SymbolKind::Field,
+                SymbolKind::EnumMember,
+            ];
+            let member = self.kind.is_some_and(|kind| members.contains(&kind));
+            projects::warn_of_macro_bodies(session, name, member);
+        }
     }
 
     /// The word that is asked about; empty when the position is in none.
@@ -618,6 +635,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     let everywhere = place.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, options.declaration, PAGE)
     })?;
+    place.warn_of_macro_bodies(session);
     let whole_page = everywhere.whole_page();
     let Everywhere {
         answer,

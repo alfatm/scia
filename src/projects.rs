@@ -12,8 +12,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use crate::backend::{Session, SourceFile};
-use crate::mentions::mentions;
+use crate::mentions::{in_macro_bodies, mentions};
 use crate::output::{Exit, Failure};
+use crate::symbols::Selector;
 
 /// How many files are shown to one server before a question.
 const MAX_SHOWN: usize = 20;
@@ -25,6 +26,8 @@ const MAX_READ: usize = 80;
 pub const PROJECTS_NOT_SEARCHED: &str = "projects_not_searched";
 /// How many files a warning names.
 const MAX_NAMED: usize = 3;
+/// How many lines of macro bodies a warning names.
+const MAX_MACRO_LINES: usize = 10;
 
 /// What makes a directory a project of its own to the TypeScript and Svelte servers.
 pub const PROJECT_FILES: [&str; 2] = ["tsconfig.json", "jsconfig.json"];
@@ -169,6 +172,121 @@ pub fn places_to_look_in(
         files,
         defining: false,
         all,
+    })
+}
+
+/// The Rust files that may define what the selector names, by their text; `None` when they are too many to read or
+/// cannot be searched. rust-analyzer lists what stands in the text, so the names of what a symbol stands in are there too.
+pub fn rust_files_defining(session: &Session, selector: &Selector) -> Option<Vec<String>> {
+    let name = selector.name();
+    let name = name.strip_prefix("r#").unwrap_or(name);
+    let patterns = BTreeSet::from(["*.rs".to_owned()]);
+    let root = session.root();
+    let holding = grep(root, name, false, &patterns, session.time_left()).ok()?;
+    let mut defining = Vec::new();
+    for file in holding {
+        let text = std::fs::read(root.join(&file)).ok()?;
+        let text = String::from_utf8_lossy(&text);
+        let mut containers = selector.container_words();
+        if containers.all(|word| may_hold(&text, word)) && may_define_in_rust(&text, name) {
+            defining.push(file);
+        }
+    }
+    (defining.len() <= MAX_READ).then_some(defining)
+}
+
+/// Warns of the lines in macro bodies that may use the name, where rust-analyzer sees no use: with them the caller needs
+/// no search of its own.
+pub fn warn_of_macro_bodies(session: &mut Session, name: &str, member: bool) {
+    let patterns = BTreeSet::from(["*.rs".to_owned()]);
+    let root = session.root().to_owned();
+    let files = match grep(&root, name, false, &patterns, session.time_left()) {
+        Ok(files) => files,
+        Err(failure) => return session.warn(failure.code, failure.message),
+    };
+    let mut lines = Vec::new();
+    for file in files {
+        // One that cannot be read is nothing the server has read.
+        let text = std::fs::read(root.join(&file)).unwrap_or_default();
+        let found = in_macro_bodies(&String::from_utf8_lossy(&text), name, member)
+            .into_iter()
+            .map(|(line, _)| format!("{file}:{line}"))
+            .collect::<Vec<_>>();
+        lines.extend(found);
+    }
+    if lines.is_empty() {
+        return;
+    }
+    let more = lines.len().saturating_sub(MAX_MACRO_LINES);
+    lines.truncate(MAX_MACRO_LINES);
+    let rest = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    let message = format!(
+        "{name} also stands in macro bodies, where the server sees no use; look whether it is this one: {}{rest}",
+        lines.join(", ")
+    );
+    session.warn("macro_bodies", message);
+}
+
+/// What stands before the name of a Rust item.
+const RUST_DEFINING: [&str; 12] = [
+    "const",
+    "enum",
+    "fn",
+    "macro",
+    "macro_rules!",
+    "mod",
+    "mut",
+    "static",
+    "struct",
+    "trait",
+    "type",
+    "union",
+];
+
+/// Whether something may stand in what the word names: an item of that name, or an impl block with the word in its head.
+fn may_hold(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = &text[..at];
+        // Braces within a head, as in `impl A<{ N }>`, end no line.
+        let head = before.rsplit_once("impl").map(|(_, head)| head);
+        let in_head = head.is_some_and(|head| !head.contains(';') && !head.contains("{\n"));
+        in_head || RUST_DEFINING.contains(&last_word(before))
+    })
+}
+
+fn is_word(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
+/// The word that ends the text, with a `!` after it.
+fn last_word(text: &str) -> &str {
+    let text = text.strip_suffix("r#").unwrap_or(text).trim_end();
+    let mut words = text.rsplit(|character| !is_word(character) && character != '!');
+    words.next().unwrap_or_default()
+}
+
+/// Whether a Rust file may define an item, a field or a variant of this name, and does not merely use it. It may say so
+/// of a file that does not, never the other way round.
+fn may_define_in_rust(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + name.len()..]);
+        if before.ends_with(is_word) || after.starts_with(is_word) {
+            return false;
+        }
+        let before = before.strip_suffix("r#").unwrap_or(before);
+        let (head, next) = (before.trim_end(), after.trim_start());
+        let word = last_word(before);
+        // What follows a comment is a definition or not whatever the comment ends with.
+        let first_in_line = before[head.len()..].contains('\n') || head.is_empty();
+        let begins = first_in_line || head.ends_with(['{', '(', ',', ']', ')', '}', '/']);
+        RUST_DEFINING.contains(&word)
+            || (begins || word == "pub")
+                && next.starts_with([':', ',', '(', '{', '=', '}', '/', '#'])
+                && !next.starts_with("::")
     })
 }
 
@@ -861,6 +979,56 @@ mod tests {
         assert!(may_define("class UserService {}", "user", false));
         assert!(!may_define("new UserService()", "user", false));
         assert!(may_define("class Я {}", "я", false));
+    }
+
+    #[test]
+    fn a_rust_definition_is_told_from_a_use() {
+        for text in [
+            "pub(crate) async fn f() {}",
+            "fn\n    f<T>() {}",
+            "pub trait f {}",
+            "static mut f: u8 = 0;",
+            "macro_rules! f { () => {} }",
+            "mod r#f;",
+            "struct A {\n    /// Its size\n    f: u8,\n}",
+            "struct A { a: u8, pub(crate) f: u8 }",
+            "struct A { pub f : u8 }",
+            "struct A { #[x] f: u8 }",
+            "enum E { f }",
+            "enum E { A, f(u8), B }",
+            "enum E {\n    A, // one\n    f = 2,\n}",
+            "enum E { /* one */ f { a: u8 } }",
+        ] {
+            assert!(may_define_in_rust(text, "f"), "{text}");
+        }
+        for text in [
+            "a.f();",
+            "a::f(b);",
+            "use a::f;",
+            "let a = f(b);",
+            "return f;",
+            "fn off() {}",
+            "// f of x",
+            "f::a();",
+        ] {
+            assert!(!may_define_in_rust(text, "f"), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_a_rust_symbol_may_stand_in_is_told_from_a_mention() {
+        for text in [
+            "struct A;",
+            "pub mod r#A {}",
+            "impl<T> A<T> {\n}",
+            "impl<\n    T,\n> B for a::A<T> {\n}",
+            "impl B<{ 1 }> for A {\n}",
+        ] {
+            assert!(may_hold(text, "A"), "{text}");
+        }
+        for text in ["use a::A;", "impl B {\n    fn f(a: A) {}\n}", "let a = A;"] {
+            assert!(!may_hold(text, "A"), "{text}");
+        }
     }
 
     #[test]

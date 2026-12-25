@@ -66,9 +66,75 @@ pub fn mentions<'a>(
     lines
 }
 
+/// The lines in the bodies of `macro_rules!` that may use what is called `name`, with their numbers from 1. A `member` is
+/// used only behind a dot or `::`. A body ends where a line closes it at the indentation of its head, as rustfmt has it.
+pub fn in_macro_bodies<'a>(source: &'a str, name: &str, member: bool) -> Vec<(usize, &'a str)> {
+    let indentation = |line: &str| line.len() - line.trim_start().len();
+    let uses = |line: &str| {
+        line.match_indices(name).any(|(at, _)| {
+            let (before, after) = (&line[..at], &line[at + name.len()..]);
+            let before = before.strip_suffix("r#").unwrap_or(before);
+            if before.ends_with(is_word) || before.ends_with('$') || after.starts_with(is_word) {
+                return false;
+            }
+            let reached = before.trim_end().ends_with('.') || before.ends_with("::");
+            let defined = before.trim_end().ends_with("fn");
+            // `$x:ty` names a kind of argument.
+            let fragment = before.ends_with(':') && !reached;
+            reached || !(member || defined || fragment)
+        })
+    };
+    let mut found = Vec::new();
+    let mut head = None;
+    for (index, line) in source.lines().enumerate() {
+        let code = line.trim_start();
+        let Some(depth) = head else {
+            let macro_head = code.starts_with("macro_rules!");
+            // One on a single line has ended already.
+            head = (macro_head && !code.ends_with('}')).then(|| indentation(line));
+            if macro_head && head.is_none() && uses(line) {
+                found.push((index + 1, line));
+            }
+            continue;
+        };
+        if indentation(line) <= depth && code.starts_with(['}', ')', ']']) {
+            head = None;
+        } else if !code.starts_with("//") && uses(line) {
+            found.push((index + 1, line));
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_use_in_a_macro_body_is_told_from_other_words() {
+        let source = "\
+x.f();
+macro_rules! one { ($x:expr) => { $x.f() } }
+x.f();
+    macro_rules! two {
+        ($f:expr, $g:f) => {{
+            // x.f()
+            fn f() {}
+            $f.g(f);
+            $x.f()
+                . f();
+            A::f($x.off());
+        }};
+    }
+x.f();
+";
+        let lines = |member| -> Vec<usize> {
+            let found = in_macro_bodies(source, "f", member);
+            found.into_iter().map(|(number, _)| number).collect()
+        };
+        assert_eq!(lines(true), [2, 9, 10, 11]);
+        assert_eq!(lines(false), [2, 8, 9, 10, 11]);
+    }
 
     #[test]
     fn a_mention_is_the_whole_name_outside_the_definition() {

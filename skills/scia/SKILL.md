@@ -13,7 +13,8 @@ work. `--format compact` gives short lines for reading; without it a command giv
 ```bash
 scia inspect UserService/create --source --refs 50 --format compact   # the definition, and each use with its line
 scia refs UserService/create --limit 1000 --format compact            # every use with its line
-scia refs UserService/create --count                                  # how many uses each file has
+scia refs UserService/create --group-by symbol --format compact       # also the function each use stands in
+scia refs UserService/create --count --format compact                 # how many uses each file has; 0: unused
 scia calls UserService/create --depth 2 --format compact              # who calls it; --outgoing: what it calls
 scia find create --kind method --format compact                       # symbols by a part of the name
 scia outline src/service.rs --format compact                          # the symbols of a file
@@ -25,15 +26,16 @@ scia insert --after UserService/create --format compact --stdin < more.rs
 scia apply prv_0123456789abcdef0123456789abcdef                       # … and only this writes it
 ```
 
-A symbol is `name`, `Type/method`, or `/name` for the top level of a file; `--file` and `--kind` narrow it. No setup is
-needed: the first command starts the server and waits for its index.
+A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level of a file. You need not know its file.
+When several fit, the answer lists them: take one with `--file` or `--kind method`. No setup is needed: the first command
+starts the server and waits for its index.
 
 ## When
 
 | Use scia for | Use something else for |
 |---|---|
 | the uses of a symbol, without lookalikes | text, messages, comments, documentation, configuration: `rg` |
-| methods with the same name on different types | the bodies of `macro_rules!`, code behind an inactive `cfg`: `rg` |
+| methods with the same name on different types | code behind an inactive `cfg`: `rg` |
 | the implementations of a trait or interface | a file you need whole: read it |
 | one definition out of a large file | a few characters, or a line you already know: an ordinary edit |
 | a rename across files | a changed signature: edit the definition, and the compiler lists the calls to change |
@@ -43,12 +45,13 @@ needed: the first command starts the server and waits for its index.
 
 ## Fewer steps
 
+- Begin with the command that answers the question, not with `find`: `scia refs Type/method`, `scia rename Type/method …`.
 - One `inspect` answers what `find`, `read` and `refs` answer in three commands.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
 - The lines come with the uses: there is no need to open the files for them, nor to count them with a script.
-- A list without `! partial` is all the server knows. Do not search for the same again with `rg`, except in the places
-  named above.
-- Look at the preview you were given; `scia preview show` only repeats it, for a rename with the lines around.
+- Do not check a list or a rename with `rg`: what may be missing is told in the lines with `!`. `macro_bodies` names the
+  lines in macro bodies that hold the name; without it scia found none. Untold is only code behind an inactive `cfg`.
+- Look at the preview you were given and apply it; `scia preview show` only repeats it, for a rename with the lines around.
 - After an `apply` run the project's formatter and build once.
 
 ## Exit codes

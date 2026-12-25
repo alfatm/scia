@@ -6,7 +6,9 @@ ordinary edit for a few characters.
 
 ```bash
 scia inspect Type/method --source --refs 50 --format compact   # the definition, and each use with its line
-scia refs Type/method --limit 1000 --format compact            # every use; --count: only how many per file
+scia refs Type/method --limit 1000 --format compact            # every use with its line, in one step
+scia refs Type/method --group-by symbol --format compact       # also the function each use stands in
+scia refs Type/method --count --format compact                 # only how many per file; 0 references: unused
 scia calls name --depth 2 --format compact                     # who calls it; --outgoing: what it calls
 scia find part_of_name --format compact                        # also: outline FILE, implementations Trait/method
 scia rename Type/method new_name --format compact              # a preview; nothing is written yet
@@ -14,12 +16,13 @@ scia replace Type/method --format compact --stdin < new.rs     # a preview; also
 scia apply prv_…                                               # writes the preview
 ```
 
-- A symbol is `name`, `Type/method` or `/name` for the top level of a file; `--file FILE` narrows it.
+- A symbol is `name`, `Type/method`, `Trait/method` or `/name` for the top level of a file. You need not know its file.
+  When several fit, the answer lists them: take one with `--file FILE` or `--kind method`.
 - The first command starts the server and waits for it. No setup; only when one fails with exit code 4, run
   `scia doctor --start --format compact` and do what it says.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
-- A list without `! partial` is all the server knows: do not search for it again with `rg`. It lacks the bodies of
-  `macro_rules!` and code behind an inactive `cfg`.
-- To change a signature, edit the definition and let the compiler list the calls to change: that is shorter than `refs`.
+- Do not check a list or a rename with `rg`: what may be missing is told in the lines with `!`, such as the lines in macro
+  bodies that hold the name. Untold is only code behind an inactive `cfg`.
+- To change a signature, edit the definition and let the compiler list the calls to change: the build has the last word.
 - After an `apply` run the project's formatter and build. Exit code 6: files may have been written, so do not repeat it,
   run `scia recovery status`.

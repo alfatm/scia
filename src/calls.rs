@@ -49,6 +49,9 @@ impl Calls {
     pub fn of(&self, session: &mut Session, target: &Occurrence) -> Result<Part, Failure> {
         // First, because it lets the server load the projects that may hold a caller.
         let uses = self.uses(session, target)?;
+        if !self.outgoing {
+            target.warn_of_macro_bodies(session);
+        }
         let answer = target.ask(session, lspctl::Backend::call_hierarchy)?;
         let roots = functions(session, &answer.result.result, None)?;
         if roots.is_empty() {
