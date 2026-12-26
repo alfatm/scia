@@ -4,6 +4,9 @@ What scia costs, measured against the budgets of [section 15 of the specificatio
 [MVP plan](scia-mvp-plan.md). The samples behind every number are in [performance.json](performance.json), one run in
 each element.
 
+**The latest results are in the [benchmark report](benchmarks.md).** This file has the method, the figures of the first release and
+what they led to, and the runs of agents.
+
 ## Method
 
 `examples/measure.rs` runs the release binaries on throwaway workspaces, with a configuration, a state directory and an

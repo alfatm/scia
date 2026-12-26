@@ -1,0 +1,128 @@
+# Benchmark report
+
+The latest result of every benchmark, and a journal of the runs. How it was measured, the older figures and what they led to
+are in [performance.md](performance.md).
+
+The figures below are of scia 1.1.1 on 2026-12-26: three full runs one after another, a range is the lowest and the highest of
+the three. The machine is a Threadripper 9960X (48 threads, 251 GiB) with rust-analyzer 1.102.0-nightly (2026-12-04). **It was
+not idle**, with a load average of 17 to 45, so the times are upper bounds. Memory does not depend on the load.
+
+## Memory
+
+Eight agents work in one workspace at the same time, each through a `scia mcp` of its own, and each has asked for the uses and
+the definition of a symbol.
+
+| Resident memory | 92 lines of Rust | 24,000 lines: scia | 587,000 lines: rust-analyzer |
+|---|---|---|---|
+| `scia mcp`, for each agent | 6.9 to 7.3 MiB | 6.7 to 7.2 MiB | 6.9 to 7.3 MiB |
+| the Owner, scia's background process, one for the workspace | 10 to 11 MiB | 14 to 17 MiB | 50 to 54 MiB |
+| **all of scia, with eight agents** | **67 to 68 MiB** | **70 to 74 MiB** | **106 to 111 MiB** |
+| rust-analyzer, one for the workspace | 668 to 724 MiB | 1.6 GiB | 2.5 GiB |
+| its macro servers | 53 MiB | 85 MiB | 0.2 GiB |
+| rust-analyzer **without scia**, loaded and asked nothing | 588 to 623 MiB | 1.5 GiB | 2.2 to 2.3 GiB |
+
+- **The memory is rust-analyzer's.** scia is 4% of the whole on the large workspace with eight agents, and 2% with one.
+- **rust-analyzer takes 80 to 95% of its share before the first question**, with any client: it keeps the analysis of the project and
+  of all its dependencies. The questions of the agents
+  add up to 0.3 GiB.
+- **More agents cost 7 MiB each**, because they share the server. More worktrees cost a rust-analyzer each.
+- Without a question for 10 minutes the Owner stops the server and itself. Only `scia mcp` stays, as long as the agent does.
+- An editor that has the same project open runs a rust-analyzer of its own.
+
+A single command, while it runs:
+
+| Peak memory of `scia` | Budget | Measured |
+|---|---|---|
+| `find`, `read`, `refs`, up to 28,000 lines | 24 MiB | 9.7 to 12.2 MiB |
+| `find`, `refs` in 587,000 lines | 24 MiB | 20.4 to 20.8 MiB |
+| `inspect` with 20 uses | 64 MiB | 10.2 to 11.9 MiB |
+| `inspect` with 1000 uses | 64 MiB | 19.2 to 19.8 MiB |
+
+## Speed
+
+| Warm command | p50, ms | p95, ms |
+|---|---|---|
+| `find` in the small crate | 10.0 to 11.0 | 11.0 to 12.0 |
+| `calls`, 1 level and 3 levels | 13.1 to 14.1, 27.4 to 28.5 | 14.6 to 16.0, 29.4 to 30.8 |
+| `find` in 28,000 lines | 12.2 to 13.2 | 14.5 to 20.7 |
+| `read` | 11.9 to 12.8 | 13.4 to 14.2 |
+| `refs`, 345 uses | 28.9 to 29.7 | 31.4 to 33.5 |
+| `inspect` with source, 20 uses and diagnostics | 34.6 to 35.5 | 37.0 to 38.6 |
+
+| From nothing running to the whole answer | Seconds |
+|---|---|
+| the small crate | 1.7 to 1.9 |
+| 28,000 lines, nothing built yet | 5.4 to 5.5 |
+| the same, its build scripts already built | 3.4 |
+
+| Clients at once, `find` | p95, ms | Longer than one client, p95 | Processor time of a command: Owner, rust-analyzer | Failures |
+|---|---|---|---|---|
+| 1 | 11.0 to 12.0 | | 1.5 to 1.9 ms, 0.7 to 0.8 ms | 0 |
+| 4 | 13.7 to 14.4 | 1.9 to 2.8 ms | 1.7 to 1.9 ms, 0.7 to 0.8 ms | 0 |
+| 8 | 17.3 to 18.1 | 5.7 to 6.3 ms | 1.8 to 1.9 ms, 0.8 ms | 0 |
+| 4, each in a worktree of its own, cold start included | 13.3 to 13.9 | | | 0 |
+
+One `find` in four workspaces takes 28 to 30 ms (p95), and four commands one after another 43 to 46 ms.
+
+## Budgets of speed
+
+| Budget, p95 | Measured | |
+|---|---|---|
+| one equal call, scia against lspctl: at most 10 ms more | 0.2 to 0.5 ms less | met |
+| an answer from 1000 symbols: at most 5 ms | JSON 2.5 to 2.7 ms, compact 1.2 to 3.0 ms | met |
+| an answer from 1000 uses, places only: at most 5 ms | 2.9 to 3.8 ms of processor time | met |
+| the same with the source and the function around each: at most 5 ms, up to 6 ms accepted by the owner | 4.8 to 5.5 ms | accepted |
+| a symbol among 10,000: at most 1 ms | 0.1 ms | met |
+| restarts of the language server in a warm run: none | none | met |
+
+**`refs` costs more than in 0.0.1**: in the small crate 9 to 10 ms more than the bare question to the server, where it was 3. It
+now looks for the lines that hold the name and are in no list of uses, and asks the server about them. That is the price of
+the warning about uses the server does not know.
+
+## Agents
+
+Input tokens of Claude Code (Opus 5.5) in 587,000 lines, medians of three to five runs, with the text of `scia skill install`
+in the project's CLAUDE.md, against the same agent without scia. Measured on 2026-12-25.
+
+| Task | Without scia | With scia | |
+|---|---|---|---|
+| list all 147 uses of a method | 1,251,000, right in 3 of 5 | 86,000, right in 5 of 5 | −93% |
+| who calls a method, its file named | 152,000 | 58,000 | −62% |
+| the same, no file named | 129,000, right in 2 of 3 | 78,000, right in 3 of 3 | −40% |
+| rename a method with 28 uses | 194,000 | 103,000 | −47% |
+| rename a method of a trait, its file named | 227,000 | 86,000 | −62% |
+| the same, no file named | 147,000 | 109,000 | −26% |
+| which of eight methods are unused | 166,000 | 103,000 | −38% |
+| one more parameter for a function | 176,000 | 154,000 | −13% |
+| change a text, no work for scia | 94,000 | 97,000 | +3% |
+
+The list and the rename of 28 uses are tasks that scia was improved on.
+
+## Not measured
+
+| What | Why |
+|---|---|
+| agents that use scia through MCP | needs paid runs. `scia setup` connects this way, so it is the first to do |
+| other tools on the same tasks | needs paid runs |
+| times on an idle machine | the machine has not been idle |
+| memory of the TypeScript and Svelte servers | the benchmark is for Rust only |
+
+## Journal
+
+| Date | scia | What | Runs | Load average | Samples |
+|---|---|---|---|---|---|
+| 2026-12-26 | 1.1.1, `d2b1b12` | memory of eight agents in three workspaces | 3 | 19 to 65 | [memory](benchmarks/2026-12-26-memory.json) |
+| 2026-12-26 | 1.1.1, `d2b1b12` | everything else that `examples/measure.rs` measures | 3 | 17 to 45 | [full](benchmarks/2026-12-26-full.json) |
+| 2026-12-25 | 0.0.1, several commits | agents with scia and without, and with lspctl and Serena | [in performance.md](performance.md#agents-with-scia-lspctl-and-serena) | 20 to 350 | [agent-comparison.json](agent-comparison.json) |
+| 2026-12-24 | 0.0.1, `7aa41f4` | everything `examples/measure.rs` measured then | 3 | 42 to 81 | [performance.json](performance.json) |
+
+A new run gets a line here and its samples a file in `benchmarks/`, and the tables above get its figures. The samples of older
+runs stay.
+
+```bash
+cargo build --release --locked
+# memory: any git repositories with a Rust workspace, each with a symbol that is defined there
+cargo run --release --locked --example measure -- memory REPOSITORY SYMBOL [REPOSITORY SYMBOL]… > memory.json
+# the rest: a release build of lspctl at the commit Cargo.toml pins, and a clone of lspctl at 931b30c
+cargo run --release --locked --example measure -- --lspctl PATH --clone REPOSITORY > full.json
+```

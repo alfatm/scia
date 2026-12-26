@@ -39,8 +39,21 @@ tasks. Claude Code in a workspace of 587,000 lines, against the same agent with 
 These are medians of three to five runs. scia was improved on the list and the rename of a common name, so expect less than
 their best figures. The agent ran scia as a command, with the text of `scia skill install` in its CLAUDE.md. Through MCP it
 gets the same answers and advice, but that was not measured, and the descriptions of the tools take about 5,000 tokens where
-the client loads them all at the start. All runs:
-[docs/performance.md](https://github.com/alfatm/scia/blob/main/docs/performance.md).
+the client loads them all at the start.
+
+**What it takes:** scia itself is small. The gigabytes you may see belong to rust-analyzer, which needs them for any client,
+an editor too. Eight agents at work in that same workspace of 587,000 lines:
+
+| Process | Memory |
+|---|---|
+| `scia mcp`, for each agent | 7 MiB |
+| the background process of scia, one for all eight | 50 MiB |
+| rust-analyzer, one for all eight | 2.5 GiB, of which 2.2 GiB before anybody asks it anything, also without scia |
+| its macro servers | 0.2 GiB |
+
+Each worktree has a rust-analyzer of its own, and so does an editor. The one of scia ends after 10 minutes without a question;
+`scia backend session list` shows them, `… stop` ends one now. All results:
+[docs/benchmarks.md](https://github.com/alfatm/scia/blob/main/docs/benchmarks.md).
 
 ## Use
 

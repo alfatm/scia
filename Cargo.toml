@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/alfatm/scia"
 keywords = ["lsp", "mcp", "agent", "code-intelligence", "language-server"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["/AGENTS.md", "/docs/scia-*", "/justfile"]
+exclude = ["/AGENTS.md", "/docs/*.json", "/docs/benchmarks", "/docs/scia-*", "/justfile"]
 
 [dependencies]
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
