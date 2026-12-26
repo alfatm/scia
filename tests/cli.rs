@@ -929,6 +929,34 @@ fn a_file_is_relative_to_the_current_directory_inside_the_workspace_only() {
 }
 
 #[test]
+fn a_file_is_taken_from_the_root_too_and_refused_when_it_fits_two() {
+    let fixture = Fixture::cold_with(|workspace| {
+        std::fs::create_dir_all(workspace.join("src/tests")).unwrap();
+        std::fs::write(workspace.join("src/tests/service.rs"), "fn here() {}\n").unwrap();
+    });
+    let inside = fixture.workspace().join("src");
+    let outline = |file: &str| fixture.scia_in(&inside, &["outline", file]);
+    // As the answers name it.
+    assert_eq!(outline("src/api.rs").ok()["result"]["file"], "src/api.rs");
+    let refused = outline("tests/service.rs").refused(2, "ambiguous_file");
+    let message = refused["message"].as_str().unwrap();
+
+    let here = outline("./tests/service.rs").ok();
+    assert_eq!(here["result"]["file"], "src/tests/service.rs");
+    let root = fixture.workspace().canonicalize().unwrap();
+    let absolute = root.join("tests/service.rs");
+    let absolute = absolute.to_str().unwrap();
+    assert!(message.contains(absolute) && message.contains("./tests/service.rs"));
+    assert_eq!(outline(absolute).ok()["result"]["file"], "tests/service.rs");
+    outline("missing.rs").refused(2, "file_not_found");
+
+    for scope in [".", "src"] {
+        let found = fixture.scia_in(&inside, &["find", "create", "--scope", scope]);
+        assert_eq!(found.ok()["result"]["items"].as_array().unwrap().len(), 2);
+    }
+}
+
+#[test]
 fn a_small_budget_gives_a_valid_answer_marked_as_cut() {
     let fixture = Fixture::shared();
     let ran = fixture.scia(&["outline", "src/service.rs", "--max-output-bytes", "1024"]);

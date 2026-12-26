@@ -56,6 +56,9 @@ SYMBOL is `name`, `Type/method`, or `/name` for the top level of a file, narrowe
 `--file FILE --position LINE:COLUMN`. Lines and columns start at 1, and a column counts characters. `--timings` adds
 what a command cost.
 
+FILE is taken from the current directory or from the root of the project, as answers name it. One that fits a different file
+in each is refused (`ambiguous_file`): begin it with `./` for the current directory, or write the whole path.
+
 `find PATTERN --workspace A --workspace B` asks up to 8 projects at once and answers for each on its own, in
 `result.workspaces`: one that fails is marked `failed` and costs the others nothing. `--limit`, `--timeout` and
 `--max-output-bytes` are for the whole answer. Every other command works in one workspace.

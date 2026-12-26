@@ -1,7 +1,7 @@
 //! One command's access to the language server: the workspace, each file once, and read-only queries.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -256,15 +256,32 @@ impl Session {
 
     /// The workspace-relative path of a FILE or DIR argument.
     ///
-    /// The argument is relative to the current directory when that lies in the workspace, else to the workspace.
+    /// In a directory of the workspace it may be meant from there, as in a shell, or from the root, as answers name files.
+    /// One that fits both is refused, unless it begins with `./` or `../`.
     pub fn argument(&self, argument: &str) -> Result<String, Failure> {
         let current = current_directory()?;
-        let base = if current.starts_with(&self.root) {
-            &current
-        } else {
-            &self.root
-        };
-        self.relative(&base.join(argument))
+        let from_root = self.root.join(argument);
+        if !current.starts_with(&self.root) {
+            return self.relative(&from_root);
+        }
+        let here = current.join(argument);
+        let first = Path::new(argument).components().next();
+        if matches!(first, Some(Component::CurDir | Component::ParentDir)) {
+            return self.relative(&here);
+        }
+        match (here.canonicalize(), from_root.canonicalize()) {
+            (Ok(one), Ok(other)) if one != other => Err(Failure::new(
+                "ambiguous_file",
+                Exit::Input,
+                format!(
+                    "{argument} fits two places: write ./{argument} for {}, or {} for the one from the root",
+                    here.display(),
+                    from_root.display()
+                ),
+            )),
+            (Err(_), Ok(_)) => self.relative(&from_root),
+            _ => self.relative(&here),
+        }
     }
 
     /// The canonical path relative to the workspace, `/` separated; the root itself is empty.
