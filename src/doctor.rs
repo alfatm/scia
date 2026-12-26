@@ -604,6 +604,7 @@ mod tests {
             [
                 "apply",
                 "doctor",
+                "mcp install",
                 "preview discard",
                 "preview show",
                 "receipt show",
