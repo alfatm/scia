@@ -88,8 +88,8 @@ $ scia refs UserService/create --format compact
 
 | Command | Answer |
 |---|---|
-| `find PATTERN`, `outline FILE`, `read SYMBOL` | symbols by name, the symbols of a file, one full definition |
-| `refs SYMBOL [--limit N] [--group-by symbol] [--include-source] [--include-declaration]`, `refs SYMBOL --count` | the uses the server knows of, each with its line in the compact form; or how many each file has |
+| `find PATTERN`, `outline FILE [--tests]`, `read SYMBOL` | symbols by name, the symbols of a file, one full definition |
+| `refs SYMBOL [--in PATH] [--limit N] [--group-by symbol] [--include-source] [--include-declaration]`, `refs SYMBOL --count` | the uses the server knows of, each with its line in the compact form; or how many each file has |
 | `definition`, `declaration`, `type-definition`, `implementations SYMBOL` | places in the code |
 | `hover SYMBOL` | type, signature and documentation |
 | `diagnostics (--file FILE \| SYMBOL \| --all) [--limit N]` | what the server finds wrong, and whether that is `fresh`, `stale` or `unknown` |
@@ -100,6 +100,10 @@ SYMBOL is `name`, `Type/method`, or `/name` for the top level of a file, narrowe
 `--locator JSON` from an earlier answer. `refs`, `calls`, `hover` and the four that give places also take
 `--file FILE --position LINE:COLUMN`. Lines and columns start at 1, and a column counts characters. `--timings` adds
 what a command cost.
+
+A long list comes in pages of 100. The first line of the compact form then says `NOT COMPLETE` and names the `--offset` of
+the next page, and `refs` tells which files the other uses are in. If the list has changed since, the next page is refused
+instead of leaving a use out.
 
 FILE is taken from the current directory or from the root of the project, as answers name it. One that fits a different file
 in each is refused (`ambiguous_file`): begin it with `./` for the current directory, or write the whole path.

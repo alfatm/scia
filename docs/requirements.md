@@ -69,7 +69,7 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 | ID | Priority | Status | Proof | What is missing |
 |---|---|---|---|---|
 | SYS-01 | P0 for `inspect` | done | `inspect_answers_everything_with_one_resolution`, `each_part_of_inspect_fails_alone` | a graph of queries, P2 |
-| SYS-02 | P0 | part | `no_answer_is_longer_than_its_limit`, `a_small_budget_gives_a_valid_answer_marked_as_cut` | no `--fields` |
+| SYS-02 | P0 | part | `no_answer_is_longer_than_its_limit`, `a_small_budget_gives_a_valid_answer_marked_as_cut`, `the_pages_of_a_long_answer_add_up_to_all_of_it` | no `--fields` |
 | SYS-03 | P0 | done | `many_references_in_one_file_cost_no_more_than_one`, `later_commands_reuse_the_owner` | |
 | SYS-04 | P0 | done | `clients_that_start_together_share_one_owner`, `answers_during_applies_are_about_one_state_of_the_file`; lspctl: `client_that_is_not_admitted_waits_until_its_deadline` | |
 | SYS-05 | P1 | done | the tests of lspctl's `owner_lifecycle`; scia passes `backend session` on | |

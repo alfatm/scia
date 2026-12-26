@@ -9,9 +9,11 @@ use serde_json::{Value, json};
 
 use crate::backend::{Answer, Session, SourceFile};
 use crate::navigation::{
-    Everywhere, Found, Items, Location, Occurrence, PAGE, Part, Spot, lsp_range, malformed, place,
+    Everywhere, Found, Items, Location, Occurrence, PAGE, Part, Spot, add, lsp_range, malformed,
+    place,
 };
 use crate::output::{Completeness, Exit, Failure};
+use crate::pages::Page;
 use crate::projects::{PROJECTS_NOT_SEARCHED, is_rust, named};
 use crate::resolve::MAX_FILES;
 use crate::symbols::SymbolKind;
@@ -23,7 +25,7 @@ const MAX_LINES: usize = 20;
 pub struct Calls {
     pub outgoing: bool,
     pub depth: u8,
-    pub limit: usize,
+    pub page: Page,
 }
 
 /// A function as the server names it. The item goes back to the server unchanged in the next question.
@@ -75,11 +77,12 @@ impl Calls {
         }
         part.take_state(&asked_about);
 
+        let most = self.page.furthest();
         let mut items = Items::default();
         let mut all_opened = true;
         let mut questions = 0;
         while let Some(node) = waiting.pop_front() {
-            part.truncated = if items.items.len() == self.limit {
+            part.truncated = if items.items.len() == most {
                 Some("limit")
             } else if questions == MAX_QUESTIONS {
                 Some("question_limit")
@@ -104,8 +107,8 @@ impl Calls {
             part.take_gap(&answer);
             let evidence = &answer.result.evidence;
             let mut found = functions(session, &answer.result.result, Some(self.end()))?;
-            if found.len() > self.limit - items.items.len() {
-                found.truncate(self.limit - items.items.len());
+            if found.len() > most - items.items.len() {
+                found.truncate(most - items.items.len());
                 part.truncated = Some("limit");
             }
             items.next_answer();
@@ -152,7 +155,17 @@ impl Calls {
                 part.lacks("callers_missing");
             }
         }
-        if !self.outgoing && is_rust(&target.file.file) {
+        let whole = part.truncated.is_none();
+        let more = part.truncated == Some("limit");
+        let count = items.items.len();
+        let range = self.page.range(count, more)?;
+        if range.end < count {
+            part.truncated = Some("limit");
+        }
+        let page = Page::told(&range, whole.then_some(count), more || range.end < count);
+        let items: Vec<Value> = items.items.drain(range).collect();
+        // The first page has told it.
+        if self.page.is_first() && !self.outgoing && is_rust(&target.file.file) {
             // Among the references there are calls that this list leaves out too, and the server knows them.
             let listed = target.ask_everywhere(session, |backend, file, at| {
                 backend.references(file, at, false, PAGE)
@@ -165,7 +178,8 @@ impl Calls {
         } else {
             "incoming"
         };
-        part.result = json!({"symbol": symbol, "direction": direction, "items": items.items});
+        part.result = json!({"symbol": symbol, "direction": direction, "items": items});
+        add(&mut part.result, "page", page);
         Ok(part)
     }
 

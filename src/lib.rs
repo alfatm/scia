@@ -24,6 +24,7 @@ pub mod mcp;
 mod mentions;
 pub mod navigation;
 pub mod output;
+pub mod pages;
 mod projects;
 pub mod resolve;
 mod rust_text;

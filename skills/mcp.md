@@ -6,9 +6,12 @@ These tools ask the project's language server, so they tell apart what only look
 uses, the callers or the implementations of one symbol, for a rename, and to replace a whole function. Use text search for
 text, and an ordinary edit for a few characters.
 
-- `inspect` with `symbol, source: true, refs: 50`: the definition, and each use with its line. `refs` with
-  `symbol, limit: 1000`: every use; `group_by: "symbol"` adds the function around each, and `count: true` gives only how many
-  per file. `calls` with `symbol`: who calls it.
+- `inspect` with `symbol, source: true, refs: 100`: the definition, and each use with its line. `refs` with `symbol`: every
+  use; `group_by: "symbol"` adds the function around each, `in: "PATH"` gives only those in one file or directory, and
+  `count: true` only how many per file. `calls` with `symbol`: who calls it.
+- A long list comes in pages. `NOT COMPLETE` on the first line: you have only a part. Before you count, conclude or change
+  every use, make the call that line names, with the `offset` it gives, page after page until it says `the last page`. No
+  step more when `count` or `in` answers the question.
 - `rename` with `symbol, new_name`, and `replace`, `insert`, `delete` and `act` only preview. `apply` with `id`, which is the
   `previewId` of the preview, writes exactly that. When a rename lists lines under `still_mentioned`, it leaves them as they
   are: look at each, then `apply` with `mentions_checked: true`, and change the uses among them by hand.
@@ -19,7 +22,6 @@ text, and an ordinary edit for a few characters.
 - In another worktree or project, give its absolute path as `workspace` to every call.
 - An answer may name a command line: `scia preview show ID --max-output-bytes N` is the tool `preview_show` with `id` and
   `max_output_bytes`. Commands that are no tool belong in a shell.
-- `only the first N listed`: a larger `limit`, for `inspect` a larger `refs`, or `max_output_bytes`, such as 45000, gives more.
 - The lines at the top that begin with `!` tell what the list lacks: places where the server does not know what the name is,
   such as inactive `cfg`, macro bodies and doctests. Read each: it may be a use.
 - `checked:` under the count: the server was asked about every other place that looks like a use, and each is another symbol.

@@ -13,9 +13,13 @@ use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use lspctl::SourcePosition;
 
 use crate::output::{Exit, Failure, Format, Report};
+use crate::pages::{Offset, Page};
 use crate::symbols::{SourceLocator, SymbolKind};
 
 const MAX_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The compact form of what gives a list: 150 lines of code fit, so that a page ends where its last use does.
+const LIST_BYTES: usize = 24 * 1024;
 
 /// Each may cost a language server of its own.
 const MAX_WORKSPACES: usize = 8;
@@ -49,7 +53,7 @@ pub struct GlobalOptions {
     /// One JSON object, or lines for reading, which `setup` gives unless told otherwise
     #[arg(long, global = true, value_enum, default_value = "json")]
     pub format: Format,
-    /// Largest output, at least 1024 [default: 1048576 for json, 16384 for compact]
+    /// Largest output, at least 1024 [default: 1048576 for json; for compact 16384, or 24576 for a list]
     #[arg(long, global = true, value_name = "N", value_parser = parse_max_bytes)]
     pub max_output_bytes: Option<usize>,
     /// Add what the command cost to `meta.timings`
@@ -64,11 +68,18 @@ impl Cli {
         let unlimited = matches!(self.command, Command::Apply { .. } | Command::Setup);
         (!unlimited).then_some(self.options.timeout)
     }
+
+    pub fn max_bytes(&self) -> usize {
+        let default = default_bytes(self.options.format, self.command.name());
+        self.options.max_output_bytes.unwrap_or(default)
+    }
 }
 
-impl GlobalOptions {
-    pub fn max_bytes(&self) -> usize {
-        self.max_output_bytes.unwrap_or(self.format.default_bytes())
+/// The largest output of a command, unless told otherwise.
+pub fn default_bytes(format: Format, command: &str) -> usize {
+    match (format, command) {
+        (Format::Compact, "refs" | "calls" | "outline" | "inspect") => LIST_BYTES,
+        _ => format.default_bytes(),
     }
 }
 
@@ -96,6 +107,26 @@ pub struct PlaceArgs {
     /// Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters
     #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position, requires = "file")]
     pub position: Option<SourcePosition>,
+}
+
+/// Which part of a long list.
+#[derive(Debug, Clone, Copy, Args)]
+pub struct PageArgs {
+    /// Items on a page, at most 1000; from 100 on, a rest of up to 50 comes along
+    #[arg(long, value_name = "N", default_value = "100", value_parser = parse_items)]
+    pub limit: u16,
+    /// Where the next page begins, as the answer before gave it, such as 100/315
+    #[arg(long, value_name = "OFFSET")]
+    pub offset: Option<Offset>,
+}
+
+impl PageArgs {
+    pub fn page(self) -> Page {
+        Page {
+            offset: self.offset.unwrap_or_default(),
+            limit: usize::from(self.limit),
+        }
+    }
 }
 
 /// A piece of one file.
@@ -193,6 +224,9 @@ pub enum Command {
         /// Largest number of symbols, at most 200
         #[arg(long, value_name = "N", default_value = "20", value_parser = parse_symbols)]
         limit: u16,
+        /// Where the next symbols begin, as the answer before gave it
+        #[arg(long, value_name = "OFFSET")]
+        offset: Option<Offset>,
     },
     /// List the symbols of one file
     Outline {
@@ -201,21 +235,31 @@ pub enum Command {
         /// Levels to show; 1 is the top level only
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
         depth: Option<u16>,
+        /// List what is in a Rust module `tests` too, instead of only how much
+        #[arg(long)]
+        tests: bool,
+        #[command(flatten)]
+        page: PageArgs,
     },
     /// Print the full definition of one symbol
     #[command(group = one_symbol())]
     Read {
         #[command(flatten)]
         target: SymbolArgs,
+        /// Lines to skip, as the answer before gave it when it was too long
+        #[arg(long, value_name = "OFFSET")]
+        offset: Option<Offset>,
     },
     /// List the uses of a symbol that the language server knows
     #[command(group = one_place())]
     Refs {
         #[command(flatten)]
         target: PlaceArgs,
-        /// Largest number of items, at most 1000
-        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items)]
-        limit: u16,
+        #[command(flatten)]
+        page: PageArgs,
+        /// Only the uses in this file or directory; --file is where the symbol is defined
+        #[arg(long = "in", id = "in", value_name = "PATH")]
+        within: Option<String>,
         /// Name the definition each use stands in
         #[arg(long, value_enum)]
         group_by: Option<GroupBy>,
@@ -223,7 +267,7 @@ pub enum Command {
         #[arg(long)]
         include_source: bool,
         /// Only how many uses each file has, of all of them whatever --limit says
-        #[arg(long, conflicts_with_all = ["group_by", "include_source"])]
+        #[arg(long, conflicts_with_all = ["group_by", "include_source", "offset"])]
         count: bool,
         /// List the symbol's own definition too
         #[arg(long)]
@@ -240,9 +284,8 @@ pub enum Command {
         /// How many calls away from the function; 1 is the direct ones
         #[arg(long, value_name = "N", default_value = "1", value_parser = clap::value_parser!(u8).range(1..=10))]
         depth: u8,
-        /// Largest number of items, at most 1000
-        #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items)]
-        limit: u16,
+        #[command(flatten)]
+        page: PageArgs,
     },
     /// Show where a symbol is defined
     #[command(group = one_place())]
@@ -629,7 +672,13 @@ fn refused_workspaces(cli: &Cli, arguments: &[OsString]) -> Option<String> {
     if written.max(given) <= 1 {
         return None;
     }
-    let Command::Find { file, scope, .. } = &cli.command else {
+    let Command::Find {
+        file,
+        scope,
+        offset,
+        ..
+    } = &cli.command
+    else {
         let name = cli.command.name();
         return Some(format!(
             "{name} works in one workspace; only find takes several --workspace"
@@ -640,6 +689,9 @@ fn refused_workspaces(cli: &Cli, arguments: &[OsString]) -> Option<String> {
     }
     if file.is_some() || scope.is_some() {
         return Some("--file and --scope name a place in one workspace, not in several".to_owned());
+    }
+    if offset.is_some() {
+        return Some("--offset goes on in one workspace: ask each alone".to_owned());
     }
     (given > MAX_WORKSPACES)
         .then(|| format!("find takes at most {MAX_WORKSPACES} --workspace, not {given}"))
@@ -822,6 +874,7 @@ mod tests {
             ([&["scia", "apply", "x"], &two[..]].concat(), "apply works"),
             ([&find[..], &["--file", "a.rs"]].concat(), "--file"),
             ([&find[..], &["--scope", "src"]].concat(), "--scope"),
+            ([&find[..], &["--offset", "20"]].concat(), "--offset"),
             ([&find[..], &eight[1..]].concat(), "at most 8"),
         ] {
             let refused = refusal(&words);

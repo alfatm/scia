@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Long answers come in pages.** `refs`, `calls` and `outline` give 100 lines, or up to 150 when that is all; `refs` and
+  `calls` gave 50 before, and `outline` everything. The first line says `NOT COMPLETE` and names the `--offset` of the next
+  page, for `find` and a long `read` too. A page of a list that has changed is refused (`list_changed`).
+- `refs` tells which files the uses on the next pages are in, and `--in PATH` gives those of one file or directory.
+- `outline` shows a Rust `mod tests` as one line with how much is in it; `--tests` lists that too.
+
 ## 1.1.1
 
 - **A project without Rust is no longer told that Rust could not load it.** With the one configuration that `scia setup`

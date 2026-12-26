@@ -5,8 +5,8 @@ callers or the implementations of one symbol, for a rename, and to replace a who
 ordinary edit for a few characters.
 
 ```bash
-scia inspect Type/method --source --refs 50 --format compact   # the definition, and each use with its line
-scia refs Type/method --limit 1000 --format compact            # every use with its line, in one step
+scia inspect Type/method --source --refs 100 --format compact  # the definition, and each use with its line
+scia refs Type/method --format compact                         # every use with its line; --in PATH: those in one place
 scia refs Type/method --group-by symbol --format compact       # also the innermost fn around each use
 scia refs Type/method --count --format compact                 # only how many per file
 scia calls name --depth 2 --format compact                     # who calls it; --outgoing: what it calls
@@ -20,7 +20,9 @@ scia apply prv_…                                               # writes the pr
   `--file` is the file of the definition, not one to look for uses in. When several fit, the answer lists them: take one with `--file`, `--kind` or a longer path.
 - The first command starts the server and waits for it. No setup; only when one fails with exit code 4, run
   `scia doctor --start --format compact` and do what it says.
-- `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
+- A long list comes in pages. `NOT COMPLETE` on the first line: you have only a part. Before you count, conclude or change
+  every use, run the command that line names with the `--offset` it gives, page after page until it says `the last page`.
+  When only one place matters, `--in PATH`; when only the number, `--count`.
 - The first lines, those with `!`, show what a list or count lacks, such as the lines where the server does not know what the
   name is: inactive `cfg` and features, macro bodies, `quote!`, doctests. Read each: it may be a use.
 - `checked:` under the count: the server was asked about every other place that looks like a use, and each is another symbol.

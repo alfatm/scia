@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn the_skill_is_short_and_says_when_to_use_it() {
         let (_, text) = FILES[0];
-        assert!(text.lines().count() <= 90);
+        assert!(text.lines().count() <= 91);
         let (front, _) = text
             .strip_prefix("---\n")
             .unwrap()

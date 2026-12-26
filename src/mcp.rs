@@ -17,8 +17,8 @@ use serde_json::{Map, Value, json};
 use crate::backend::{
     canonical_root, current_directory, enclosing_workspace, text_of, workspace_root,
 };
-use crate::cli::{Client, GlobalOptions};
-use crate::output::{Exit, Failure, Meta};
+use crate::cli::{Client, GlobalOptions, default_bytes};
+use crate::output::{Exit, Failure, Format, Meta};
 use crate::schema;
 use crate::setup::NOWHERE;
 
@@ -130,7 +130,7 @@ impl Tool {
         let arguments = command.get_arguments();
         let mut parameters: Vec<Parameter> = arguments
             .filter(|argument| offered(name, argument.get_id().as_str()))
-            .flat_map(parameters)
+            .flat_map(|argument| parameters(name, argument))
             .collect();
         for group in command.get_groups().filter(|group| group.is_required_set()) {
             let of_group = |parameter: &&mut Parameter| {
@@ -256,14 +256,18 @@ impl Tool {
 }
 
 /// Most arguments are one parameter under their own name.
-fn parameters(argument: &clap::Arg) -> Vec<Parameter> {
+fn parameters(command: &str, argument: &clap::Arg) -> Vec<Parameter> {
     let id = argument.get_id().as_str();
     let help = argument.get_help().map(ToString::to_string);
     // Short, because so many tools repeat them.
     let help = match id {
         "server" => "Language server to ask, by its configured name".to_owned(),
         "timeout" => "Such as 2m".to_owned(),
-        "max_output_bytes" => "[default: 16384]".to_owned(),
+        "max_output_bytes" => {
+            format!("[default: {}]", default_bytes(Format::Compact, command))
+        }
+        "limit" => "Items on a page".to_owned(),
+        "offset" => "For the next page, as the answer gave it: 100/315".to_owned(),
         // What follows is about `--timeout`, which `apply` does not have here.
         "diagnostics" => {
             let help = help.unwrap_or_default();
@@ -599,7 +603,7 @@ mod tests {
             listed.to_string().len()
         });
         let size: usize = listed.sum();
-        assert!(size < 16_800, "{size} bytes");
+        assert!(size < 17_500, "{size} bytes");
     }
 
     /// An agent often calls a tool by what the instructions say, before it has seen the parameters.

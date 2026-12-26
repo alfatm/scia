@@ -44,6 +44,7 @@ mod linux {
     use scia::commands::symbol_item;
     use scia::navigation::{Occurrence, Refs, refs};
     use scia::output::{Completeness, Format, Meta, Report, Success};
+    use scia::pages::Page;
     use scia::symbols::{Resolution, Selector, Symbol, from_document_symbols, resolve};
     use scia::text::{PositionEncoding, Snapshot};
     use serde_json::{Value, json};
@@ -828,7 +829,10 @@ mod linux {
             "1000",
         ];
         let count = |answer: &Value| answer["result"]["items"].as_array().unwrap().len();
-        assert_eq!(count(&place.scia(&["outline", file])), RECORDS + 1);
+        assert_eq!(
+            count(&place.scia(&["outline", file, "--limit", "1000"])),
+            RECORDS + 1
+        );
         assert_eq!(count(&place.scia(&grouped)), RECORDS);
         assert_eq!(
             place.lspctl(&plain)["result"].as_array().unwrap().len(),
@@ -847,12 +851,12 @@ mod linux {
             "--diagnostics",
         ];
         json!({
-            "outline": place.compare(&["outline", file], &["document-symbols", "--file", file]),
+            "outline": place.compare(&["outline", file, "--limit", "1000"], &["document-symbols", "--file", file]),
             "refs": place.compare(&refs, &plain),
             "refsGrouped": place.compare(&grouped, &plain),
             "refsInProcess": json(&place.good(&std::env::current_exe().unwrap(), &[REFERENCES]).stdout),
             "memory": [
-                place.peak(&["outline", file]),
+                place.peak(&["outline", file, "--limit", "1000"]),
                 place.peak(&grouped),
                 place.peak(&inspect[..7]),
                 place.peak(&inspect),
@@ -1147,7 +1151,8 @@ mod linux {
         let place = Occurrence::named(&mut session, target).unwrap();
         let options = Refs {
             count: false,
-            limit: RECORDS,
+            page: Page::first(RECORDS),
+            within: None,
             group,
             source: group,
             declaration: false,

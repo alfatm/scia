@@ -98,7 +98,7 @@ fn serve() -> ExitCode {
 
 /// Runs the command on its own thread, because the backend's read from a hung Owner has no time limit.
 fn watched(cli: Cli) -> Report {
-    let options = cli.options.clone();
+    let (format, max_bytes) = (cli.options.format, cli.max_bytes());
     let command = cli.command.clone();
     let limit = cli.time_limit();
     let (sender, receiver) = mpsc::channel();
@@ -131,8 +131,8 @@ fn watched(cli: Cli) -> Report {
         Some(command.name()),
         None,
         &edit::interrupted(&command, failure),
-        options.format,
-        options.max_bytes(),
+        format,
+        max_bytes,
     )
 }
 

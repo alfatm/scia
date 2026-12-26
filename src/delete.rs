@@ -16,6 +16,7 @@ use crate::edit::{MAX_REFERENCES, advised, complete, created, range_edit, shared
 use crate::mentions::{Mentions, SHOWN, is_word};
 use crate::navigation::{self, Occurrence, Refs};
 use crate::output::{Exit, Failure, Warning};
+use crate::pages::Page;
 use crate::resolve::{Target, range_unknown, resolve_named};
 use crate::rust_text::sources;
 use crate::symbols::{Precision, Symbol, SymbolKind};
@@ -98,7 +99,8 @@ fn refused(symbol: &Symbol, reason: &str) -> Failure {
 fn still_used(session: &mut Session, target: &Target, place: &Occurrence, total: usize) -> Failure {
     let options = Refs {
         count: false,
-        limit: SHOWN,
+        page: Page::first(SHOWN),
+        within: None,
         group: true,
         source: false,
         declaration: false,

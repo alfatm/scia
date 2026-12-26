@@ -46,7 +46,8 @@ or type each use stands in, here and in `refs`.
 ```bash
 scia refs UserService/create --format compact
 scia refs UserService/create --count
-scia refs UserService/create --group-by symbol --limit 100
+scia refs UserService/create --group-by symbol
+scia refs UserService/create --in tests
 scia calls UserService/create --depth 3 --format compact
 scia calls UserService/create --outgoing
 scia implementations Repository/load --format compact
@@ -78,8 +79,13 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word. F
 
 - `--format compact` for reading, JSON when you need a locator or a `previewId`.
 - `refs --count` when only the number matters, or which files it touches.
-- `--limit N` for lists; more than the largest N there is counts as that one. `--max-output-bytes N` cuts an answer to N bytes: at least 1024, by default 16384 for compact
-  and 1048576 for JSON. A cut answer says `truncated`.
+- `refs`, `calls` and `outline` give pages of 100, and up to 150 when that is all; `find` gives the 20 best matches. `--limit N`
+  changes that; more than the largest N there is counts as that one.
+- The next page is the same command with the `--offset` that the answer names, in JSON `page.next`. `100/315` means: go on after
+  100 of 315. When there are no longer 315, the page is refused with `list_changed`: begin again without it. The warnings
+  and `checked:` stand only on the first page.
+- `--max-output-bytes N` cuts an answer to N bytes: at least 1024, by default 16384 for compact, 24576 for a list there, and
+  1048576 for JSON. A cut answer says `truncated`, and `--offset` goes on from there, in `read` too, where it counts lines.
 - `refs` gives the line of each use in the compact form, and in JSON only with `--include-source`.
 
 ## What an answer may lack

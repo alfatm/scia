@@ -258,6 +258,7 @@
       "description": "`items`, or `workspaces` when --workspace was given more than once",
       "properties": {
         "items": {"type": "array", "items": {"$ref": "#/$defs/foundItem"}},
+        "page": {"$ref": "#/$defs/page"},
         "workspaces": {
           "type": "array",
           "description": "in the order of the command line; several paths to one root are one",
@@ -303,12 +304,14 @@
               "depth": {"type": "integer", "minimum": 1},
               "startLine": {"type": "integer", "minimum": 1},
               "endLine": {"type": "integer", "minimum": 1},
-              "detail": {"type": "string"}
+              "detail": {"type": "string"},
+              "folded": {"type": "integer", "minimum": 1, "description": "a module of tests: how many symbols are in it, listed only with --tests"}
             },
             "required": ["path", "kind", "depth"],
             "additionalProperties": false
           }
-        }
+        },
+        "page": {"$ref": "#/$defs/page"}
       },
       "required": ["file", "items"],
       "additionalProperties": false
@@ -324,7 +327,8 @@
         "source": {"type": "string"},
         "startLine": {"type": "integer", "minimum": 1},
         "endLine": {"type": "integer", "minimum": 1},
-        "sourceTruncated": {"const": true}
+        "sourceTruncated": {"const": true, "description": "`source` has not all lines of the definition: `page` tells which"},
+        "page": {"$ref": "#/$defs/page"}
       },
       "required": ["path", "kind", "file", "precision", "locator", "source"],
       "additionalProperties": false
@@ -337,22 +341,51 @@
         "files": {
           "type": "array",
           "description": "with --count instead of `items`: how many uses each file has",
-          "items": {
-            "type": "object",
-            "properties": {
-              "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
-              "count": {"type": "integer", "minimum": 1},
-              "external": {"const": true}
-            },
-            "required": ["file", "count"],
-            "additionalProperties": false
-          }
+          "items": {"$ref": "#/$defs/fileCount"}
         },
         "filesTruncated": {"const": true, "description": "the size limit cut `files`"},
+        "in": {"$ref": "#/$defs/within"},
+        "page": {"$ref": "#/$defs/page"},
         "elsewhere": {"$ref": "#/$defs/elsewhere"}
       },
       "required": ["total"],
       "oneOf": [{"required": ["items"]}, {"required": ["files"]}],
+      "additionalProperties": false
+    },
+    "fileCount": {
+      "type": "object",
+      "properties": {
+        "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
+        "count": {"type": "integer", "minimum": 1},
+        "external": {"const": true}
+      },
+      "required": ["file", "count"],
+      "additionalProperties": false
+    },
+    "within": {
+      "type": "object",
+      "description": "with --in: `total` and the uses are those of this path only",
+      "properties": {
+        "path": {"type": "string"},
+        "of": {"type": ["integer", "null"], "description": "how many uses there are in all; null when the server did not list all"}
+      },
+      "required": ["path", "of"],
+      "additionalProperties": false
+    },
+    "page": {
+      "type": "object",
+      "description": "only when the answer has a part of the list, or of the lines of a source",
+      "properties": {
+        "offset": {"type": "integer", "minimum": 0, "description": "how many come before this page"},
+        "total": {"type": ["integer", "null"], "description": "null when it is not known"},
+        "next": {"type": "string", "description": "the --offset of the next page; none on the last"},
+        "left": {
+          "type": "array",
+          "description": "on the first page of uses: how many of each file are on the next ones",
+          "items": {"$ref": "#/$defs/fileCount"}
+        }
+      },
+      "required": ["offset", "total"],
       "additionalProperties": false
     },
     "elsewhere": {
@@ -391,7 +424,8 @@
           "type": "array",
           "description": "the nearest first; a function stands here once for each `via` it was reached by",
           "items": {"$ref": "#/$defs/callItem"}
-        }
+        },
+        "page": {"$ref": "#/$defs/page"}
       },
       "required": ["symbol", "direction", "items"],
       "additionalProperties": false
@@ -493,6 +527,7 @@
               "type": "object",
               "properties": {
                 "source": {"type": "string"},
+                "page": {"$ref": "#/$defs/page"},
                 "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
                 "reason": {"type": "string", "description": "why the status is not ok"}
               },
@@ -512,17 +547,9 @@
                 "files": {
                   "type": "array",
                   "description": "with --count instead of `items`: how many uses each file has",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
-                      "count": {"type": "integer", "minimum": 1},
-                      "external": {"const": true}
-                    },
-                    "required": ["file", "count"],
-                    "additionalProperties": false
-                  }
+                  "items": {"$ref": "#/$defs/fileCount"}
                 },
+                "page": {"$ref": "#/$defs/page"},
                 "elsewhere": {"$ref": "#/$defs/elsewhere"},
                 "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
                 "reason": {"type": "string", "description": "why the status is not ok"}

@@ -1301,6 +1301,135 @@ fn grouping_stops_at_twenty_files_and_says_so() {
     assert_eq!(answer["meta"]["warnings"][0]["code"], "grouping_limited");
 }
 
+/// Asks for page after page as each answer says, and gives what `field` had on them.
+fn pages(fixture: &Fixture, arguments: &[&str], field: &str) -> Vec<Value> {
+    let mut offset = "0".to_owned();
+    let mut pages = Vec::new();
+    while !offset.is_empty() {
+        let mut answer = fixture
+            .scia(&[arguments, &["--offset", &offset]].concat())
+            .ok();
+        let next = answer["result"]["page"]["next"].as_str();
+        assert_eq!(answer["meta"]["truncated"], next.is_some(), "{answer}");
+        offset = next.unwrap_or_default().to_owned();
+        pages.push(answer["result"][field].take());
+        assert!(pages.len() < 100, "the pages do not end");
+    }
+    pages
+}
+
+fn joined(pages: &[Value]) -> Vec<Value> {
+    let items = pages.iter().flat_map(|page| page.as_array().unwrap());
+    items.cloned().collect()
+}
+
+#[test]
+fn the_pages_of_a_long_answer_add_up_to_all_of_it() {
+    let fixture = Fixture::start_with(|workspace| {
+        let mut text = String::new();
+        for number in 0..160 {
+            text.push_str(&format!("#[test]\nfn use_{number:03}() {{\n    rust_service::service::UserService::default().create(\"x\");\n}}\n"));
+        }
+        text.push_str("fn long() {\n");
+        for number in 0..90 {
+            text.push_str(&format!("    let _name_{number} = \"текст {number}\";\n"));
+        }
+        text.push_str("}\nmod tests {\n    fn one() {}\n    fn two() {}\n}\n");
+        std::fs::write(workspace.join("tests/many.rs"), text).unwrap();
+    });
+    let refs = ["refs", "UserService/create"];
+    let whole = fixture.scia(&[&refs[..], &["--limit", "1000"]].concat());
+    let whole = whole.ok()["result"].take();
+    assert_eq!(whole["total"], 163);
+    assert!(whole.get("page").is_none());
+    let parts = pages(&fixture, &refs, "items");
+    assert_eq!(parts.len(), 2);
+    assert_eq!(json!(joined(&parts)), whole["items"]);
+
+    // The first page tells where the rest is, and one place can be asked for alone.
+    let first = fixture.scia(&refs).ok()["result"].take();
+    let left =
+        json!([{"file": "tests/many.rs", "count": 61}, {"file": "tests/service.rs", "count": 2}]);
+    assert_eq!(
+        first["page"],
+        json!({"offset": 0, "total": 163, "next": "100/163", "left": left})
+    );
+    for (path, total) in [
+        ("tests/service.rs", 2),
+        ("tests", 162),
+        ("src/service.rs", 0),
+    ] {
+        let some = fixture.scia(&[&refs[..], &["--in", path]].concat());
+        let some = some.ok()["result"].take();
+        assert_eq!(some["total"], total, "{path}");
+        assert_eq!(some["in"], json!({"path": path, "of": 163}));
+    }
+
+    // Read with `head`, it still tells that it is not all.
+    let shown = |arguments: &[&str]| {
+        let all = [arguments, &["--format", "compact"]].concat();
+        let ran = fixture.scia(&all);
+        assert_eq!(ran.exit(), 0, "{}", ran.stdout());
+        ran.stdout().to_owned()
+    };
+    let compact = shown(&refs);
+    assert!(
+        compact.starts_with("! NOT COMPLETE: uses 1-100 of 163; for the next ones make the same call with offset 100/163\n"),
+        "{compact}"
+    );
+    assert!(compact.contains("\nnot shown: tests/many.rs 61, tests/service.rs 2; "));
+    let last = shown(&[&refs[..], &["--offset", "100/163"]].concat());
+    assert!(last.starts_with("uses 101-163 of 163: the last page\n"));
+    let inspected = shown(&["inspect", "UserService/create", "--refs", "100"]);
+    assert!(inspected.starts_with("! NOT COMPLETE: uses 1-100 of 163; for the next ones call `refs` with the same symbol and offset 100/163\n"), "{inspected}");
+
+    for (offset, exit, code) in [
+        ("100/164", 5, "list_changed"),
+        ("163/163", 2, "offset_past_end"),
+    ] {
+        let page = [&refs[..], &["--offset", offset]].concat();
+        fixture.scia(&page).refused(exit, code);
+    }
+
+    let calls = ["calls", "UserService/create"];
+    let whole = fixture.scia(&[&calls[..], &["--limit", "1000"]].concat());
+    let parts = pages(&fixture, &calls, "items");
+    assert_eq!(parts.len(), 2);
+    let names = |items: &Value| -> Vec<Value> {
+        let items = items.as_array().unwrap().iter();
+        items.map(|item| item["callLines"].clone()).collect()
+    };
+    let paged = names(&json!(joined(&parts)));
+    assert_eq!(paged, names(&whole.ok()["result"]["items"]));
+    assert_eq!(paged.len(), 163);
+
+    let outline = ["outline", "tests/many.rs"];
+    let folded = joined(&pages(&fixture, &outline, "items"));
+    let tests = folded.last().unwrap();
+    assert_eq!((folded.len(), &tests["folded"]), (162, &json!(2)));
+    let open = [&outline[..], &["--tests"]].concat();
+    assert_eq!(joined(&pages(&fixture, &open, "items")).len(), 164);
+
+    let read = ["read", "long", "--file", "tests/many.rs"];
+    let whole = fixture.scia(&read).ok()["result"]["source"].take();
+    let small = [&read[..], &["--max-output-bytes", "1024"]].concat();
+    let parts = pages(&fixture, &small, "source");
+    assert!(parts.len() > 2);
+    let parts: Vec<&str> = parts.iter().map(|part| part.as_str().unwrap()).collect();
+    assert_eq!(parts.concat(), whole);
+
+    let find = ["find", "use_0", "--limit", "30"];
+    for kind in [&[][..], &["--kind", "function"]] {
+        let parts = pages(&fixture, &[&find[..], kind].concat(), "items");
+        let paths: Vec<Value> = joined(&parts)
+            .iter()
+            .map(|item| item["path"].clone())
+            .collect();
+        let expected: Vec<Value> = (0..100).map(|at| json!(format!("use_{at:03}"))).collect();
+        assert_eq!(paths, expected);
+    }
+}
+
 #[test]
 fn refs_after_an_edit_on_disk_have_the_new_positions() {
     let fixture = Fixture::start();

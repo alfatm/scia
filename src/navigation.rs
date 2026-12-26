@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::backend::{Answer, Session, SourceFile, Text};
 use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
+use crate::pages::{Page, is_in};
 use crate::projects::{self, PROJECTS_NOT_SEARCHED, is_rust};
 use crate::resolve::{MAX_FILES, Namesake, Target, inside, resolve_to_read};
 use crate::rust_text::Used;
@@ -683,7 +684,9 @@ fn marked(value: &Value) -> Result<String, Failure> {
 }
 
 pub struct Refs {
-    pub limit: usize,
+    pub page: Page,
+    /// Only the uses in this file or directory of the workspace.
+    pub within: Option<String>,
     /// Only how many each file has.
     pub count: bool,
     /// Name the definition each reference stands in.
@@ -697,7 +700,10 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     let everywhere = place.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, options.declaration, PAGE)
     })?;
-    let unresolved = place.unresolved(session, &everywhere)?;
+    // The first page has told it, and nothing has changed since.
+    let first = options.page.is_first();
+    let unresolved = first.then(|| place.unresolved(session, &everywhere));
+    let unresolved = unresolved.transpose()?.unwrap_or_default();
     let whole_page = everywhere.whole_page();
     let Everywhere {
         answer,
@@ -717,6 +723,15 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     unresolved.warn(session, place.name());
     let known = !unknown && whole_page && unsearched.is_none() && answer.gap.is_none();
     let known = known.then_some(total);
+    if let Some(path) = &options.within {
+        spots.retain(|spot| is_in(path, &spot.file));
+    }
+    let count = spots.len();
+    let within = options
+        .within
+        .as_ref()
+        .map(|path| json!({"path": path, "of": known}));
+    let known = known.map(|_| count);
     let certain = known.is_some() && !place.of_trait;
     let elsewhere = unresolved.elsewhere().filter(|_| certain);
     let lacks = |mut part: Part, cut: bool| {
@@ -735,18 +750,26 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     };
     if options.count {
         let mut result = json!({"total": known, "files": by_file(&spots)});
+        add(&mut result, "in", within);
         add(&mut result, "elsewhere", elsewhere);
         let part = Part::new(result, Completeness::Unknown, &answer);
         return Ok(lacks(part, false));
     }
-    spots.truncate(options.limit);
+    let range = options.page.range(count, false)?;
+    let mut page = Page::told(&range, Some(count), false);
+    let left = by_file(&spots[range.end..]);
+    if let Some(page) = page.as_mut().filter(|_| first) {
+        page["left"] = json!(left);
+    }
+    let cut = range.end < count;
+    let spots = &spots[range];
 
     let mut items = Items::default();
     let mut grouped = true;
     if options.group {
-        grouped = items.open(session, &spots);
+        grouped = items.open(session, spots);
     }
-    for spot in &spots {
+    for spot in spots {
         let found = items.add(session, &answer.result.evidence, spot);
         let Some(found) = found else {
             continue;
@@ -768,6 +791,8 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     }
 
     let mut result = json!({"total": known, "items": items.items});
+    add(&mut result, "in", within);
+    add(&mut result, "page", page);
     add(&mut result, "elsewhere", elsewhere);
     let mut part = Part::new(result, Completeness::Unknown, &answer);
     part.take_state(&items);
@@ -777,11 +802,11 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         session.warn("grouping_limited", message);
         part.lacks("grouping_limited");
     }
-    Ok(lacks(part, total > options.limit))
+    Ok(lacks(part, cut))
 }
 
 /// Adds a field that is there only when it has something to say.
-fn add(result: &mut Value, name: &str, value: Option<Value>) {
+pub fn add(result: &mut Value, name: &str, value: Option<Value>) {
     if let Some(value) = value {
         result[name] = value;
     }

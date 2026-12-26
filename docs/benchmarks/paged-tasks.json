@@ -1,0 +1,59 @@
+{
+  "chosen": "2026-12-26, before any run, for answers longer than a page: the method has 293 uses",
+  "answers": "From the compiler, not from scia: the definition was marked as deprecated, each message is a use, and the text of the lines tells the rest.",
+  "tasks": {
+    "p1": {
+      "repo": "rust-analyzer",
+      "prompt": "Many types in this workspace have a method called `display`. Find those calls of the one method `Name::display`, defined in the `impl Name` of crates/hir-expand/src/name.rs, that pass a fixed edition, which is `Edition::LATEST` or `Edition::CURRENT` written in the call itself, and not one from a variable, a field or another call. Look in the whole workspace, unit tests too. A call of a `display` method of another type does not count. Change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each file to the number of such calls in it:\n```json\n{\"crates/x/src/file.rs\": 2}\n```\n",
+      "expected": {
+        "crates/hir-def/src/import_map.rs": 3,
+        "crates/hir-def/src/item_scope.rs": 2,
+        "crates/hir-def/src/nameres.rs": 1,
+        "crates/hir-def/src/nameres/collector.rs": 2,
+        "crates/hir-def/src/nameres/tests/macros.rs": 2,
+        "crates/hir-ty/src/db.rs": 2,
+        "crates/hir-ty/src/diagnostics/match_check.rs": 1,
+        "crates/hir-ty/src/mir/eval/tests.rs": 1,
+        "crates/hir-ty/src/tests/closure_captures.rs": 2,
+        "crates/hir-ty/src/upvars.rs": 1,
+        "crates/ide-db/src/traits.rs": 2,
+        "crates/rust-analyzer/src/cli.rs": 1,
+        "crates/rust-analyzer/src/cli/analysis_stats.rs": 8
+      }
+    },
+    "p2": {
+      "repo": "rust-analyzer",
+      "prompt": "Many types in this workspace have a method called `display`. Find every function in the directory crates/ide-diagnostics that calls the one method `Name::display`, defined in the `impl Name` of crates/hir-expand/src/name.rs. A call of a `display` method of another type does not count. For a call in a closure or a nested function give the innermost named `fn` around it. Change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each file to the names of those functions, each once:\n```json\n{\"crates/x/src/file.rs\": [\"function_name\"]}\n```\n",
+      "expected": {
+        "crates/ide-diagnostics/src/handlers/missing_fields.rs": [
+          "make_ty",
+          "missing_fields"
+        ],
+        "crates/ide-diagnostics/src/handlers/private_assoc_item.rs": [
+          "private_assoc_item"
+        ],
+        "crates/ide-diagnostics/src/handlers/private_field.rs": [
+          "private_field"
+        ],
+        "crates/ide-diagnostics/src/handlers/trait_impl_missing_assoc_item.rs": [
+          "trait_impl_missing_assoc_item"
+        ],
+        "crates/ide-diagnostics/src/handlers/trait_impl_redundant_assoc_item.rs": [
+          "trait_impl_redundant_assoc_item"
+        ],
+        "crates/ide-diagnostics/src/handlers/undeclared_label.rs": [
+          "undeclared_label"
+        ],
+        "crates/ide-diagnostics/src/handlers/unreachable_label.rs": [
+          "unreachable_label"
+        ],
+        "crates/ide-diagnostics/src/handlers/unresolved_field.rs": [
+          "unresolved_field"
+        ],
+        "crates/ide-diagnostics/src/handlers/unresolved_method.rs": [
+          "unresolved_method"
+        ]
+      }
+    }
+  }
+}

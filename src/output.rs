@@ -7,11 +7,15 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::edit::UNCHECKED;
+use crate::pages::shortened;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The largest `data` of a backend failure that is passed on: some of them carry the server's whole answer.
 const MAX_BACKEND_DATA: usize = 4096;
+
+/// How many of the files that the next pages have are named in the compact form.
+const MAX_FILES_LEFT: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Format {
@@ -372,15 +376,18 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
         });
         counts.find(|text| text.len() <= max_bytes)
     } else if let Some(Value::Array(items)) = success.result.get("items").cloned() {
+        let paged = Paged::of(success.command, "items");
+        let whole = (json!(items), success.result["page"].clone());
         shrink(items.len(), max_bytes, |count| {
-            success.result["items"] = json!(items[..count]);
+            keep_first(&mut success.result, "items", &whole, count, paged);
             render(&success)
         })
     } else if let Some(Value::String(source)) = success.result.get("source").cloned() {
         success.result["sourceTruncated"] = json!(true);
-        let ends = line_ends(&source);
-        shrink(ends.len(), max_bytes, |count| {
-            success.result["source"] = json!(source[..ends[count - 1]]);
+        let ends = line_ends(&source).len();
+        let whole = (json!(source), success.result["page"].clone());
+        shrink(ends, max_bytes, |count| {
+            keep_first(&mut success.result, "source", &whole, count, Paged::Plainly);
             render(&success)
         })
     } else if let Some(Value::String(diff)) = success.result.get("diff").cloned() {
@@ -494,13 +501,15 @@ fn shrink_parts(
     render: impl Fn(&Success) -> String,
 ) -> Option<String> {
     for &(part, field) in parts {
+        let paged = Paged::of(part, field);
         let whole = success.result[part][field].clone();
         let Some(entries) = entries(&whole) else {
             continue;
         };
+        let whole = (whole, success.result[part]["page"].clone());
         mark_cut(&mut success.result[part]);
         let mut with = |count: usize| {
-            success.result[part][field] = first(&whole, count);
+            keep_first(&mut success.result[part], field, &whole, count, paged);
             render(success)
         };
         let count = largest(entries, |count| with(count).len() <= max_bytes);
@@ -519,6 +528,85 @@ fn entries(value: &Value) -> Option<usize> {
         Value::String(source) => Some(line_ends(source).len()),
         _ => None,
     }
+}
+
+/// Whether the rest of a list or a source can be asked for.
+#[derive(Clone, Copy, PartialEq)]
+enum Paged {
+    No,
+    Plainly,
+    /// The answer tells too which files the rest is in.
+    ByFile,
+}
+
+impl Paged {
+    /// `part` is a command, or a part of `inspect` or `apply`.
+    fn of(part: &str, field: &str) -> Self {
+        match (part, field) {
+            ("refs", "items") => Self::ByFile,
+            ("find" | "outline" | "calls", "items") | ("source", "source") => Self::Plainly,
+            _ => Self::No,
+        }
+    }
+}
+
+/// Cuts a list or a source to its first `count` entries. `whole` is what it was, and its `page`.
+fn keep_first(
+    part: &mut Value,
+    field: &str,
+    (whole, page): &(Value, Value),
+    count: usize,
+    paged: Paged,
+) {
+    part[field] = first(whole, count);
+    let had = match whole {
+        Value::Array(items) => items.len(),
+        // The last line cannot be cut alone.
+        _ => entries(whole).map_or(0, |ends| ends + 1),
+    };
+    if paged == Paged::No {
+        return;
+    }
+    let mut page = match count {
+        _ if count == had => page.clone(),
+        // The next page is then the first, for which nobody needs an offset, and there is no room to spare.
+        0 => Value::Null,
+        _ => shortened(page, count, had),
+    };
+    if paged == Paged::ByFile && count < had && page["offset"] == 0 {
+        let dropped = whole.as_array().map_or(&[][..], |items| &items[count..]);
+        page["left"] = files_left(dropped, &page["left"]);
+    }
+    let Some(part) = part.as_object_mut() else {
+        return;
+    };
+    // An attempt with another count may have come before.
+    part.remove("page");
+    if !page.is_null() {
+        part.insert("page".to_owned(), page);
+    }
+}
+
+/// How many uses of each file are not shown: those just dropped, and those that no longer fitted the page.
+fn files_left(dropped: &[Value], known: &Value) -> Value {
+    let mut files: Vec<Value> = Vec::new();
+    let one = json!(1);
+    let dropped = dropped.iter().map(|item| (item, &one));
+    let known = known.as_array().into_iter().flatten();
+    for (item, count) in dropped.chain(known.map(|file| (file, &file["count"]))) {
+        let count = count.as_u64().unwrap_or_default();
+        match files.last_mut().filter(|last| last["file"] == item["file"]) {
+            Some(last) => last["count"] = json!(last["count"].as_u64().unwrap_or_default() + count),
+            None => {
+                let mut file = json!({"file": item["file"], "count": count});
+                if item["external"] == true {
+                    file["external"] = json!(true);
+                }
+                files.push(file);
+            }
+        }
+    }
+    json!(files)
 }
 
 fn first(value: &Value, count: usize) -> Value {
@@ -770,6 +858,8 @@ fn changed_diagnostics(text: &mut String, delta: &Value) {
 fn success_compact(success: &Success) -> String {
     let result = &success.result;
     let mut text = String::new();
+    // Before all else: who does not see that there is more takes the page for the whole.
+    page_lines(&mut text, success);
     // Agents read a long answer through `head`, and a warning at its end cost them another step.
     meta_lines(&mut text, &meta_json(&success.meta));
     match success.command {
@@ -805,6 +895,59 @@ fn success_compact(success: &Success) -> String {
         _ => symbols(&mut text, result),
     }
     text
+}
+
+/// Which part of a list or a source this is, and how to get the next.
+fn page_lines(text: &mut String, success: &Success) {
+    let result = &success.result;
+    let what = match success.command {
+        "refs" => "uses",
+        "calls" => "functions",
+        "read" => "lines",
+        _ => "symbols",
+    };
+    // Of what `find` gives, the first page is mostly enough.
+    let ranked = success.command == "find";
+    let cut = if ranked {
+        "the best matches first"
+    } else {
+        "NOT COMPLETE"
+    };
+    page_line(text, result, what, cut, "make the same call with");
+    for (part, what, command) in [("refs", "uses", "refs"), ("source", "lines", "read")] {
+        let call = format!("call `{command}` with the same symbol");
+        let part = &result[part];
+        page_line(text, part, what, "NOT COMPLETE", &format!("{call} and"));
+        let reason = part["reason"].as_str().unwrap_or_default();
+        if reason.ends_with("output_budget") && part["page"].is_null() {
+            line(
+                text,
+                &format!("! NOT COMPLETE: no {what} shown; for them {call}"),
+            );
+        }
+    }
+}
+
+fn page_line(text: &mut String, list: &Value, what: &str, cut: &str, call: &str) {
+    let page = &list["page"];
+    let Some(offset) = page["offset"].as_u64() else {
+        return;
+    };
+    let source = list["source"].as_str().unwrap_or_default();
+    let lines = source.split_inclusive('\n').count();
+    let shown = list["items"].as_array().map_or(lines, Vec::len);
+    let total = page["total"].as_u64();
+    let total = total.map_or(String::new(), |total| format!(" of {total}"));
+    let (first, last) = (offset + 1, offset + shown as u64);
+    let range = format!("{what} {first}-{last}{total}");
+    match page["next"].as_str() {
+        Some(next) => {
+            let told = format!("! {cut}: {range}; for the next ones {call} offset {next}");
+            line(text, &told);
+        }
+        None if offset > 0 => line(text, &format!("{range}: the last page")),
+        None => {}
+    }
 }
 
 fn meta_lines(text: &mut String, meta: &Value) {
@@ -856,7 +999,11 @@ fn symbols(text: &mut String, result: &Value) {
             line(text, "! no symbols");
         }
         for item in items {
-            line(text, &symbol_line(item, &result["file"]));
+            let mut shown = symbol_line(item, &result["file"]);
+            if let Some(count) = item["folded"].as_u64() {
+                shown.push_str(&format!("  {count} symbols inside, listed with --tests"));
+            }
+            line(text, &shown);
         }
     } else if let Some(source) = result["source"].as_str() {
         line(text, &symbol_line(result, &Value::Null));
@@ -1032,22 +1179,59 @@ fn hover(text: &mut String, result: &Value) {
 /// What a server lists is what it knows of, so the count names its scope.
 fn references(text: &mut String, result: &Value) {
     let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
-    // Agents read the first lines through `head`, so a cut is told here too.
-    let count = match result["total"].as_u64() {
-        Some(total) if total > items.len() as u64 => {
-            format!(
-                "{total} references (LSP scope), only the first {} listed",
-                items.len()
-            )
-        }
-        Some(total) => format!("{total} references (LSP scope)"),
-        None => format!("at least {} references (LSP scope)", items.len()),
-    };
-    line(text, &count);
+    let page = &result["page"];
+    let known = page["total"].as_u64().unwrap_or(items.len() as u64);
+    line(text, &count_line(result, known));
+    let left = page["left"].as_array().map_or(&[][..], Vec::as_slice);
+    if !left.is_empty() {
+        files_not_shown(text, left);
+    }
     elsewhere(text, &result["elsewhere"]);
     for item in items {
         line(text, &format!("  {}", location_line(item)));
     }
+}
+
+/// `listed` is how many there are at least, when the server did not list all.
+fn count_line(result: &Value, listed: u64) -> String {
+    let count = |total: &Value, listed: u64| match total.as_u64() {
+        Some(total) => total.to_string(),
+        None => format!("at least {listed}"),
+    };
+    let here = count(&result["total"], listed);
+    match result["in"]["path"].as_str() {
+        Some(path) => {
+            let all = result["in"]["of"].as_u64();
+            let all = all.map_or(String::new(), |all| format!(" of {all}"));
+            format!("{here}{all} references (LSP scope), those in {path}")
+        }
+        None => format!("{here} references (LSP scope)"),
+    }
+}
+
+/// Where the uses are that the next pages have: often one of these files is all that is wanted.
+fn files_not_shown(text: &mut String, files: &[Value]) {
+    let count = |file: &Value| file["count"].as_u64().unwrap_or_default();
+    let (named, more) = files.split_at(files.len().min(MAX_FILES_LEFT));
+    let mut told: Vec<String> = named
+        .iter()
+        .map(|file| {
+            format!(
+                "{} {}",
+                file["file"].as_str().unwrap_or_default(),
+                count(file)
+            )
+        })
+        .collect();
+    if !more.is_empty() {
+        let uses: u64 = more.iter().map(count).sum();
+        told.push(format!("{uses} in {} more files", more.len()));
+    }
+    let told = told.join(", ");
+    line(
+        text,
+        &format!("not shown: {told}; `--in PATH` gives those of one file or directory"),
+    );
 }
 
 /// What the other places are that hold the name. It stands before the list, whose end may be cut off.
@@ -1082,11 +1266,7 @@ fn elsewhere(text: &mut String, elsewhere: &Value) {
 fn counts(text: &mut String, result: &Value) {
     let files = result["files"].as_array().map_or(&[][..], Vec::as_slice);
     let listed: u64 = files.iter().filter_map(|file| file["count"].as_u64()).sum();
-    let count = match result["total"].as_u64() {
-        Some(total) => total.to_string(),
-        None => format!("at least {listed}"),
-    };
-    line(text, &format!("{count} references (LSP scope)"));
+    line(text, &count_line(result, listed));
     elsewhere(text, &result["elsewhere"]);
     for file in files {
         line(
@@ -1381,9 +1561,12 @@ mod tests {
         assert_eq!(envelope["meta"]["truncated"], true);
         assert_eq!(envelope["meta"]["truncationReason"], "max_output_bytes");
         assert_eq!(envelope["meta"]["completeness"], "partial");
+        assert_eq!(envelope["result"]["page"]["next"], format!("{kept}/100"));
 
         let mut one_more = success(items(100));
         one_more.result["items"] = json!(one_more.result["items"].as_array().unwrap()[..=kept]);
+        let next = format!("{}/100", kept + 1);
+        one_more.result["page"] = json!({"offset": 0, "total": 100, "next": next});
         one_more.meta.truncate("max_output_bytes");
         assert!(success_json(&one_more).len() > max);
     }
@@ -1723,6 +1906,10 @@ mod tests {
         assert_eq!(result["refs"]["status"], "partial");
         assert_eq!(result["refs"]["reason"], "output_budget");
         assert_eq!(result["refs"]["total"], 100);
+        let page = &result["refs"]["page"];
+        assert_eq!(page["next"], format!("{refs}/100"));
+        let left = json!([{"file": "a.rs", "count": 100 - refs}]);
+        assert_eq!(page["left"], left);
         assert_eq!(result["source"]["status"], "ok");
 
         let (refs, diagnostics, lines, result) = cut(inspected(3, 100, 3));
@@ -1739,6 +1926,42 @@ mod tests {
         assert!((1..100).contains(&lines));
         assert_eq!((refs, diagnostics), (0, 0));
         assert_eq!(result["source"]["reason"], "output_budget");
+        assert_eq!(result["source"]["page"]["next"], format!("{lines}/100"));
+    }
+
+    #[test]
+    fn compact_begins_with_what_is_not_shown() {
+        let first = |report: &Report| report.text.lines().next().unwrap().to_owned();
+        let cut = |success: Success| Report::success(success, Format::Compact, 1024);
+        let some = cut(inspected(100, 3, 3));
+        let shown = some.text.matches("\n  a.rs:").count();
+        assert!((1..100).contains(&shown));
+        assert_eq!(
+            first(&some),
+            format!(
+                "! NOT COMPLETE: uses 1-{shown} of 100; for the next ones call `refs` with the same symbol and offset {shown}/100"
+            )
+        );
+        assert!(
+            some.text
+                .contains(&format!("\nnot shown: a.rs {}; ", 100 - shown))
+        );
+        assert_eq!(
+            first(&cut(inspected(3, 3, 100))),
+            "! NOT COMPLETE: no uses shown; for them call `refs` with the same symbol"
+        );
+
+        let mut found = success(items(30));
+        found.result["page"] = json!({"offset": 0, "total": null, "next": "30"});
+        assert!(success_compact(&found).starts_with(
+            "! the best matches first: symbols 1-30; for the next ones make the same call with offset 30\n"
+        ));
+        let many: Vec<Value> = (0..23)
+            .map(|at| json!({"file": format!("{at}.rs"), "count": 2}))
+            .collect();
+        found.command = "refs";
+        found.result["page"]["left"] = json!(many);
+        assert!(success_compact(&found).contains(", 19.rs 2, 6 in 3 more files; "));
     }
 
     #[test]
@@ -1821,7 +2044,8 @@ mod tests {
              /std/lib.rs:6  (external)\n"
         );
         success.result["total"] = json!(7);
-        let head = "7 references (LSP scope), only the first 3 listed\n";
+        success.result["in"] = json!({"path": "src", "of": 9});
+        let head = "7 of 9 references (LSP scope), those in src\n";
         assert!(success_compact(&success).starts_with(head));
     }
 }
