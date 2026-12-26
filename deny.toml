@@ -7,8 +7,6 @@ wildcards = "deny"
 # scia is not published, and its dependency on the fork is a git commit: that is no wildcard.
 allow-wildcard-paths = true
 
-# scripts/release.sh judges the licences, because it also collects their texts.
-
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

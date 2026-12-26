@@ -279,7 +279,7 @@ scia skill install --target claude
 scia skill install --target opencode
 ```
 
-Release — один `scia` на платформу, без внешнего lspctl, распаковки helper или скачивания backend. На crates.io не публикуется: форк lspctl — git-зависимость, а crates.io таких не принимает; поставляются готовый архив и сборка из Git с lockfile. `version` показывает SCIA, публичный schema version и встроенный fork revision. `doctor` проверяет workspace, LSP executables, trust, routing, capability/session health; не запускает неизвестные executables. Прогрев явный; MVP не генерирует project config автоматически.
+Release — один `scia` на платформу, без внешнего lspctl, распаковки helper или скачивания backend. На crates.io не публикуется: форк lspctl — git-зависимость, а crates.io таких не принимает; ставится сборкой из Git с lockfile. `version` показывает SCIA, публичный schema version и встроенный fork revision. `doctor` проверяет workspace, LSP executables, trust, routing, capability/session health; не запускает неизвестные executables. Прогрев явный; MVP не генерирует project config автоматически.
 
 ### 6.2. Конфигурация
 

@@ -9,24 +9,14 @@ tested, on Linux x86_64; what else was tried is in [docs/compatibility.md](https
 
 ## Install
 
-| With | Command | What you get |
-|---|---|---|
-| [mise](https://mise.jdx.dev) | `mise use --global github:alfatm/scia` | the built binary, for Linux x86_64 with glibc 2.39 or newer: Ubuntu 24.04, Arch |
-| mise and Rust 1.89 or newer | `mise use --global 'cargo:alfatm/scia@tag:v1.0.0'` | built here, for any other Linux |
-| Rust alone | `cargo install --git https://github.com/alfatm/scia --tag v1.0.0 --locked` | the same |
-| neither | the archive and `SHA256SUMS` from the [releases](https://github.com/alfatm/scia/releases), then the commands below | the built binary |
+| With | Command |
+|---|---|
+| Rust 1.89 or newer | `cargo install --git https://github.com/alfatm/scia --tag v1.0.0 --locked` |
+| [mise](https://mise.jdx.dev) and Rust | `mise use --global 'cargo:alfatm/scia@tag:v1.0.0'` |
 
-Not `cargo install scia`: on crates.io there is only a placeholder of that name.
-
-Over an older version, stop its background servers first (`scia backend session list`, then `… stop`): the new one refuses
-to talk to them. They also end by themselves when idle.
-
-```console
-$ sha256sum --check SHA256SUMS
-$ tar --extract --gzip --file scia-*.tar.gz
-$ install -D scia-*/scia ~/.local/bin/scia    # any directory in PATH
-$ scia doctor                                 # what is missing, such as the language server: see Setup
-```
+Then `scia doctor` tells what is missing, such as the language server: see Setup. Over an older version, stop its background
+servers first (`scia backend session list`, then `… stop`): the new one refuses to talk to them. They also end by themselves
+when idle.
 
 ## Use
 
@@ -194,27 +184,12 @@ arguments of one command and the JSON Schema of its result.
 `scia backend session list` and `scia backend session stop --workspace . --server NAME` manage the background server. What scia
 expects from lspctl is in [docs/backend-contract.md](https://github.com/alfatm/scia/blob/main/docs/backend-contract.md).
 
-## Build and package
-
-`just` lists the recipes. They need `cargo-deny`, `cargo-sort`, `cargo-machete`, `shellcheck`, `jq` and GNU tar.
+## Development
 
 | Recipe | What it does |
 |---|---|
-| `just lint`, `just fix` | checks; repairs what can be repaired without a decision |
+| `just lint`, `just fix` | checks; repairs what can be repaired without a decision. They need `cargo-deny`, `cargo-sort` and `cargo-machete` |
 | `just test`, `just test-languages` | the tests; those with the TypeScript and Svelte servers, which need npm |
-| `just package` | writes the archive to `dist/`. Only its `cargo fetch` needs the network |
-| `just smoke` | takes the archive through a small job on a clean Ubuntu and a clean Arch, in docker |
-| `just verify` | all of these and the oldest Rust that is promised; publishes nothing |
-| `just publish` | `verify`, then a question, then the release on GitHub. The version comes from `Cargo.toml`, the notes from `CHANGELOG.md` |
-
-The same checkout and toolchain give the same archive.
-
-| File | What it holds |
-|---|---|
-| `scia-<version>-<host triple>.tar.gz` | `scia`, this README, both licences, `THIRD-PARTY-NOTICES`: the licences of every crate in the binary, and `RUST-LIBRARY-NOTICES.html`: those of the Rust standard library |
-| `SHA256SUMS` | the checksum of the archive; check it with `sha256sum --check SHA256SUMS` |
-
-It fails when a crate comes with a licence that is not on its list, or without the text of its licence.
 
 `scia` is one file and downloads nothing. The language server is installed apart (`rustup component add rust-analyzer`);
 once it and the dependencies of your project are on the machine, scia works offline.

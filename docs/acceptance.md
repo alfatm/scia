@@ -74,8 +74,8 @@ Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at
 | Item of the plan | State |
 |---|---|
 | Formatting, clippy, release build with `--locked` | pass, run for this document |
-| Tests with `--locked`; the tests of the original lspctl | pass here, and scia's in CI too |
-| Pinned dependency and protocol, one executable | yes: `scripts/release.sh` was run, its checksum holds, and the packed binary answers with `PATH=/usr/bin:/bin`, where there is no `lspctl` |
+| Tests with `--locked`; the tests of the original lspctl | pass here |
+| Pinned dependency and protocol, one executable | yes: the binary answers with `PATH=/usr/bin:/bin`, where there is no `lspctl` |
 | A real Rust workflow | by hand with the packed binary on the fixture: `doctor --start`, `find`, `read`, `replace`, `apply`, `receipt show`, `rename`, `apply`, then `cargo check --tests` passes |
 | Required fixtures; writes only by the backend, with recovery; unsupported and blocked made plain | yes, but for the gaps in the table above |
 | Worktree isolation, trust, limits, warm reuse | yes: T12 to T15 and the measurements |

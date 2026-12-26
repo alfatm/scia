@@ -7,7 +7,7 @@ but nothing here vouches for it.
 
 | Platform | State |
 |---|---|
-| Linux x86_64, glibc | tested: Ubuntu 26.04 in CI, CachyOS by hand and in the measurements. The release archive is built for it only, and needs `libgcc_s` and glibc 2.39 or newer: `just smoke` runs it on Ubuntu 24.04 and Arch. Debian 12 and Ubuntu 22.04 have to build from source |
+| Linux x86_64, glibc | tested: Ubuntu 24.04 and 26.04, Arch, CachyOS |
 | Linux on other architectures, musl | not tried |
 | macOS, Windows | not tried with scia. The CI of the original lspctl covers them, that of the fork has not run |
 | A sandbox without a network | works, as long as the loopback interface is up: the client and the Owner talk over it. With it down, every query ends in `timeout`, which does not name the reason |
@@ -17,7 +17,7 @@ but nothing here vouches for it.
 
 | Component | State |
 |---|---|
-| Building scia | stable in CI (1.101.0) and nightly 1.102.0 (2026-12-04). `rust-version` says 1.89, which `just msrv` checks |
+| Building scia | stable 1.101.0, nightly 1.102.0 (2026-12-04), and 1.89, which `rust-version` promises (2026-12-26) |
 | lspctl | only the commit that `Cargo.toml` pins, from the branch `scia` of the fork. An Owner of another build is refused with `backend_unavailable`, and never stopped |
 | A standalone `lspctl` beside scia | not needed. Its Owners are of another build, so one of them on the same workspace has to be stopped first |
 
@@ -25,7 +25,7 @@ but nothing here vouches for it.
 
 | Server | State |
 |---|---|
-| rust-analyzer | tested: that of stable 1.101.0 in CI, 1.102.0-nightly (2026-12-04 and 2026-12-05) by hand. What it cannot do is in the [backend contract](backend-contract.md#measured) |
+| rust-analyzer | tested: that of stable 1.101.0 and 1.102.0-nightly (2026-12-04 and 2026-12-05). What it cannot do is in the [backend contract](backend-contract.md#measured) |
 | typescript-language-server 6.1.0 with TypeScript 6.0.3 | tested, with and without typescript-svelte-plugin 0.3.56. No refactorings, no `fresh` diagnostics |
 | the server of TypeScript 7.1.2 (`tsc --lsp --stdio`) | tested. It takes no plugin, so it sees no Svelte component |
 | svelte-language-server 0.19.3 | tested; a second for each component |
