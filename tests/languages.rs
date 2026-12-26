@@ -678,6 +678,22 @@ fn a_rename_names_the_components_the_server_does_not_read() {
 
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]
+fn a_rename_does_not_advise_a_plugin_that_works() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let text = "packages/ui/src/Text.svelte";
+    fixture.write(text, "<p>create</p>\n");
+
+    let preview = fixture.scia(&["rename", "UserService/create", "make", "--file", SERVICE]);
+
+    let told = preview["meta"]["warnings"].as_array().unwrap();
+    let told = told.iter().find(|one| one["code"] == "still_mentioned");
+    let message = told.unwrap()["message"].as_str().unwrap();
+    assert!(message.contains(&format!("{text}:1")), "{message}");
+    assert!(!message.contains("typescript-svelte-plugin"), "{message}");
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
 fn doctor_tells_what_keeps_the_server_from_reading_components() {
     let problems = |fixture: &Fixture| -> Vec<String> {
         let doctor = fixture.scia(&["doctor"]);
