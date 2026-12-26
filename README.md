@@ -11,8 +11,8 @@ tested, on Linux x86_64; what else was tried is in [docs/compatibility.md](https
 
 | With | Command |
 |---|---|
-| Rust 1.89 or newer | `cargo install --git https://github.com/alfatm/scia --tag v1.0.0 --locked` |
-| [mise](https://mise.jdx.dev) and Rust | `mise use --global 'cargo:alfatm/scia@tag:v1.0.0'` |
+| Rust 1.89 or newer | `cargo install scia --locked` |
+| [mise](https://mise.jdx.dev) and Rust | `mise use --global cargo:scia` |
 
 Then `scia doctor` tells what is missing, such as the language server: see Setup. Over an older version, stop its background
 servers first (`scia backend session list`, then `… stop`): the new one refuses to talk to them. They also end by themselves
@@ -185,6 +185,8 @@ arguments of one command and the JSON Schema of its result.
 expects from lspctl is in [docs/backend-contract.md](https://github.com/alfatm/scia/blob/main/docs/backend-contract.md).
 
 ## Development
+
+A release is `cargo release --execute`, after `cargo publish` in the fork when its version has changed.
 
 | Recipe | What it does |
 |---|---|

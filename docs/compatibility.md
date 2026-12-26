@@ -18,7 +18,7 @@ but nothing here vouches for it.
 | Component | State |
 |---|---|
 | Building scia | stable 1.101.0, nightly 1.102.0 (2026-12-04), and 1.89, which `rust-version` promises (2026-12-26) |
-| lspctl | only the commit that `Cargo.toml` pins, from the branch `scia` of the fork. An Owner of another build is refused with `backend_unavailable`, and never stopped |
+| lspctl | only the commit that `Cargo.toml` pins, on crates.io as `scia-lspctl`. An Owner of another build is refused with `backend_unavailable`, and never stopped |
 | A standalone `lspctl` beside scia | not needed. Its Owners are of another build, so one of them on the same workspace has to be stopped first |
 
 ## Language servers
