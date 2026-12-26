@@ -1357,11 +1357,11 @@ fn inspect_answers_everything_with_one_resolution() {
         "--timings",
     ];
     let in_file = [&parts[..], &["--file", "src/service.rs"]].concat();
-    // Whether the server is idle, one file, the references, what stands at the three other places of `create`, the
-    // diagnostics, and the capabilities.
+    // Whether the server is idle, one file, the references, what stands at the other places of `create`, the
+    // doubtful ones at once and then the plain ones, the diagnostics, and the capabilities.
     let answer = fixture.scia(&in_file).ok();
     let calls = |answer: &Value| answer["meta"]["timings"]["backendCalls"].as_u64().unwrap();
-    assert!(calls(&answer) <= 8, "{answer}");
+    assert!(calls(&answer) <= 7, "{answer}");
     let result = &answer["result"];
     assert_eq!(result["target"]["path"], "impl UserService/create");
     assert_eq!(result["target"]["locator"]["file"], "src/service.rs");
@@ -1379,7 +1379,7 @@ fn inspect_answers_everything_with_one_resolution() {
 
     // Also the workspace symbols.
     let searched = fixture.scia(&parts).ok();
-    assert!(calls(&searched) <= 9, "{searched}");
+    assert!(calls(&searched) <= 8, "{searched}");
     assert_eq!(&searched["result"], result);
 
     let bare = fixture.scia(&["inspect", "UserService/create"]).ok();

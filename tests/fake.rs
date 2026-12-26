@@ -693,6 +693,46 @@ const REFERENCES: &str = "textDocument/references";
 const DIAGNOSTICS: &str = "textDocument/diagnostic";
 const USES: &str = "src/uses.rs";
 
+/// A place without an answer is counted, and is not mistaken for one that the server knows nothing about.
+#[test]
+fn a_place_without_an_answer_leaves_the_others_theirs() {
+    let text = "fn target() {}\n";
+    let uses = "fn caller() {\n    target();\n}\n";
+    let mut fake = Fake::new(&[
+        (LIB, text),
+        ("src/slow.rs", uses),
+        ("src/busy.rs", uses),
+        ("src/unknown.rs", uses),
+        ("src/known.rs", uses),
+    ]);
+    fake.capabilities["definitionProvider"] = json!(true);
+    let definition = |file: &str| format!("textDocument/definition {}", fake.uri(file));
+    let elsewhere = json!([{"uri": fake.uri("src/other.rs"), "range": range(text, "target")}]);
+    let target = symbol(text, "target", FUNCTION, text.trim_end(), json!([]));
+    fake.answers(&json!({
+        fake.symbols_of(LIB): {"result": [target]},
+        REFERENCES: {"result": [{"uri": fake.uri(LIB), "range": range(text, "target")}]},
+        definition("src/slow.rs"): {"silent": "until_cancelled"},
+        definition("src/busy.rs"): {"error": {"code": -32802, "message": "later"}},
+        definition("src/unknown.rs"): {"result": []},
+        definition("src/known.rs"): {"result": elsewhere},
+    }));
+
+    let refs = fake.scia(&["--timeout", "4s", "refs", "target", "--file", LIB]);
+
+    let refs = refs.ok();
+    let warnings = refs["meta"]["warnings"].as_array().unwrap();
+    let told = |code: &str| {
+        let told = warnings.iter().find(|one| one["code"] == code);
+        told.unwrap_or_else(|| panic!("{refs}"))["message"].as_str()
+    };
+    let unresolved = told("unresolved_uses").unwrap();
+    assert!(unresolved.starts_with("1 lines"), "{unresolved}");
+    assert!(unresolved.contains("src/unknown.rs:2"), "{unresolved}");
+    let cut = told("uses_not_searched").unwrap();
+    assert!(cut.starts_with("2 more places"), "{cut}");
+}
+
 /// `target` in one file, and `count` uses of it in the one function of another file.
 fn used(count: usize) -> Fake {
     let text = "fn target() {}\n";

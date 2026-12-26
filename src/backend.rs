@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use lspctl::{DocumentEvidence, Evidence, QueryResult, ServerStatus, SourcePosition};
@@ -26,9 +25,6 @@ const PARTLY_LOADED_CHARACTERS: usize = 200;
 
 /// Kept back from the time limit when waiting for the index, for the answer itself.
 const RESERVE: Duration = Duration::from_secs(1);
-
-/// How many questions are asked at a time where there are many.
-const WORKERS: usize = 8;
 
 pub struct Session {
     backend: lspctl::Backend,
@@ -498,41 +494,46 @@ impl Session {
         })
     }
 
-    /// Where the server says that what stands at each place is defined, in the order of the places; shorter when `time` is over, or half
-    /// of the time that is left, because the command has more to ask. For many small questions after one of `query`, which
-    /// has waited for the index.
-    pub fn definitions(&mut self, places: &[(&str, SourcePosition)], time: Duration) -> Vec<Value> {
-        let next = AtomicUsize::new(0);
+    /// Where the server says that what stands at each place is defined, in the order of the places; `Null` where it says
+    /// nothing or refuses, and `None` where that is not known: half of the time that was left was over, which keeps the
+    /// rest for what the command has more to ask, or the question failed otherwise. For many small questions after one of
+    /// `query`, which has waited for the index.
+    pub fn definitions(&mut self, places: &[(&str, SourcePosition)]) -> Vec<Option<Value>> {
         let now = Instant::now();
-        let until = now + time.min(self.deadline.saturating_duration_since(now) / 2);
-        let backend = &self.backend;
-        let ask = || {
-            let mut found = Vec::new();
-            while Instant::now() < until {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some((file, at)) = places.get(index) else {
-                    break;
-                };
-                let mut answer = backend.definition(Path::new(file), *at);
-                while is_transient(&answer) && Instant::now() + POLL < until {
-                    std::thread::sleep(POLL);
-                    answer = backend.definition(Path::new(file), *at);
+        let until = now + self.deadline.saturating_duration_since(now) / 2;
+        let mut found = vec![None; places.len()];
+        let mut waiting: Vec<usize> = (0..places.len()).rev().collect();
+        while !waiting.is_empty() && Instant::now() < until {
+            let batch = waiting.split_off(waiting.len().saturating_sub(lspctl::MAX_PLACES));
+            let asked = batch.iter().map(|index| {
+                let (file, at) = places[*index];
+                (Path::new(file), at)
+            });
+            self.timings.backend_calls += 1;
+            let asked: Vec<_> = asked.collect();
+            let time = until.saturating_duration_since(Instant::now());
+            let before = waiting.len();
+            match self.backend.definitions(&asked, time) {
+                Ok(answers) => {
+                    for (index, answer) in batch.into_iter().zip(answers) {
+                        match answer {
+                            Ok(answer) => found[index] = Some(answer),
+                            Err(failure) if failure.code == "server_error" => {
+                                found[index] = Some(Value::Null);
+                            }
+                            failed if is_transient(&failed) => waiting.push(index),
+                            Err(_) => {}
+                        }
+                    }
                 }
-                found.push((index, answer.map_or(Value::Null, |answer| answer.result)));
+                failed if is_transient(&failed) => waiting.extend(batch),
+                Err(_) => {}
             }
-            found
-        };
-        let mut found: Vec<(usize, Value)> = std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..WORKERS).map(|_| scope.spawn(ask)).collect();
-            let answers = workers.into_iter().filter_map(|worker| worker.join().ok());
-            answers.flatten().collect()
-        });
-        self.timings.backend_calls += found.len();
-        found.sort_unstable_by_key(|(index, _)| *index);
-        // Up to the first that is missing.
-        let in_order = found.into_iter().enumerate();
-        let in_order = in_order.take_while(|(index, (asked, _))| index == asked);
-        in_order.map(|(_, (_, found))| found).collect()
+            if waiting.len() > before {
+                std::thread::sleep(POLL);
+            }
+        }
+        found
     }
 
     /// Whether there is time for another question, with some kept back for the answer itself.
@@ -746,7 +747,7 @@ fn source_changed(message: String) -> Failure {
     }
 }
 
-fn is_transient(answer: &Result<QueryResult, lspctl::Failure>) -> bool {
+fn is_transient<T>(answer: &Result<T, lspctl::Failure>) -> bool {
     answer.as_ref().is_err_and(|failure| {
         matches!(
             failure.code.as_str(),

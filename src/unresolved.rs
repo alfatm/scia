@@ -5,7 +5,6 @@
 //! out of its list, or it would have to say so: the caller has to look.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use lspctl::SourcePosition;
 
@@ -14,10 +13,6 @@ use crate::navigation::{Spot, spots};
 use crate::output::Failure;
 use crate::rust_text::{Candidate, Used, candidates};
 
-/// How many places the server is asked about where it may know nothing. Each is a question of its own.
-const MAX_ASKED: usize = 2000;
-/// How long it is asked about the other places: it says nothing there only where the code does not compile.
-pub const PLAIN: Duration = Duration::from_secs(5);
 /// How many lines a warning shows.
 const SHOWN: usize = 20;
 
@@ -47,14 +42,12 @@ pub struct Listed<'a> {
 }
 
 impl Unresolved {
-    /// Of all places but the one that is asked about and the listed ones. The server is asked about plain code for that
-    /// long.
+    /// Of all places but the one that is asked about and the listed ones.
     pub fn of(
         session: &mut Session,
         used: &Used,
         itself: (&str, SourcePosition),
         listed: &Listed,
-        plain: Duration,
     ) -> Result<Self, Failure> {
         let mut unresolved = Self::default();
         let mut places = match candidates(session, used) {
@@ -74,12 +67,13 @@ impl Unresolved {
 
         // What the server leaves out: where it does not know the name, and where it does and has not listed it, as in a
         // file that belongs to two crates.
-        let mut ask = |wanted: &[usize], time| -> Result<(Vec<usize>, usize), Failure> {
+        let mut ask = |wanted: &[usize]| -> Result<(Vec<usize>, usize), Failure> {
             let at: Vec<_> = wanted.iter().map(|index| places[*index].at()).collect();
-            let answers = session.definitions(&at, time);
-            let left = wanted.len() - answers.len();
+            let answers = session.definitions(&at);
+            let left = answers.iter().filter(|answer| answer.is_none()).count();
             let mut out = Vec::new();
-            for (index, answer) in wanted.iter().zip(answers) {
+            let answers = answers.into_iter().zip(wanted);
+            for (answer, index) in answers.filter_map(|(answer, index)| Some((answer?, index))) {
                 let found = spots(session, &answer)?;
                 let place = &places[*index];
                 let on_line = is_listed.range((&*place.file, place.line, 0)..).next();
@@ -105,9 +99,7 @@ impl Unresolved {
         }
         let (doubtful, rest): (Vec<usize>, Vec<usize>) =
             (0..places.len()).partition(|index| first.contains(index) || places[*index].doubtful);
-        let some = &doubtful[..doubtful.len().min(MAX_ASKED)];
-        let (mut out, mut left) = ask(some, Duration::MAX)?;
-        left += doubtful.len() - some.len();
+        let (mut out, mut left) = ask(&doubtful)?;
 
         let not_loaded = out.iter().filter(|index| first.contains(index));
         let not_loaded: BTreeSet<&str> = not_loaded
@@ -116,17 +108,16 @@ impl Unresolved {
         let (doubtful, rest): (Vec<usize>, Vec<usize>) = rest
             .into_iter()
             .partition(|index| not_loaded.contains(&*places[*index].file));
-        let some = &doubtful[..doubtful.len().min(MAX_ASKED)];
-        let (more, unasked) = ask(some, Duration::MAX)?;
+        let (more, unasked) = ask(&doubtful)?;
         out.extend(more);
-        left += unasked + doubtful.len() - some.len();
+        left += unasked;
         if left > 0 {
             unresolved.cut = Some(format!(
                 "{left} more places that hold the name were not looked into; `rg -w {}` finds them",
                 used.name
             ));
         }
-        let (more, left) = ask(&rest, plain)?;
+        let (more, left) = ask(&rest)?;
         out.extend(more);
         unresolved.plain = left;
         out.sort_unstable();

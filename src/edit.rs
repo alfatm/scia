@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
 
 use lspctl::{Evidence, ExpectedTarget, SourcePosition};
 use serde_json::{Value, json};
@@ -388,7 +387,7 @@ fn rename(
     let references = occurrence.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, true, MAX_REFERENCES)
     })?;
-    let unresolved = occurrence.unresolved(session, &references, Duration::MAX)?;
+    let unresolved = occurrence.unresolved(session, &references)?;
     if let Some(unsearched) = &references.unsearched {
         return Err(incomplete(unsearched));
     }

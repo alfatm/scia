@@ -15,7 +15,6 @@ use crate::output::{Completeness, Exit, Failure};
 use crate::projects::{PROJECTS_NOT_SEARCHED, is_rust, named};
 use crate::resolve::MAX_FILES;
 use crate::symbols::SymbolKind;
-use crate::unresolved::PLAIN;
 
 /// Each is a round trip, and a server may take long over one.
 const MAX_QUESTIONS: usize = 100;
@@ -158,7 +157,7 @@ impl Calls {
             let listed = target.ask_everywhere(session, |backend, file, at| {
                 backend.references(file, at, false, PAGE)
             })?;
-            let unresolved = target.unresolved(session, &listed, PLAIN)?;
+            let unresolved = target.unresolved(session, &listed)?;
             unresolved.warn(session, target.name());
         }
         let direction = if self.outgoing {

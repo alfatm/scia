@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `8898745c93562f9b18548b816b02784842285e32` (lspctl 0.1.5, as a library).
+Pinned revision: `bd5ed07a15f0085f64eb204fa98087080391a75b` (lspctl 0.1.5, as a library).
 
 ## Relied on, not checked
 
@@ -183,7 +183,8 @@ could also start an Owner, so `scia doctor` finds this problem with `--start` on
 | `delete` asks for the references with the declaration, and refuses when that is not among them | for code behind an inactive `cfg`, or in a file no module names, the server's list is as empty as for unused code |
 | `delete` does not look for the uses again at the apply | a preview holds only the files it changes, so nothing in it could notice a use written into another file since. The build does |
 | `refs`, `inspect` and `calls` show such lines beside the list, not in it | nobody knows whether such a line is a use: in the list it could be false, and left out it makes "0 references" false. Eight planted uses of six methods were missed in silence before |
-| The server is asked about each place of the name that is not listed. First come those in macros, examples and files with a `cfg`, one in each file, and all in files it has not loaded: at most 2000 of a kind, and at most half of the time that is left. The others get 5 seconds, in a `rename` the same half; what is left of them is told and stops nothing | the cost is seconds for a common name in a large workspace. Asking one question for each file saves up to two thirds of that and misses uses in code that does not compile, as in the middle of an edit |
+| The server is asked about each place of the name that is not listed. First come those in macros, examples and files with a `cfg`, one in each file, and all in files it has not loaded, then the others. Each of these rounds gets at most half of the time that is left. Places without an answer by then are counted in the answer; those in plain code stop no `rename` | the server answers some 2000 places a second once it has inferred the types, so the limit cuts only the first question about a common name in a large workspace, or a very short `--timeout`. Asking one question for each file misses uses in code that does not compile, as in the middle of an edit |
+| These places are asked about 64 at once (`definitions` of lspctl) | lspctl reads and hashes every open file, up to 128, before and after each query, which made one of these questions take 8 ms and a common name 12 seconds. The check stays, once for each 64 |
 | The text only sorts out what cannot be a use: for a method, a word without a dot or a path before it, and one behind the name of another type; in a macro any word may become one | it need not know what is switched off or what a macro makes, because the server is asked. Not found: names in strings, names that a macro puts together, code a build script writes, files that are not `.rs`, and a name that another platform gives another meaning (`#[cfg(windows)] use win as sys`). So the skill asks for `rg -w` before a deletion or a changed name |
 | `rename` refuses (`still_mentioned`) for lines the server does not know too, and when not all could be asked about | as for files it does not look into: a wrong rename is worse than one more step |
 | `rename` asks for the references first, then `prepareRename` | only the former waits for the index, without which the server refuses every rename |

@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
 
 use lspctl::{DiagnosticState, Evidence, QueryResult, SourcePosition};
 use serde_json::{Value, json};
@@ -19,7 +18,7 @@ use crate::resolve::{MAX_FILES, Target, inside, resolve_to_read};
 use crate::rust_text::Used;
 use crate::symbols::{Precision, Symbol, SymbolKind, own_type};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
-use crate::unresolved::{Listed, PLAIN, Unresolved};
+use crate::unresolved::{Listed, Unresolved};
 
 /// The backend's own largest page.
 pub const PAGE: usize = 1000;
@@ -135,12 +134,11 @@ impl Occurrence {
         Ok(everywhere)
     }
 
-    /// The lines that may use it and are not listed. The server is asked about plain code for that long.
+    /// The lines that may use it and are not listed.
     pub fn unresolved(
         &self,
         session: &mut Session,
         listed: &Everywhere,
-        plain: Duration,
     ) -> Result<Unresolved, Failure> {
         let used = Used {
             name: self.name(),
@@ -170,7 +168,7 @@ impl Occurrence {
             defined,
         };
         let itself = (self.file.file.as_str(), self.at);
-        Unresolved::of(session, &used, itself, &listed, plain)
+        Unresolved::of(session, &used, itself, &listed)
     }
 
     /// Whether the server knows nothing of what stands here: then it does not list the definition among the references.
@@ -680,7 +678,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     let everywhere = place.ask_everywhere(session, |backend, file, at| {
         backend.references(file, at, options.declaration, PAGE)
     })?;
-    let unresolved = place.unresolved(session, &everywhere, PLAIN)?;
+    let unresolved = place.unresolved(session, &everywhere)?;
     let whole_page = everywhere.whole_page();
     let Everywhere {
         answer,

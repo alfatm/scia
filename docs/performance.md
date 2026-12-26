@@ -37,7 +37,7 @@ run in turn, each first in every other pair, against one Owner and one language 
 | Peak memory of scia, small answer: at most 24 MiB | 8.4 to 10.7 MiB for `find`, `read` and `refs` | met |
 | Peak memory of scia, bounded `inspect`: at most 64 MiB | 8.9 to 10.7 MiB with 20 references, 19 MiB with 1000 | met |
 | `outline`: at most 1 backend call | 1 | met |
-| `refs`: at most 1 call, and 1 for each file needed, resolution apart | with `--file`: 1 to resolve and 1 for the references; `--group-by symbol` adds 1 for each of the 2 files | met but for Rust, where each place that holds the name and is not listed costs 1 more: see [below](#the-uses-the-server-leaves-out) |
+| `refs`: at most 1 call, and 1 for each file needed, resolution apart | with `--file`: 1 to resolve and 1 for the references; `--group-by symbol` adds 1 for each of the 2 files | met but for Rust, where each 64 places that hold the name and are not listed cost 1 more: see [below](#the-uses-the-server-leaves-out) |
 | Language server restarts in a warm run | 0: the same Owner generation and server process before and after | met |
 | Owners for one workspace, after 1, 4 and 8 clients | 1 Owner, 1 language server | met |
 
@@ -72,19 +72,23 @@ has profiled the rest, so a further growth would start from an unknown place.
 ### The uses the server leaves out
 
 What `refs` costs when it asks about each place that is not in the server's list. One run on the rust-analyzer workspace,
-warm, with a load average of 50 to 115 on 48 threads, so the seconds are an upper bound.
+warm, with a load average of 10 on 48 threads.
 
 | Name | Uses listed | Lines shown beside them | Calls | Time |
 |---|---|---|---|---|
-| a method of the planted type `Gauge`, rare name (`reset`, `percent`, `merge`, `advance`) | 0, 0, 0, 3 | 1, 1, 2, 5 | 5 to 24 | 0.1 to 0.3 s |
-| `Gauge/finish`, a common name | 0 | 10 | 618 | 7.5 s |
-| `Module/parent` | 15 | 4 | 946 | 7.4 s |
-| `Module/krate` | 147 | 2 | 492 | 5.1 s |
-| `Function/name`, the most common one tried | 40 | 39 | 1352 | 12.9 s, and some places were left out |
+| a method of the planted type `Gauge`, rare name (`reset`, `percent`, `merge`, `advance`) | 0, 0, 0, 3 | 1, 1, 2, 5 | 5 or 6 | 0.1 to 0.2 s |
+| `Gauge/finish`, a common name | 0 | 10 | 15 | 0.8 s |
+| `Module/parent` | 15 | 4 | 18 | 0.4 to 0.5 s |
+| `Module/krate` | 147 | 2 | 12 | 0.3 to 0.4 s |
+| `Function/name`, the most common one tried | 40 | 39 | 30 | 0.7 s |
 
-The questions are answered one after another, about 8 ms each. Before this, the answer for `finish`, `reset` and `percent`
-was "0 references" in a fraction of a second, and it was wrong. **The owner put right answers before cost on
-2026-12-25.**
+- **The first question about a name in a new server takes longer**, up to 14 s here (`Gauge/new`): rust-analyzer then
+  infers the types of every file that holds the name, and keeps them.
+- One call asks about 64 places. With a call for each place the same names took 2.6 to 16 s, and some places of
+  `Function/name` were left out: the Owner reads and hashes every open file before and after each call, which is 8 ms.
+
+Before this check, the answer for `finish`, `reset` and `percent` was "0 references" in a fraction of a second, and it was
+wrong. **The owner put right answers before cost on 2026-12-25.**
 
 ## Where the time goes
 
