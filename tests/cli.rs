@@ -2923,8 +2923,14 @@ fn doctor_without_configuration_gives_the_text_to_write() {
     std::fs::remove_file(&config).unwrap();
     let before = fixture.digests();
     // "no symbols" would be an answer, and nobody was asked.
-    for arguments in [["find", "create"], ["read", "OrderService/create"]] {
-        let refused = fixture.scia(&arguments).refused(4, "backend_unavailable");
+    let asked = [
+        &["find", "create"][..],
+        &["read", "OrderService/create"],
+        &["outline", "src/service.rs"],
+        &["diagnostics", "--all"],
+    ];
+    for arguments in asked {
+        let refused = fixture.scia(arguments).refused(4, "backend_unavailable");
         assert!(refused["message"].as_str().unwrap().contains("scia doctor"));
     }
     let doctor = fixture.doctor(&["--start"]);
@@ -3265,8 +3271,9 @@ fn a_symlink_out_of_the_project_is_not_followed() {
 #[test]
 fn an_mcp_client_reads_renames_and_writes() {
     let fixture = Fixture::cold();
+    // Where the client was opened. The files are those of the root all the same.
     let mut scia = fixture
-        .command(&fixture.workspace(), &["mcp"])
+        .command(&fixture.workspace().join("src"), &["mcp"])
         .spawn()
         .unwrap();
     let mut requests = scia.stdin.take().unwrap();
@@ -3302,6 +3309,16 @@ fn an_mcp_client_reads_renames_and_writes() {
     let (refs, failed) = call("refs", json!({"symbol": symbol}));
     assert_eq!(failed, false, "{refs}");
     assert!(refs.contains("orders.create()"), "{refs}");
+    let elsewhere =
+        json!({"symbol": symbol, "file": "src/service.rs", "workspace": fixture.workspace()});
+    for given in [
+        json!({"symbol": symbol, "file": "src/service.rs"}),
+        elsewhere,
+    ] {
+        let (read, failed) = call("read", given);
+        assert_eq!(failed, false, "{read}");
+        assert!(read.contains("self.created"), "{read}");
+    }
     let (missing, failed) = call("read", json!({"symbol": "NoSuchThing"}));
     assert_eq!(failed, true, "{missing}");
     assert!(missing.contains("symbol_not_found"), "{missing}");

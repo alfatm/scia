@@ -55,7 +55,7 @@ refused with `capability_unavailable`, or marked `unsupported` as a part of `ins
 | OpenCode | tested the same way, one run |
 | T3 Code | tested with an agent in a worktree of its own; it needs no change |
 | Pi and other clients | no skill target; the command line is the same |
-| MCP, protocol 2024-11-05, 2025-06-18 and 2025-11-25 | OpenCode 2.4.1 and Claude Code connect to `scia mcp` and start it in the directory of the project; no agent has worked through it yet. Revision 2026-07-28 only by its fall back to `initialize`. A cancelled call runs on to its time limit |
+| MCP, protocol 2024-11-05, 2025-06-18 and 2025-11-25 | OpenCode 2.4.1 and Claude Code connect to `scia mcp` and start it in the directory of the project; no agent has worked through it yet. Revision 2026-07-28 only by its fall back to `initialize`. A cancelled call runs on: `apply` to its end, the others to their time limit |
 
 ## Serena
 

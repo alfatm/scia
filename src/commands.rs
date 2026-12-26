@@ -11,6 +11,7 @@ use crate::cli::{Cli, Command, McpCommand, SkillCommand, SymbolArgs};
 use crate::inspect::inspect;
 use crate::navigation::{self, Occurrence, Refs, Scope};
 use crate::output::{Completeness, Exit, Failure, Format, Meta, Report, SCHEMA_VERSION, Success};
+use crate::projects::no_server;
 use crate::resolve::{
     MAX_FILES, Search, Target, parse_selector, range_unknown, resolve_to_read, search_workspace,
 };
@@ -80,7 +81,12 @@ pub fn run(cli: &Cli) -> Report {
 pub fn in_one_workspace(cli: &Cli, workspace: &mut Option<String>) -> Answer {
     let mut session = Session::open(&cli.options, cli.time_limit())?;
     *workspace = Some(session.workspace().to_owned());
-    answer(&mut session, &cli.command, cli.options.format)
+    let answer = answer(&mut session, &cli.command, cli.options.format);
+    answer.map_err(|failure| {
+        let blocked = failure.code == "backend_blocked";
+        let configured = !blocked || session.routes().map_or(true, |routes| routes.has_servers());
+        if configured { failure } else { no_server() }
+    })
 }
 
 fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {

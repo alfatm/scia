@@ -56,6 +56,10 @@ impl Routes {
         }
     }
 
+    pub fn has_servers(&self) -> bool {
+        self.default.is_some() || !self.extensions.is_empty()
+    }
+
     /// Whether the server answers for Rust files alone. Such a one loads the workspace by itself, and it need not be
     /// started to know.
     pub fn is_only_rust(&self, server: &str) -> bool {
@@ -86,19 +90,19 @@ pub struct Servers {
     pub failed: Option<String>,
 }
 
+/// "no symbols" would be an answer, and nobody can be asked.
+pub fn no_server() -> Failure {
+    let message = "no language server is configured; `scia doctor` tells what to write, and where";
+    Failure::new("backend_unavailable", Exit::Unavailable, message)
+}
+
 /// The servers that may know a symbol called `name`, or with `exact: false` one whose name holds it.
 pub fn servers_for(session: &mut Session, name: &str, exact: bool) -> Result<Servers, Failure> {
     let routes = session.routes()?;
     let only = session.chosen_server().map(str::to_owned);
     let first = only.clone().or_else(|| routes.default.clone());
-    if first.is_none() && routes.extensions.is_empty() {
-        let message =
-            "no language server is configured; `scia doctor` tells what to write, and where";
-        return Err(Failure::new(
-            "backend_unavailable",
-            Exit::Unavailable,
-            message,
-        ));
+    if first.is_none() && !routes.has_servers() {
+        return Err(no_server());
     }
     let mut others = routes.extensions.iter().map(|(_, server)| server);
     let several = only.is_none() && others.any(|server| Some(server) != first.as_ref());

@@ -14,7 +14,9 @@ use std::sync::Mutex;
 
 use serde_json::{Map, Value, json};
 
-use crate::backend::{text_of, workspace_root};
+use crate::backend::{
+    canonical_root, current_directory, enclosing_workspace, text_of, workspace_root,
+};
 use crate::cli::{Client, GlobalOptions};
 use crate::output::{Exit, Failure, Meta};
 use crate::schema;
@@ -89,6 +91,7 @@ enum Place {
     Option(String),
     Flag(String),
     StandardInput,
+    Workspace,
 }
 
 /// A command line that a call stands for.
@@ -96,6 +99,7 @@ enum Place {
 struct Line {
     arguments: Vec<String>,
     input: Option<String>,
+    workspace: Option<String>,
 }
 
 impl Tool {
@@ -121,6 +125,10 @@ impl Tool {
             let names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
             description.push_str(". Needs one of: ");
             description.push_str(&names.join(", "));
+        }
+        let limit = parameters.iter_mut().find(|one| one.name == "timeout");
+        if let Some(limit) = limit.filter(|_| effect == Effect::Writes) {
+            limit.schema["description"] = json!("Of `diagnostics`; the writing itself has none");
         }
         Self {
             command: name,
@@ -187,7 +195,7 @@ impl Tool {
         let mut arguments: Vec<String> = self.command.split(' ').map(str::to_owned).collect();
         arguments.push("--format=compact".to_owned());
         let mut positional = Vec::new();
-        let mut input = None;
+        let (mut input, mut workspace) = (None, None);
         for parameter in &self.parameters {
             let value = given.get(&parameter.name).filter(|value| !value.is_null());
             let Some(value) = value else {
@@ -198,6 +206,9 @@ impl Tool {
             };
             let text = match value {
                 Value::String(text) => text.clone(),
+                Value::Array(_) | Value::Object(_) => {
+                    return Err(format!("{:?} takes one plain value", parameter.name));
+                }
                 value => value.to_string(),
             };
             match &parameter.place {
@@ -213,13 +224,18 @@ impl Tool {
                     arguments.push("--stdin".to_owned());
                     input = Some(text);
                 }
+                Place::Workspace => workspace = Some(text),
             }
         }
         if !positional.is_empty() {
             arguments.push("--".to_owned());
             arguments.append(&mut positional);
         }
-        Ok(Line { arguments, input })
+        Ok(Line {
+            arguments,
+            input,
+            workspace,
+        })
     }
 }
 
@@ -231,7 +247,16 @@ fn parameters(argument: &clap::Arg) -> Vec<Parameter> {
     let help = match id {
         "server" => "Language server to ask, by its configured name".to_owned(),
         "timeout" => "Such as 2m".to_owned(),
-        "max_output_bytes" => "Largest answer [default: 16384]".to_owned(),
+        "max_output_bytes" => "Largest answer, at least 1024 [default: 16384]".to_owned(),
+        "position" => format!(
+            "{}, as LINE:COLUMN such as 20:12, with `file`",
+            help.unwrap_or_default()
+        ),
+        "end" => format!("{}; as LINE:COLUMN", help.unwrap_or_default()),
+        "file" | "scope" => format!(
+            "{}, relative to the root of the project",
+            help.unwrap_or_default()
+        ),
         _ => help.unwrap_or_default(),
     };
     let text = |name: &str, place, required, description: &str| Parameter {
@@ -256,7 +281,7 @@ fn parameters(argument: &clap::Arg) -> Vec<Parameter> {
         }
         "workspace" => {
             let about = "Absolute path of another worktree or project";
-            return vec![text(id, Place::Option(id.to_owned()), false, about)];
+            return vec![text(id, Place::Workspace, false, about)];
         }
         _ => {}
     }
@@ -292,7 +317,7 @@ fn parameters(argument: &clap::Arg) -> Vec<Parameter> {
 
 /// Answers the requests on standard input, one on each line, until it is closed. Calls run at the same time.
 ///
-/// A cancelled call runs on to its time limit: one that writes must not be stopped, and the others end by themselves.
+/// A cancelled call runs on: one that writes must not be stopped, and the others end by their time limit.
 pub fn serve() -> std::io::Result<()> {
     // Now, because later another version may stand there under a name that no longer leads to it.
     let executable = std::env::current_exe()?;
@@ -334,7 +359,7 @@ pub fn serve() -> std::io::Result<()> {
 fn answer(
     request: &Value,
     tools: &[Tool],
-    run: impl Fn(&Line) -> std::io::Result<Output>,
+    run: impl Fn(&Line) -> Result<Option<Output>, String>,
 ) -> Option<Value> {
     let id = request.get("id")?;
     let Some(method) = request["method"].as_str() else {
@@ -367,7 +392,11 @@ fn answer(
                 ));
             };
             let none = Map::new();
-            let given = request["params"]["arguments"].as_object().unwrap_or(&none);
+            let given = match &request["params"]["arguments"] {
+                Value::Null => &none,
+                Value::Object(given) => given,
+                _ => return Some(refusal(id, INVALID_PARAMS, "`arguments` is an object")),
+            };
             called(tool, given, run)
         }
         _ => {
@@ -386,42 +415,61 @@ fn refusal(id: &Value, code: i32, message: &str) -> Value {
 fn called(
     tool: &Tool,
     given: &Map<String, Value>,
-    run: impl Fn(&Line) -> std::io::Result<Output>,
+    run: impl Fn(&Line) -> Result<Option<Output>, String>,
 ) -> Value {
-    let ran = tool.line(given).and_then(|line| {
-        run(&line).map_err(|error| {
-            let written = if tool.effect == Effect::Writes {
-                "; files may have been written: do not repeat it, ask recovery_status"
-            } else {
-                ""
-            };
-            format!("cannot run scia: {error}{written}")
-        })
-    });
+    let ran = tool.line(given).and_then(|line| run(&line));
     let (text, failed) = match ran {
-        Ok(output) => {
+        Ok(Some(output)) if output.status.code().is_some() => {
             // The refusal of a command line, and an answer that was lost, are on standard error.
             let text = [output.stdout, output.stderr].concat();
             let text = String::from_utf8_lossy(&text).into_owned();
             (text, !output.status.success())
         }
+        Ok(_) => (interrupted(tool.effect).to_owned(), true),
         Err(message) => (format!("error {message}"), true),
     };
     json!({"content": [{"type": "text", "text": text}], "isError": failed})
 }
 
-fn run(executable: &Path, line: &Line) -> std::io::Result<Output> {
-    let mut child = Command::new(executable)
-        .args(&line.arguments)
+/// Of a command that has started and was stopped from outside.
+fn interrupted(effect: Effect) -> &'static str {
+    match effect {
+        Effect::Writes => {
+            "error apply_outcome_unknown: scia was stopped, and files may have been written: do not repeat it, call \
+             recovery_status"
+        }
+        Effect::Reads | Effect::Previews => "error: scia was stopped before it answered; try again",
+    }
+}
+
+/// `None` when the command has started and nothing is known of its end.
+fn run(executable: &Path, line: &Line) -> Result<Option<Output>, String> {
+    let root = match &line.workspace {
+        Some(given) => Some(canonical_root(Path::new(given)).map_err(|failure| failure.message)?),
+        None => current_directory()
+            .ok()
+            .and_then(|directory| enclosing_workspace(&directory)),
+    };
+    let mut command = Command::new(executable);
+    if let Some(root) = &root {
+        // In the root, wherever the client has started: answers name files from there, and are given back.
+        command.current_dir(root).arg("--workspace=.");
+    }
+    command.args(&line.arguments);
+    #[cfg(unix)]
+    // A client that ends sends a signal to the whole group, which must not stop an apply in the middle.
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .spawn()
+        .map_err(|error| format!("cannot run scia: {error}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         // A command that refuses its other arguments does not read the text.
         let _ = stdin.write_all(line.input.as_deref().unwrap_or_default().as_bytes());
     }
-    child.wait_with_output()
+    Ok(child.wait_with_output().ok())
 }
 
 /// Lets the client itself write its configuration, whose place and form are its own.
@@ -436,7 +484,7 @@ pub fn install(
             "claude",
             "claude",
             &["--scope", "project"],
-            "start a new session and let it use the server: Claude Code asks once for one of a project",
+            "commit .mcp.json, or another worktree does not have it (`--user` needs no commit); start a new session and let it use the server, for which Claude Code asks once",
         ),
         (Client::Claude, true) => (
             "claude",
@@ -444,7 +492,12 @@ pub fn install(
             &["--scope", "user"],
             "start a new session",
         ),
-        (Client::Opencode, false) => ("opencode", "opencode", &[], "start a new session"),
+        (Client::Opencode, false) => (
+            "opencode",
+            "opencode",
+            &[],
+            "commit the file it names, or another worktree does not have it (`--user` needs no commit); start a new session",
+        ),
         (Client::Opencode, true) => ("opencode", "opencode", &["--global"], "start a new session"),
     };
     let directory: PathBuf = if user {
@@ -569,6 +622,7 @@ mod tests {
         let expected = Line {
             arguments: words.map(str::to_owned).to_vec(),
             input: None,
+            workspace: None,
         };
         assert_eq!(rename, Ok(expected));
         let replace = line("replace", &json!({"symbol": "a", "text": "fn a() {}"}));
@@ -585,6 +639,10 @@ mod tests {
         let missing = line("replace", &json!({"symbol": "a"})).unwrap_err();
         assert!(missing.contains("\"text\""), "{missing}");
         assert!(line("refs", &json!({"symbol": "a", "count": "yes"})).is_err());
+        assert!(line("find", &json!({"pattern": ["a"]})).is_err());
+        let call =
+            json!({"id": 1, "method": "tools/call", "params": {"name": "find", "arguments": "a"}});
+        assert_eq!(asked(&call).unwrap()["error"]["code"], -32602);
     }
 
     #[test]
@@ -609,5 +667,26 @@ mod tests {
         assert_eq!(code(json!({"id": 1})), -32600);
         let call = json!({"id": 1, "method": "tools/call", "params": {"name": "version"}});
         assert_eq!(code(call), -32602);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_apply_that_was_stopped_is_not_told_as_failed() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let stopped = |tool: &str| {
+            let killed = Output {
+                status: std::process::ExitStatus::from_raw(9),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            };
+            let params = json!({"name": tool, "arguments": {"id": "prv_0"}});
+            let request = json!({"id": 1, "method": "tools/call", "params": params});
+            let answer = answer(&request, &Tool::all(), |_| Ok(Some(killed.clone()))).unwrap();
+            assert_eq!(answer["result"]["isError"], true);
+            answer["result"]["content"][0]["text"].to_string()
+        };
+        assert!(stopped("apply").contains("may have been written"));
+        assert!(stopped("preview_show").contains("try again"));
     }
 }

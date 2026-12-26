@@ -799,7 +799,7 @@ pub fn current_directory() -> Result<PathBuf, Failure> {
 }
 
 /// `.git` is a directory in a repository and a file in a git worktree; either way the root is the directory holding it.
-fn enclosing_workspace(start: &Path) -> Option<PathBuf> {
+pub fn enclosing_workspace(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|directory| directory.join(".git").exists())

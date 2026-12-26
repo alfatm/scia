@@ -13,8 +13,8 @@ for text, and an ordinary edit for a few characters.
   `doctor` with `start: true` and do what it says.
 - In another worktree than the one you were started in, give its absolute path as `workspace` to every call.
 - An answer may name a command line: `scia preview show` is the tool `preview_show`, and `--group-by symbol` its parameter
-  `group_by`.
-- `only the first N listed`: the answer reached its size limit; a larger `max_output_bytes`, such as 60000, or `limit` gives
+  `group_by`. `scia backend …` and other commands that are no tool belong in a shell; without one, ask the user to run them.
+- `only the first N listed`: the answer reached its size limit; a larger `max_output_bytes`, such as 45000, or `limit` gives
   more.
 - The first lines, those with `!`, show what a list or count lacks, such as the lines where the server does not know what
   the name is: inactive `cfg` and features, macro bodies, `quote!`, doctests. Read each: it may be a use.
