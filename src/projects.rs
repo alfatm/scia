@@ -14,6 +14,7 @@ use std::time::Duration;
 use crate::backend::{Session, SourceFile};
 use crate::mentions::mentions;
 use crate::output::{Exit, Failure};
+use crate::tsserver::{Loaded, understands};
 
 /// How many files are shown to one server before a question.
 const MAX_SHOWN: usize = 20;
@@ -243,7 +244,7 @@ const DEFINING: [&str; 26] = [
 
 /// Whether a script or component may define the name, and does not merely use it. Wrong only for a name that is given to
 /// a part of another one, `const { part: name }`.
-fn may_define(text: &str, name: &str, exact: bool) -> bool {
+pub fn may_define(text: &str, name: &str, exact: bool) -> bool {
     let in_word = |character: char| character.is_alphanumeric() || "_$".contains(character);
     let (text, name) = if exact {
         (text.to_owned(), name.to_owned())
@@ -346,6 +347,8 @@ pub fn show_any(session: &mut Session) -> Result<(), Failure> {
 pub struct Uses {
     /// `None` when the server needs to be shown nothing, as rust-analyzer.
     server: Option<(String, lspctl::Backend)>,
+    /// Components that it has read and understood.
+    read: Vec<String>,
     /// Files of the server that it was not shown.
     unshown: Vec<String>,
     /// Files that other servers answer for, or none.
@@ -356,10 +359,17 @@ pub struct Uses {
     names: Vec<String>,
 }
 
-/// Shows the server of `file` the projects that may use what is called `name` in it.
-pub fn show_uses(session: &mut Session, file: &SourceFile, name: &str) -> Result<Uses, Failure> {
+/// Shows the server of `file` the projects that may use what is called `name` in it. With `trust` what it reads by itself
+/// need not be shown.
+pub fn show_uses(
+    session: &mut Session,
+    file: &SourceFile,
+    name: &str,
+    trust: bool,
+) -> Result<Uses, Failure> {
     let mut uses = Uses {
         server: None,
+        read: Vec::new(),
         unshown: Vec::new(),
         others: Vec::new(),
         elsewhere: Vec::new(),
@@ -403,7 +413,9 @@ pub fn show_uses(session: &mut Session, file: &SourceFile, name: &str) -> Result
         }
     }
     let key = Some(server.clone());
-    let mut projects = by_project(session.root(), holding.remove(&key).unwrap_or_default());
+    let own = holding.remove(&key).unwrap_or_default();
+    let mut sources: BTreeSet<String> = own.iter().cloned().collect();
+    let mut projects = by_project(session.root(), own);
     uses.others = holding.into_values().flatten().collect();
     let others = by_project(session.root(), uses.others.clone());
     let missing = |projects: &BTreeMap<_, _>| others.keys().any(|key| !projects.contains_key(key));
@@ -419,7 +431,32 @@ pub fn show_uses(session: &mut Session, file: &SourceFile, name: &str) -> Result
         }
     }
     let backend = session.backend_of(&server)?;
-    uses.unshown = show(session, &backend, one_of_each_first(projects), MAX_SHOWN);
+    sources.extend(uses.others.iter().cloned());
+    let mut loaded = Loaded::new(file, name, sources);
+    if trust {
+        loaded.add_project_of(session, &backend, &file.file);
+    }
+    let mut shown = 0;
+    for file in one_of_each_first(projects) {
+        let time = session.has_time();
+        let read = time && loaded.has_read(session, &backend, &file);
+        let show = time && !read && shown < MAX_SHOWN && session.show(&backend, &file);
+        if show {
+            shown += 1;
+            if trust {
+                loaded.add_project_of(session, &backend, &file);
+            }
+        } else if !read {
+            uses.unshown.push(file);
+        }
+    }
+    let components = std::mem::take(&mut uses.others).into_iter();
+    let (read, others): (Vec<_>, Vec<_>) = components.partition(|file| {
+        let time = has_extension(file, &["svelte"]) && session.has_time();
+        time && loaded.has_read(session, &backend, file) && understands(session, &backend, file)
+    });
+    uses.read = read;
+    uses.others = others;
     uses.server = Some((server, backend));
     Ok(uses)
 }
@@ -484,6 +521,14 @@ impl Uses {
                 named(&unread)
             );
             session.warn("other_languages", message);
+        }
+        let read = unknown(&self.read);
+        if !read.is_empty() {
+            let message = format!(
+                "{name} also stands in {}, which {server} has read, and it ties none of these to the symbol. It cannot do so for a use through `any`, an import that does not resolve, a built copy, the name in a string or as an event, or another type of the same shape: if it may be used so, `rg -w {name}`",
+                named(&read)
+            );
+            session.warn("other_mentions", message);
         }
         let elsewhere = unknown(&self.elsewhere);
         if !elsewhere.is_empty() {
@@ -588,7 +633,7 @@ fn one_file_each(projects: BTreeMap<String, VecDeque<String>>) -> Vec<String> {
 }
 
 /// The nearest directory above the file that is a project; empty for the workspace itself.
-fn project_of(root: &Path, file: &str) -> String {
+pub fn project_of(root: &Path, file: &str) -> String {
     let parents = Path::new(file).ancestors().skip(1);
     let mut projects = parents.filter(|directory| {
         let directory = root.join(directory);

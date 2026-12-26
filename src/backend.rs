@@ -687,6 +687,14 @@ impl Session {
         Ok(answer)
     }
 
+    /// A question that is none about a symbol, and does not depend on the index. It must change nothing.
+    pub fn other(
+        &mut self,
+        call: &impl Fn() -> Result<QueryResult, lspctl::Failure>,
+    ) -> Result<QueryResult, Failure> {
+        self.call(&|_| call())
+    }
+
     /// Starts the server unless it runs, waits for its index, and gives what it declared it can do.
     pub fn start(&mut self) -> Result<Value, Failure> {
         // The first question of a cold server, because it can only be answered after the index was begun: right after

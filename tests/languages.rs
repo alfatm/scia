@@ -694,11 +694,125 @@ fn a_rename_names_the_components_the_server_does_not_read() {
 
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]
+fn what_the_server_reads_is_not_warned_of() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let create = ["refs", "UserService/create", "--file", SERVICE];
+    let other = "packages/ui/src/Other.svelte";
+    fixture.write(other, "<p>create</p>\n");
+    // More than are shown to the server, in a project that includes them.
+    for index in 0..120 {
+        let file = format!("packages/ui/src/other{index:03}.ts");
+        fixture.write(&file, "export const other = { create: 1 };\n");
+    }
+
+    let answer = fixture.scia(&create);
+    // `create` stands in the component as text, which is said and asks for nothing.
+    assert_eq!(warnings(&answer), ["other_mentions"], "{answer}");
+    let uses = [
+        format!("{TEST}:2"),
+        format!("{APP}:4"),
+        format!("{APP}:6"),
+        format!("{USE}:2"),
+    ];
+    assert_eq!(fixture.places(&create), uses);
+
+    // The server learns of a change by itself only later, and scia does not wait for that.
+    fixture.write(other, &fixture.text(APP));
+    let more = fixture.places(&create);
+    let new = more.iter().filter(|place| place.starts_with(other));
+    assert_eq!(new.count(), 2, "{more:?}");
+}
+
+/// Why the answer cannot be trusted with a component.
+fn told_of_others(answer: &Value) -> String {
+    let mut told = answer["meta"]["warnings"].as_array().unwrap().iter();
+    let told = told.find(|one| one["code"] == "other_languages");
+    told.map_or_else(String::new, |one| {
+        one["message"].as_str().unwrap().to_owned()
+    })
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_component_without_types_is_pointed_to() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let untyped = "packages/ui/src/Untyped.svelte";
+    let text = "<script>\n  let { service } = $props();\n  service.create(\"a\");\n</script>\n";
+    fixture.write(untyped, text);
+
+    let uses = fixture.scia(&["refs", "UserService/create", "--file", SERVICE]);
+
+    let told = told_of_others(&uses);
+    assert!(told.contains(untyped), "{uses}");
+}
+
+/// That the server reads a component does not mean that it knows the type of everything there, and a rename is written.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_rename_does_not_trust_what_the_server_makes_of_a_component() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let any = "packages/ui/src/Any.svelte";
+    let text = "<script lang=\"ts\">\n  let { service }: any = $props();\n  service.create(\"a\");\n</script>\n";
+    fixture.write(any, text);
+
+    let uses = fixture.scia(&["refs", "UserService/create", "--file", SERVICE]);
+    assert_eq!(warnings(&uses), ["other_mentions"], "{uses}");
+    let told = uses["meta"]["warnings"].to_string();
+    assert!(told.contains(any), "{uses}");
+    // Only the first files are named.
+    assert!(told.contains("`rg -w create`"), "{uses}");
+
+    let rename = ["rename", "UserService/create", "make", "--file", SERVICE];
+    let rename = fixture.scia(&rename);
+    let id = rename["result"]["previewId"].as_str().unwrap();
+    assert!(id.ends_with("-unchecked"), "{rename}");
+    let told = rename["meta"]["warnings"].to_string();
+    assert!(told.contains(&format!("{any}:3")), "{rename}");
+}
+
+/// The server takes the built declaration for another method.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn uses_of_a_built_copy_are_pointed_to() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    fixture.write(
+        "packages/api/package.json",
+        "{\"name\": \"@m/api\", \"types\": \"dist/service.d.ts\"}\n",
+    );
+    let copy = "export declare class UserService {\n  create(name: string): string;\n}\n";
+    fixture.write("packages/api/dist/service.d.ts", copy);
+    let modules = fixture.path("mono/packages/ui/node_modules/@m");
+    std::fs::create_dir(&modules).unwrap();
+    std::os::unix::fs::symlink(fixture.path("mono/packages/api"), modules.join("api")).unwrap();
+    let built = "packages/ui/src/Built.svelte";
+    let text = "<script lang=\"ts\">\n  import { UserService } from \"@m/api\";\n  new UserService().create(\"b\");\n</script>\n";
+    fixture.write(built, text);
+
+    let uses = fixture.scia(&["refs", "UserService/create", "--file", SERVICE]);
+    let told = told_of_others(&uses);
+    assert!(told.contains(built), "{uses}");
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_file_that_another_project_includes_does_not_stand_for_its_own() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    fixture.write("packages/admin/tsconfig.json", TSCONFIG);
+    let main = "import { made } from \"../../ui/src/use\";\nimport { UserService } from \"../../api/src/service\";\nnew UserService().create(made);\n";
+    fixture.write("packages/admin/src/main.ts", main);
+
+    let found = fixture.places(&["refs", "UserService/create", "--file", SERVICE]);
+
+    assert!(found.contains(&format!("{APP}:4")), "{found:?}");
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_rename_does_not_advise_a_plugin_that_works() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
-    let text = "packages/ui/src/Text.svelte";
-    // No component uses `greet`, so the answer of the server does not show that it reads them.
-    fixture.write(text, "<p>greet</p>\n");
+    // The plugin cannot parse it, and the server then knows no use in it.
+    let text = "packages/ui/src/Broken.svelte";
+    fixture.write(text, "{#if true}<p>{greet}</p>\n");
 
     let preview = fixture.scia(&["rename", "greet", "welcome", "--file", SERVICE]);
 

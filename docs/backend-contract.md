@@ -3,7 +3,8 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `373cecd7449b86b5031037198df2616c5090a395` (lspctl 0.1.5 with our changes, on crates.io as `scia-lspctl` 0.2.0).
+Pinned revision: `ab0019104bdaae6c123bc79ddddec00909d23b62` (lspctl 0.1.5 with our changes; `scia-lspctl` 0.2.0 on crates.io is one
+commit older and lacks `execute_command`).
 
 ## Relied on, not checked
 
@@ -64,6 +65,9 @@ typescript-language-server 6.1.0 with TypeScript 6.0.3 and typescript-svelte-plu
 | before it was shown a file, the first refuses `workspace/symbol` with "No Project" and the second answers `[]`; later both know only the projects of the files they were shown, for references too, and the first answers `workspace/symbol` for the project of the file it used last alone | [shows them files first](#what-a-server-is-shown-first) |
 | typescript-language-server misplaces every range in a `.svelte` file once that is opened with it, although it reads it right by itself, with the plugin | the fork never opens a file with a server it is not routed to; a rename there needs its expected bytes, and each edit must replace a name that is also replaced in a file that was opened |
 | without the plugin it knows no use in a component, and does not say so | warns `other_languages` with the files that hold the name |
+| a component that the plugin cannot parse is an empty class to the server: it names no use there, and does not say so | for `refs` and `calls` asks for the outline of each component that holds the name. Without the function `$$render`, which the plugin makes of every one that it can parse, `other_languages` names the component |
+| it names no use whose type it does not know: `any`, an import it cannot resolve, also one that failed before the module was written, a built `.d.ts` in place of the source | for components `other_mentions` says so, [see below](#components-that-the-typescript-server-reads); for scripts nothing tells |
+| it learns of a change on disk by watching, some time after it | has it read a file again (`reload`) that holds the name, is not shown and has changed in the last minute |
 | the plugin works only in a project that has `svelte` in its `node_modules` | `doctor` names such projects (`svelte_not_installed`), and tells when no configuration names the plugin (`svelte_plugin_missing`) |
 | `incomingCalls` covers only the project of the function; `references` covers all that are loaded | compares the two, and warns `callers_missing` with the files that only the references name |
 | after a file was opened with other text, a range that ends the file ends one column behind its last line | takes the end of the line, which is what LSP says, but only where a range is shown and not where text is changed |
@@ -90,6 +94,12 @@ was shown, up to 20.
 (`tsconfig.json`, `jsconfig.json`) before the second of any. That loads the projects, and also finds uses in files that no
 project includes, such as tests.
 
+typescript-language-server passes on the questions of tsserver's own protocol, among them that for the files of a
+project (`projectInfo`). For `refs` and `calls` a file need not be shown when its own project is loaded, includes it,
+includes the definition too, and holds no copy of that: a use of a built `.d.ts` is none of its source to the server,
+which does not say so. What is left is shown as follows, and so is everything to a server that passes on no such
+question, as that of TypeScript 7:
+
 | Case | Behaviour |
 |---|---|
 | more than 20 files use the name | 20 are shown first. Those that the answer leaves out are shown next, up to 80, and the question is asked again |
@@ -102,10 +112,26 @@ project includes, such as tests.
 | submodules | searched, when `.gitmodules` is in the workspace's own directory; what is new and not yet added there is not |
 | the text search fails or takes longer than `--timeout` (`text_search_failed`) | a search by name asks the default server alone, and a single match is refused as ambiguous when several servers are configured; uses are `partial`; a rename is refused |
 
+Of `Class/member` only those scripts and components are read that name the class too.
+
 When a name is given without a file, and several servers are configured, each one whose files hold the name is asked, and
 answers for its own files only. One that fails costs the answer its part (`server_not_searched`), and a single match is
 then no proof that there is no other: it is refused as ambiguous until `--file` says which is meant. Only when none
 answers is the failure the answer.
+
+### Components that the TypeScript server reads
+
+Most components that hold a common name use another thing of that name, and an agent that is sent to all of them checks a right
+answer again. That the server reads a component does not mean that it knows the type of everything there, though.
+
+| Question | A Svelte component that is read in this sense, can be parsed and has only `lang="ts"` scripts | Any other component |
+|---|---|---|
+| `refs`, `calls` | `other_mentions` says so, and which uses the server cannot tie to the symbol: through `any`, in a string, as an event, by another type of the same shape | `other_languages`: look there |
+| `rename`, `implementations` | as any other: a rename is written, and what is left out in silence breaks the program | the same; the rename is `-unchecked` |
+
+Rejected: to name in those components only the lines that may be uses, by the form of the text and by taking away the uses of all
+other definitions of the name. Each rule for that was found to leave out real uses in silence: in code without types, of a built
+copy of the definition, of an import that did not resolve.
 
 ## The state before a question
 

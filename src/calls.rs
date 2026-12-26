@@ -154,7 +154,7 @@ impl Calls {
         }
         if !self.outgoing && is_rust(&target.file.file) {
             // Among the references there are calls that this list leaves out too, and the server knows them.
-            let listed = target.ask_everywhere(session, |backend, file, at| {
+            let listed = target.ask_everywhere(session, true, |backend, file, at| {
                 backend.references(file, at, false, PAGE)
             })?;
             let unresolved = target.unresolved(session, &listed)?;
@@ -179,7 +179,7 @@ impl Calls {
         if self.outgoing || is_rust(&target.file.file) {
             return Ok(None);
         }
-        let uses = target.ask_everywhere(session, |backend, file, at| {
+        let uses = target.ask_everywhere(session, true, |backend, file, at| {
             backend.references(file, at, false, PAGE)
         });
         match uses {
