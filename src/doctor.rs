@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use lspctl::{ServerSetup, ServerStatus};
@@ -126,6 +127,10 @@ pub fn examine(
             Ok((providers, answered)) => {
                 capabilities = Some(supported(&providers));
                 meta = answered;
+                let rust = |server: &Server| server.extensions.iter().any(|known| known == ".rs");
+                if chosen.is_some_and(rust) {
+                    problems.extend(toolchain_problem(&root));
+                }
             }
             Err(failure) => {
                 startable = false;
@@ -200,6 +205,42 @@ pub fn examine(
         result["capabilities"] = json!(capabilities);
     }
     Ok((result, meta))
+}
+
+/// rust-analyzer asks the `rustc` in PATH for its toolchain, and lets cargo build with the one of that variable. The
+/// procedural macros of another toolchain cannot be loaded, and the server does not say so.
+fn toolchain_problem(root: &Path) -> Option<Problem> {
+    let wanted = std::env::var("RUSTUP_TOOLCHAIN").ok()?;
+    let output = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let sysroot = String::from_utf8(output.stdout).ok()?;
+    let used = Path::new(sysroot.trim()).file_name()?.to_str()?;
+    if is_toolchain(used, &wanted) {
+        return None;
+    }
+    Some(Problem::new(
+        "toolchains_differ",
+        format!(
+            "RUSTUP_TOOLCHAIN is {wanted}, and `rustc` in PATH is of {used}: rust-analyzer then cannot load the procedural macros, and knows nothing of what they write, such as methods made by an attribute"
+        ),
+        "start scia without RUSTUP_TOOLCHAIN, or with that of `rustc`. A program that has been open since the toolchain changed, such as an editor or an agent, hands on the old one: start it again",
+    ))
+}
+
+/// Whether the directory of a toolchain is that of the name, which may leave out the platform, or be a path.
+fn is_toolchain(directory: &str, name: &str) -> bool {
+    let name = Path::new(name).file_name().and_then(|name| name.to_str());
+    let rest = name.and_then(|name| directory.strip_prefix(name));
+    rest.is_some_and(|rest| {
+        let platform = rest.strip_prefix('-');
+        // `nightly` is not `nightly-2026-12-05-x86_64-…`.
+        rest.is_empty() || platform.is_some_and(|platform| !platform.starts_with("20"))
+    })
 }
 
 /// The server a command would ask: the named one, or the default.
@@ -581,6 +622,24 @@ fn supported(providers: &Value) -> BTreeMap<String, bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_toolchain_is_known_by_its_directory() {
+        let linux = |name: &str| format!("{name}-x86_64-unknown-linux-gnu");
+        for name in ["1.92", "1.92.0", "stable", "nightly", "nightly-2026-12-05"] {
+            assert!(is_toolchain(&linux(name), name), "{name}");
+            assert!(is_toolchain(&linux(name), &linux(name)), "{name}");
+        }
+        assert!(is_toolchain("own", "/opt/toolchains/own"));
+        for (directory, name) in [
+            ("nightly-2026-12-05", "nightly-2026-09-26"),
+            ("nightly-2026-12-05", "nightly"),
+            ("1.92.0", "1.9"),
+            ("stable", "nightly"),
+        ] {
+            assert!(!is_toolchain(&linux(directory), name), "{directory} {name}");
+        }
+    }
 
     fn failure(code: &str, data: Value) -> lspctl::Failure {
         lspctl::Failure {

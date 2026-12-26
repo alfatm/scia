@@ -1459,6 +1459,52 @@ fn a_project_the_server_could_not_load_is_not_an_empty_one() {
     assert!(problem["message"].as_str().unwrap().contains(FAILED));
 }
 
+/// Such a server answers, and knows nothing that a macro writes.
+#[test]
+#[cfg(unix)]
+fn a_toolchain_beside_that_of_rustc_is_told() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fake = used(1);
+    std::fs::create_dir(fake.path("bin")).unwrap();
+    let rustc = fake.path("bin/rustc");
+    let sysroot = "/toolchains/nightly-2026-12-05-x86_64-unknown-linux-gnu";
+    std::fs::write(&rustc, format!("#!/bin/sh\necho {sysroot}\n")).unwrap();
+    std::fs::set_permissions(&rustc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let doctor = |toolchain: &str, options: &[&str]| {
+        let ran = Command::new(env!("CARGO_BIN_EXE_scia"))
+            .arg("doctor")
+            .args(options)
+            .current_dir(fake.path("workspace"))
+            .env("XDG_CONFIG_HOME", fake.path("config"))
+            .env("XDG_STATE_HOME", fake.path("state"))
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", fake.path("bin").display()),
+            )
+            .env("RUSTUP_TOOLCHAIN", toolchain)
+            .output();
+        Ran {
+            output: ran.unwrap(),
+        }
+        .ok()["result"]
+            .take()
+    };
+    let result = doctor("nightly-2026-09-26", &["--start"]);
+    assert_eq!(result["ready"], true);
+    let problem = &result["problems"][0];
+    assert_eq!(problem["code"], "toolchains_differ", "{result}");
+    let message = problem["message"].as_str().unwrap();
+    assert!(message.contains("nightly-2026-09-26") && message.contains("nightly-2026-12-05"));
+
+    assert_eq!(
+        doctor("nightly-2026-12-05", &["--start"])["problems"],
+        json!([])
+    );
+    // Without the server nothing is run.
+    assert_eq!(doctor("nightly-2026-09-26", &[])["problems"], json!([]));
+}
+
 #[test]
 fn what_the_server_complains_of_is_told_with_its_answers() {
     let fake = used(2);
