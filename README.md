@@ -213,7 +213,7 @@ expects from lspctl is in [docs/backend-contract.md](https://github.com/alfatm/s
 
 ## Development
 
-A release is `cargo release --execute`, after `cargo publish` in the fork when its version has changed.
+A release is `publish-plz update`, a commit, then `publish-plz publish -- --locked`; in the fork first when its version has changed.
 
 | Recipe | What it does |
 |---|---|
