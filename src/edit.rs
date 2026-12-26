@@ -15,6 +15,7 @@ use crate::backend::{Answer, Gap, Session, SourceFile};
 use crate::cli::{Command, EditArgs, PreviewCommand, ReceiptCommand, TextArgs};
 use crate::delete::delete;
 use crate::delta::Before;
+use crate::doctor::{configuration, svelte_problem};
 use crate::mentions::Mentions;
 use crate::navigation::Occurrence;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
@@ -437,10 +438,7 @@ fn rename(
         unresolved.warn(session, occurrence.name());
         false
     } else {
-        // An answer with a component comes from a server that has the plugin for them.
-        let uses = location_uris(&references.result.result)?;
-        let reads_components = uses.iter().any(|uri| has_extension(uri, &COMPONENTS));
-        warn_of_mentions(session, target, &others, &unresolved, reads_components)?
+        warn_of_mentions(session, target, &others, &unresolved)?
     };
 
     let mut files = BTreeSet::from([source.file.clone()]);
@@ -493,7 +491,6 @@ fn warn_of_mentions(
     target: &Target,
     others: &[String],
     unresolved: &Unresolved,
-    reads_components: bool,
 ) -> Result<bool, Failure> {
     let mut mentions = Mentions::default();
     for line in &unresolved.lines {
@@ -520,7 +517,12 @@ fn warn_of_mentions(
         mentions.total
     );
     let components = others.iter().any(|file| has_extension(file, &COMPONENTS));
-    if components && !reads_components && has_extension(&target.file.file, &SCRIPTS) {
+    let lacking = if components && has_extension(&target.file.file, &SCRIPTS) {
+        lacks_svelte_plugin(session)?
+    } else {
+        false
+    };
+    if lacking {
         message.push_str(
             ". With typescript-svelte-plugin the server finds the uses in Svelte components itself: `scia doctor` tells what is missing",
         );
@@ -530,6 +532,14 @@ fn warn_of_mentions(
     session.warn("still_mentioned", message);
     unresolved.warn_of_unasked(session);
     Ok(true)
+}
+
+/// Whether `doctor` has something to say about it.
+fn lacks_svelte_plugin(session: &mut Session) -> Result<bool, Failure> {
+    let backend = session.default_backend()?;
+    let (files, servers) = configuration(&backend, session.root(), &mut Vec::new());
+    let problem = svelte_problem(session.root(), &servers, &files, session.time_left());
+    Ok(problem.is_some())
 }
 
 /// Asks the server whether the symbol can be renamed, when it can say so.

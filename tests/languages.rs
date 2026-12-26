@@ -681,9 +681,10 @@ fn a_rename_names_the_components_the_server_does_not_read() {
 fn a_rename_does_not_advise_a_plugin_that_works() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     let text = "packages/ui/src/Text.svelte";
-    fixture.write(text, "<p>create</p>\n");
+    // No component uses `greet`, so the answer of the server does not show that it reads them.
+    fixture.write(text, "<p>greet</p>\n");
 
-    let preview = fixture.scia(&["rename", "UserService/create", "make", "--file", SERVICE]);
+    let preview = fixture.scia(&["rename", "greet", "welcome", "--file", SERVICE]);
 
     let told = preview["meta"]["warnings"].as_array().unwrap();
     let told = told.iter().find(|one| one["code"] == "still_mentioned");

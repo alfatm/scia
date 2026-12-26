@@ -326,7 +326,7 @@ pub fn configuration(
 }
 
 /// Why the TypeScript server does not know what the Svelte components use. It says nothing about it itself.
-fn svelte_problem(
+pub fn svelte_problem(
     root: &Path,
     servers: &[Server],
     files: &Files,
