@@ -119,6 +119,19 @@ has shorter tools and instructions, which name the parameters as they are. Measu
 - **The runs are too few to call the two equal.** They would have shown a plain loss, not one of a few percent.
 - Every wrong list has the same cause: the agent finds a line by text, and takes it for a use that the server missed. All cases are in
   [the list of agents' errors](scia-agent-errors-todo.md).
+- Since then a list of uses also says what the other places are that look like one. The same tasks on Haiku, on the same day:
+
+  | Task | Before that | With it |
+  |---|---|---|
+  | list all 147 uses of a method | 4 of 5, 144,000 | 30 of 30, 129,000 |
+  | who calls a method, its file named | 4 of 5, 210,000 | 14 of 15, 171,000 |
+  | the same, no file named | 5 of 5, 193,000 | 15 of 15, 220,000 |
+  | which of eight methods are unused | 5 of 5, 199,000 | 15 of 15, 182,000 |
+  | rename a method of a trait, no file named | 5 of 5, 222,000 | 15 of 15, 216,000 |
+  | change a text, no work for scia | 5 of 5, 62,000 | 5 of 5, 62,000 |
+
+  The one wrong answer of 95 has the right functions, without the fence that the task asks for. The gain is in right answers;
+  the runs show none in tokens.
 - Opus ran with the texts just before a review corrected three sentences; Haiku "after" is the final text.
 - These figures do not compare with the table above: the client ran here without the user's settings and with fewer tools.
 
@@ -135,6 +148,7 @@ has shorter tools and instructions, which name the parameters as they are. Measu
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-26 | after 1.1.2: what the other places are | agents through MCP, Haiku 5.5, $1.57 | 175 in all | 11 to 252 | [haiku-errors](benchmarks/2026-12-26-haiku-errors.json) |
 | 2026-12-26 | 1.1.2 and four later texts | agents through MCP, Haiku 5.5 and Opus 5.5, $5.77 | 195 in all | 9 to 72 | [mcp-agents](benchmarks/2026-12-26-mcp-agents.json) |
 | 2026-12-26 | 1.1.1, `d2b1b12` | memory of eight agents in three workspaces | 3 | 19 to 65 | [memory](benchmarks/2026-12-26-memory.json) |
 | 2026-12-26 | 1.1.1, `d2b1b12` | everything else that `examples/measure.rs` measures | 3 | 17 to 45 | [full](benchmarks/2026-12-26-full.json) |

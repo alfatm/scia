@@ -6,7 +6,8 @@
 
 The prompts and the answers are in ../agent-comparison.json, the right changes in agents/. The clone must hold the commit below.
 Each run has a copy of the sources, a cold language server and a state directory of its own; the user's settings, memory and
-other MCP servers are left out. The variants run in a random order, three at a time.
+other MCP servers are left out. `RUSTUP_TOOLCHAIN` must be the toolchain of the configured rust-analyzer: it cannot run the
+proc macros that another one has built, and then knows less. The variants run in a random order, three at a time.
 """
 import argparse, json, os, random, re, shutil, subprocess, threading, time
 from concurrent.futures import ThreadPoolExecutor
