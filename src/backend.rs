@@ -178,6 +178,25 @@ impl Session {
         server.map(str::to_owned)
     }
 
+    /// The server for questions that name no file.
+    pub fn default_server(&mut self) -> Result<Option<String>, Failure> {
+        if self.chosen.is_some() {
+            return Ok(self.chosen.clone());
+        }
+        let routes = self.routes()?;
+        Ok(routes.default_in(&self.root, self.time_left()))
+    }
+
+    /// Asks the server for questions that name no file.
+    pub fn default_backend(&mut self) -> Result<lspctl::Backend, Failure> {
+        let server = self.default_server()?;
+        Ok(lspctl::Backend::open(
+            &self.root,
+            server.as_deref(),
+            self.limit,
+        )?)
+    }
+
     /// Which server answers for which files, read once in a command.
     pub fn routes(&mut self) -> Result<Rc<Routes>, Failure> {
         if let Some(known) = &self.routes {
@@ -674,14 +693,15 @@ impl Session {
         // its start a server looks idle.
         self.look_for_idle()?;
         projects::show_any(self)?;
-        let asked = self.query(|backend| backend.workspace_symbols("scia", 1));
+        let backend = self.default_backend()?;
+        let asked = self.query(|_| backend.workspace_symbols("scia", 1));
         let unsupported = asked
             .as_ref()
             .is_err_and(|failure| failure.code == "capability_unavailable");
         if !unsupported {
             asked?;
         }
-        let mut capabilities = self.call(&lspctl::Backend::capabilities)?;
+        let mut capabilities = self.call(&|_| backend.capabilities())?;
         if unsupported {
             let settled = self.wait_for_index(&capabilities.evidence.owner_generation)?;
             if !settled {

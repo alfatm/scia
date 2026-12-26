@@ -15,7 +15,7 @@ use crate::backend::{
 };
 use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta};
-use crate::projects::{PROJECT_FILES, named, svelte_projects};
+use crate::projects::{PROJECT_FILES, Routes, named, svelte_projects};
 use crate::schema;
 use crate::setup::text_for_rust;
 
@@ -102,7 +102,14 @@ pub fn examine(
     let backend = lspctl::Backend::open(&root, options.server.as_deref(), Some(options.timeout))?;
 
     let (files, servers) = configuration(&backend, &root, &mut problems);
-    let chosen = chosen(&servers, options.server.as_deref());
+    let mut asked = options.server.clone();
+    if in_workspace && asked.is_none() {
+        // What is wrong with the configuration is among the problems already.
+        let setup = backend.setup().ok();
+        let routes = setup.map(|setup| Routes::new(&setup.servers));
+        asked = routes.and_then(|routes| routes.default_in(&root, options.timeout));
+    }
+    let chosen = chosen(&servers, asked.as_deref());
     if !servers.is_empty() && chosen.is_none() {
         problems.push(no_choice(&servers, options.server.as_deref(), &files));
     }

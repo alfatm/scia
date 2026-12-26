@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+- **A project without Rust is no longer told that Rust could not load it.** With the one configuration that `scia setup`
+  writes for all projects, `refs` and `rename` in TypeScript or Svelte gave a false `project_not_loaded`, `find` failed for a
+  name that does not exist, and `scia doctor --start` was not ready.
+
 ## 1.1.0
 
 - **`scia setup` makes scia ready in one step, for all projects**: it installs the language servers of Rust, TypeScript and

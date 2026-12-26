@@ -37,7 +37,7 @@ pub const COMPONENTS: [&str; 3] = ["svelte", "vue", "astro"];
 /// The configured servers and the files each answers for.
 #[derive(Debug, Clone)]
 pub struct Routes {
-    /// The server for questions that name no file.
+    /// The server for questions that name no file, as configured for all projects of the user.
     default: Option<String>,
     /// The extensions in lower case, each with its server.
     extensions: Vec<(String, String)>,
@@ -54,6 +54,27 @@ impl Routes {
             default: default.map(|server| server.name.clone()),
             extensions: extensions.collect(),
         }
+    }
+
+    /// The server for questions that name no file, in this workspace: the default one, unless it has no file here and
+    /// another has. rust-analyzer says of a project without Rust that it could not be loaded.
+    pub fn default_in(&self, root: &Path, time: Duration) -> Option<String> {
+        let default = self.default.clone()?;
+        let mut servers = self.extensions.iter().map(|(_, server)| server);
+        if servers.all(|server| *server == default) {
+            return Some(default);
+        }
+        // Without git nobody knows better than the configuration.
+        let files = files_with(root, "", false, self, time).unwrap_or_default();
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for server in files.iter().filter_map(|file| self.server_of(file)) {
+            *counts.entry(server).or_default() += 1;
+        }
+        if counts.contains_key(default.as_str()) {
+            return Some(default);
+        }
+        let most = counts.into_iter().max_by_key(|(_, files)| *files);
+        Some(most.map_or(default, |(server, _)| server.to_owned()))
     }
 
     pub fn has_servers(&self) -> bool {
@@ -100,7 +121,7 @@ pub fn no_server() -> Failure {
 pub fn servers_for(session: &mut Session, name: &str, exact: bool) -> Result<Servers, Failure> {
     let routes = session.routes()?;
     let only = session.chosen_server().map(str::to_owned);
-    let first = only.clone().or_else(|| routes.default.clone());
+    let mut first = only.clone().or_else(|| routes.default.clone());
     if first.is_none() && !routes.has_servers() {
         return Err(no_server());
     }
@@ -112,7 +133,12 @@ pub fn servers_for(session: &mut Session, name: &str, exact: bool) -> Result<Ser
     // rust-analyzer alone needs no text search.
     if several || !first.as_ref().is_some_and(rust) {
         match files_by_server(session, name, !exact, &routes) {
-            Ok(files) => by_server = files,
+            Ok(files) => {
+                by_server = files;
+                if several && !by_server.contains_key(&first) {
+                    first = session.default_server()?;
+                }
+            }
             Err(failure) => {
                 session.warn(failure.code, failure.message.clone());
                 failed = Some(failure.message);
@@ -304,8 +330,7 @@ pub fn is_imported(head: &str) -> bool {
 /// Shows the server that is asked about no file one of each project it has.
 pub fn show_any(session: &mut Session) -> Result<(), Failure> {
     let routes = session.routes()?;
-    let server = session.chosen_server().or(routes.default.as_deref());
-    let Some(server) = server.map(str::to_owned) else {
+    let Some(server) = session.default_server()? else {
         return Ok(());
     };
     let loads_all = routes.is_only_rust(&server) || session.is_rust_analyzer(&server)?;
@@ -717,6 +742,29 @@ mod tests {
         assert_eq!(routes.server_of("a/b.ts"), Some("scripts"));
         assert_eq!(routes.server_of("a/B.Svelte.TS"), Some("svelte"));
         assert_eq!(routes.server_of("a/ts"), None);
+    }
+
+    #[test]
+    fn the_default_server_is_left_out_only_where_it_has_no_file_and_another_has() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        git(root, &["init", "--quiet"]);
+        let routes = Routes {
+            default: Some("rust".to_owned()),
+            ..routes(&[(".rs", "rust"), (".svelte", "svelte"), (".ts", "scripts")])
+        };
+        let default = || routes.default_in(root, Duration::from_secs(10)).unwrap();
+        assert_eq!(default(), "rust");
+        for (files, expected) in [
+            (&["a.svelte"][..], "svelte"),
+            (&["a.ts", "b.ts"], "scripts"),
+            (&["c.rs"], "rust"),
+        ] {
+            for file in files {
+                std::fs::write(root.join(file), "text\n").unwrap();
+            }
+            assert_eq!(default(), expected);
+        }
     }
 
     #[test]

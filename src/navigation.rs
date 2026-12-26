@@ -835,7 +835,10 @@ pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result
     };
     let answer = match file {
         Some(file) => file_diagnostics(session, file)?,
-        None => session.query(|backend| backend.workspace_diagnostics(PAGE))?,
+        None => {
+            let backend = session.default_backend()?;
+            session.query(|_| backend.workspace_diagnostics(PAGE))?
+        }
     };
     let evidence = &answer.result.evidence;
     if let Scope::Symbol(target) = scope {

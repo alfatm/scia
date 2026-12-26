@@ -307,6 +307,39 @@ fn what_setup_writes_is_all_that_the_three_languages_need() {
 
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]
+fn a_project_without_rust_is_no_failure_of_the_default_server() {
+    // One configuration serves all projects of the user, and Rust is its default.
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    std::fs::remove_file(fixture.path("mono/Cargo.toml")).unwrap();
+    std::fs::remove_file(fixture.path("mono/src/lib.rs")).unwrap();
+
+    let nothing = fixture.scia(&["find", "NoSuchThing"]);
+    assert_eq!(nothing["result"]["items"], json!([]));
+    for arguments in [
+        &["find", "NoSuchThing"][..],
+        &["find", "UserService"],
+        &["refs", "UserService/create"],
+        &["rename", "UserService/create", "make"],
+        &["doctor", "--start"],
+    ] {
+        let answer = fixture.scia(arguments);
+        assert_ne!(answer["meta"]["completeness"], "partial", "{answer}");
+        assert!(!warnings(&answer).contains(&"project_not_loaded"));
+    }
+    let doctor = fixture.scia(&["doctor", "--start"]);
+    assert_eq!(doctor["result"]["ready"], true, "{doctor}");
+    assert_eq!(doctor["result"]["problems"], json!([]));
+
+    // Nobody asked for a server that has nothing to do here.
+    let sessions = fixture.run(&["backend", "session", "list"]);
+    let sessions: Value = serde_json::from_slice(&sessions.stdout).unwrap();
+    let sessions = sessions["result"].as_array().unwrap().iter();
+    let started: Vec<&Value> = sessions.map(|session| &session["server"]).collect();
+    assert!(!started.contains(&&json!("rust")), "{started:?}");
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
 fn uses_are_found_in_projects_that_were_not_opened() {
     let create = ["refs", "UserService/create", "--file", SERVICE];
     let scripts = [format!("{TEST}:2"), format!("{USE}:2")];

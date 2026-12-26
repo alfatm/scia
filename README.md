@@ -13,7 +13,8 @@ tested, on Linux x86_64; what else was tried is in [docs/compatibility.md](https
 cargo install scia --locked && scia setup
 ```
 
-That is all: start a new session of your agent, in any project. It takes Rust 1.89 or newer with rustup, and npm with Node 22
+That is all: start a new session of your agent, in any project. The setup is one for all of them, and each is served by the
+servers of the languages it has. It takes Rust 1.89 or newer with rustup, and npm with Node 22
 or newer for TypeScript and Svelte. With [mise](https://mise.jdx.dev): `mise use --global cargo:scia`, then `scia setup`.
 
 | `scia setup` | How |
@@ -166,7 +167,7 @@ args = ["--stdio"]
 |---|---|
 | `typescript-svelte-plugin` | without it, uses in components are missing from every answer about a `.ts` file, scia warns of it (`other_languages`), and a rename stops at them (`still_mentioned`). It works only in a project with `svelte` in its `node_modules`. `scia doctor` tells when either is missing |
 | TypeScript 7 instead: `executable = "/path/to/tsc"`, `args = ["--lsp", "--stdio"]` | faster, with diagnostics that are certain, but it takes no plugin: for projects without components |
-| `default_server` | only decides who is asked first; a name is looked for with every server whose files hold it |
+| `default_server` | only decides who is asked first; a name is looked for with every server whose files hold it. In a project without a file of the default one, the server with the most files takes its place |
 
 ### Tell the agent
 
