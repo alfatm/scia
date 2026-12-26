@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Runs Claude Code with `scia mcp` on tasks with a known answer, and judges each answer. Every run is paid for.
 
-    agents.py --work DIR --repo RUST_ANALYZER_CLONE --scia old=/path/scia --scia new=/path/scia \\
+    agents.py --work DIR --repo rust-analyzer=CLONE --scia old=/path/scia --scia new=/path/scia \\
         --model claude-haiku-5-5 --tasks h1,h7,h9 --runs 1-5 --stop-at 2 --out runs.jsonl
 
-The prompts and the answers are in ../agent-comparison.json, the right changes in agents/. The clone must hold the commit below.
+The prompts and the answers of the tasks `h…` are in ../agent-comparison.json, those of `n…` in unseen-tasks.json, the right changes in
+agents/. A clone must hold the commit of its repository in REPOS.
 Each run has a copy of the sources, a cold language server and a state directory of its own; the user's settings, memory and
 other MCP servers are left out. `--scia none=` is the same agent without scia. `RUSTUP_TOOLCHAIN` must be the toolchain that
 `rustc` in PATH belongs to, or unset: rust-analyzer cannot load the proc macros that another one has built, and then knows
@@ -15,30 +16,34 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-COMMIT = "d62a2bf7df6be6a5af200f49a30055429cce1989"
-CHANGES = ("h6", "h8")  # Judged by the sources and not by the answer.
+CHANGES = ("h6", "h8", "n4", "n6")  # Judged by the sources and not by the answer.
 RULES = "\nDo not build or run the programs of this workspace, only check them. Work only in the current directory. Do not commit."
 SCIA = "mcp__scia__"
 
 recorded = json.loads((HERE.parent / "agent-comparison.json").read_text())
+unseen = json.loads((HERE / "unseen-tasks.json").read_text())
 TASKS = {**recorded["large"]["scenarios"], **recorded["largeSecondCycle"]["scenarios"]}
-TASKS = {name: TASKS[name] for name in ("h1", "h4", "h6", "h7", "h8", "h9")}
+TASKS = {name: {**TASKS[name], "repo": "rust-analyzer"} for name in ("h1", "h4", "h6", "h7", "h8", "h9")} | unseen["tasks"]
+CHECK = ["cargo", "check", "--workspace", "--tests"]
+REPOS = {"rust-analyzer": {"commit": "d62a2bf7df6be6a5af200f49a30055429cce1989", "prepare": [CHECK]}, **unseen["repos"]}
 
 
 def sh(*command, cwd=None):
     return subprocess.run(command, cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
-def prepare(work, repo):
-    template = work / "template"
-    if not template.exists():
-        sh("git", "clone", "-q", "--no-hardlinks", str(repo), str(template))
-        sh("git", "checkout", "-q", COMMIT, cwd=template)
-        sh("cargo", "check", "--workspace", "--tests", cwd=template)
-    for task in CHANGES:
+def prepare(work, clones, tasks):
+    for name in {TASKS[task]["repo"] for task in tasks}:
+        template = work / f"template-{name}"
+        if not template.exists():
+            sh("git", "clone", "-q", "--no-hardlinks", clones[name], str(template))
+            sh("git", "checkout", "-q", REPOS[name]["commit"], cwd=template)
+            for command in REPOS[name]["prepare"]:
+                sh(*command, cwd=template)
+    for task in set(CHANGES) & set(tasks):
         right = work / f"right-{task}"
         if not right.exists():
-            sh("git", "clone", "-q", str(template), str(right))
+            sh("git", "clone", "-q", str(work / f"template-{TASKS[task]['repo']}"), str(right))
             sh("git", "apply", str(HERE / "agents" / f"{task}.patch"), cwd=right)
 
 
@@ -51,7 +56,9 @@ def code(path):
     """Without white space, commas and comments, but with the expectations of tests, which are `//^^^ error: …`."""
     if not path.exists():
         return None
-    lines = [line for line in path.read_text().splitlines() if not re.match(r"\s*//(?!\^)", line)]
+    # In Rust a line may begin with `*` as code.
+    comment = r"\s*//(?!\^)" if path.suffix == ".rs" else r"\s*(//|/?\*)"
+    lines = [line for line in path.read_text().splitlines() if not re.match(comment, line)]
     return re.sub(r"[\s,]", "", "\n".join(lines))
 
 
@@ -122,7 +129,7 @@ class Bench:
         name = f"{given.model}-{task}-{arm}-{number}"
         directory, state = given.work / "runs" / name, given.work / "runs" / f"{name}.state"
         state.mkdir(parents=True)
-        sh("cp", "-a", str(given.work / "template"), str(directory))
+        sh("cp", "-a", str(given.work / f"template-{TASKS[task]['repo']}"), str(directory))
         # A wrapper, so that what the agent types in a shell has the same version and state as its tools.
         path = state / "bin"
         path.mkdir()
@@ -166,8 +173,8 @@ class Bench:
             print(name, "right" if ok else f"WRONG {why[:200]}", f"{seconds} s", f"${self.spent:.2f} so far", flush=True)
 
     def clean(self, directory, wrapper, env):
-        """The editor plugin in the sources brings up the TypeScript server too."""
-        for server in ("rust", "typescript"):
+        """A repository may have several languages, as rust-analyzer has with its editor plugin."""
+        for server in ("rust", "typescript", "svelte"):
             stop = [str(wrapper), "backend", "session", "stop", "--workspace", str(directory), "--server", server]
             subprocess.run(stop, env=env, capture_output=True)
         shutil.rmtree(directory)
@@ -176,7 +183,7 @@ class Bench:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", type=lambda path: Path(path).resolve(), required=True)
-    parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--repo", action="append", required=True, metavar="NAME=CLONE")
     parser.add_argument("--scia", action="append", required=True, metavar="NAME=PATH")
     parser.add_argument("--model", required=True)
     parser.add_argument("--tasks", default=",".join(TASKS))
@@ -186,14 +193,15 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     given = parser.parse_args()
     given.work.mkdir(parents=True, exist_ok=True)
-    prepare(given.work, given.repo)
+    tasks = given.tasks.split(",")
+    prepare(given.work, dict(clone.split("=", 1) for clone in given.repo), tasks)
     bench = Bench(given)
     first, last = map(int, given.runs.split("-"))
     arms = [arm.split("=", 1) for arm in given.scia]
     with ThreadPoolExecutor(3) as pool:
         waiting = []
         for number in range(first, last + 1):
-            block = [(task, arm, path and Path(path).resolve(), number) for task in given.tasks.split(",") for arm, path in arms]
+            block = [(task, arm, path and Path(path).resolve(), number) for task in tasks for arm, path in arms]
             random.shuffle(block)
             waiting += [pool.submit(bench.run, *job) for job in block]
         for run in waiting:

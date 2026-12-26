@@ -127,10 +127,38 @@ What goes wrong, and what scia does about it:
 - **Time:** 15 runs without scia and 14 with it, in one random order, so under the same load: 55 against 38 seconds for `h4`, 60 against 43
   for `h9`, 42 against 32 for `h8`. That is a quarter to a third less. The other runs without scia had a busier machine and do not compare.
 - The sum of the medians is mostly that of the first two tasks; a question with few answers saves less.
-- scia was improved on these very tasks, so expect less than that of others. The runs with it are of three versions of one day.
+- scia was improved on these very tasks, so expect less than that of others: [the next table](#tasks-that-scia-was-not-improved-on)
+  has some. The runs with it are of three versions of one day.
 - Nothing here says that the first line of the instructions, which names these figures to the agent, changes what it does: it came
   together with the new `rename`.
 - The rename takes two calls of scia since its preview comes at once, in 9 of 9 runs; before it was three in 34 of 35.
+
+### Tasks that scia was not improved on
+
+Haiku 5.5 again, on 2026-12-26, with `8a28c7c`: six tasks in three projects that scia had never been tried on, chosen before the first run.
+The right answers come from the compilers: the definition is marked as deprecated or renamed, and each message is a use.
+Twelve runs of each task with scia and twelve without, all in one random order. Medians. The tasks are in
+[unseen-tasks.json](benchmarks/unseen-tasks.json).
+
+| Task | Right, without and with | Tokens without | With | | Seconds without | With |
+|---|---|---|---|---|---|---|
+| helix, Rust, 109,000 lines: list the 41 uses of a method with a common name (`n1`) | 12 and 12 of 12 | 348,000 | 299,000 | −14% | 59 | 57 |
+| the same: who reaches a method in at most three calls (`n2`) | 12 and 12 | 162,000 | 121,000 | −26% | 37 | 37 |
+| typeorm, TypeScript, 306,000 lines: list the 31 uses of a method that two classes have (`n3`) | 12 and 12 | 126,000 | 112,000 | −11% | 37 | 24 |
+| the same: rename one of two such methods (`n4`) | 12 and 12 | 141,000 | 133,000 | −6% | 40 | 32 |
+| chat-ui, Svelte, 191,000 lines: list the 23 uses of a getter (`n5`) | 12 and 12 | 121,000 | 162,000 | +34% | 21 | 32 |
+| the same: rename a method that three classes have (`n6`) | 12 and 12 | 160,000 | 180,000 | +13% | 34 | 39 |
+| **all of them** | **72 and 72 of 72** | | | **−5%** of the sum | | **−3%** of the sum |
+
+- **In code of this size scia makes this agent no better.** There are a few dozen hits and not a thousand, and the variables have telling names, such as
+  `sidePane.view`, so text search is enough. What scia gives here is a shorter way in Rust and TypeScript: a quarter fewer output
+  tokens over all six tasks.
+- **In Svelte it costs more, and that is scia's fault.** The list was right and whole, but came with warnings that the name also stands in 22
+  components and 120 other files, so the agent searched them all. For fifteen other symbols of the same project scia's list was that of
+  the compiler too, and 14 of the 15 had the first of these warnings.
+- In `n6` 8 of 12 agents did not use scia at all, and in `n5` 3 of 12, although its instructions ask for it.
+- In `n1` 38 lines are of a feature that is off, so the server does not know them. The agent checked these, and the whole list with them.
+- The size of the code is not the only difference between the two tables: the names and the languages differ too.
 
 ### Through MCP, version against version
 
@@ -182,6 +210,7 @@ has shorter tools and instructions, which name the parameters as they are. Measu
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-26 | after 1.1.2, `8a28c7c` | six new tasks in three projects, without scia and through MCP, Haiku 5.5, $1.42 | 144 in all | 14 to 589 | [unseen](benchmarks/2026-12-26-unseen.json) |
 | 2026-12-26 | after 1.1.2: a preview of a rename at once | agents without scia and through MCP, Haiku 5.5, $2.45 | 101 in all | 18 to 312 | [haiku-with-and-without](benchmarks/2026-12-26-haiku-with-and-without.json) |
 | 2026-12-26 | after 1.1.2: what the other places are | agents through MCP, Haiku 5.5, $1.57 | 175 in all | 11 to 252 | [haiku-errors](benchmarks/2026-12-26-haiku-errors.json) |
 | 2026-12-26 | 1.1.2 and four later texts | agents through MCP, Haiku 5.5 and Opus 5.5, $5.77 | 195 in all | 9 to 72 | [mcp-agents](benchmarks/2026-12-26-mcp-agents.json) |

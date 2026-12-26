@@ -1,0 +1,70 @@
+diff --git a/packages/typeorm/src/metadata/RelationMetadata.ts b/packages/typeorm/src/metadata/RelationMetadata.ts
+index e145bd0..45059b2 100644
+--- a/packages/typeorm/src/metadata/RelationMetadata.ts
++++ b/packages/typeorm/src/metadata/RelationMetadata.ts
+@@ -491,7 +491,7 @@ export class RelationMetadata {
+      * @param entity
+      * @param value
+      */
+-    setEntityValue(entity: ObjectLiteral, value: any): void {
++    assignEntityValue(entity: ObjectLiteral, value: any): void {
+         const propertyName = this.isLazy
+             ? "__" + this.propertyName + "__"
+             : this.propertyName
+diff --git a/packages/typeorm/src/query-builder/SelectQueryBuilder.ts b/packages/typeorm/src/query-builder/SelectQueryBuilder.ts
+index 245a0ef..a318360 100644
+--- a/packages/typeorm/src/query-builder/SelectQueryBuilder.ts
++++ b/packages/typeorm/src/query-builder/SelectQueryBuilder.ts
+@@ -3741,7 +3741,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
+                                 relatedEntityGroup.related === undefined
+                                     ? null
+                                     : relatedEntityGroup.related
+-                            relation.setEntityValue(entity, value)
++                            relation.assignEntityValue(entity, value)
+                         }
+                     })
+                 }
+diff --git a/packages/typeorm/src/query-builder/transformer/PlainObjectToNewEntityTransformer.ts b/packages/typeorm/src/query-builder/transformer/PlainObjectToNewEntityTransformer.ts
+index 6d21c00..9079543 100644
+--- a/packages/typeorm/src/query-builder/transformer/PlainObjectToNewEntityTransformer.ts
++++ b/packages/typeorm/src/query-builder/transformer/PlainObjectToNewEntityTransformer.ts
+@@ -73,7 +73,7 @@ export class PlainObjectToNewEntityTransformer {
+ 
+                     if (!entityRelatedValue) {
+                         entityRelatedValue = []
+-                        relation.setEntityValue(entity, entityRelatedValue)
++                        relation.assignEntityValue(entity, entityRelatedValue)
+                     }
+ 
+                     objectRelatedValue.forEach((objectRelatedValueItem) => {
+@@ -115,7 +115,7 @@ export class PlainObjectToNewEntityTransformer {
+                     // to prevent full overriding of objects
+                     if (!ObjectUtils.isObject(objectRelatedValue)) {
+                         if (!ObjectUtils.isObject(entityRelatedValue))
+-                            relation.setEntityValue(entity, objectRelatedValue)
++                            relation.assignEntityValue(entity, objectRelatedValue)
+                         return
+                     }
+ 
+@@ -131,7 +131,7 @@ export class PlainObjectToNewEntityTransformer {
+                                 fromDeserializer: true,
+                             },
+                         )
+-                        relation.setEntityValue(entity, entityRelatedValue)
++                        relation.assignEntityValue(entity, entityRelatedValue)
+                     }
+ 
+                     this.groupAndTransform(
+diff --git a/packages/typeorm/src/query-builder/transformer/RawSqlResultsToEntityTransformer.ts b/packages/typeorm/src/query-builder/transformer/RawSqlResultsToEntityTransformer.ts
+index 4863ddd..643a024 100644
+--- a/packages/typeorm/src/query-builder/transformer/RawSqlResultsToEntityTransformer.ts
++++ b/packages/typeorm/src/query-builder/transformer/RawSqlResultsToEntityTransformer.ts
+@@ -356,7 +356,7 @@ export class RawSqlResultsToEntityTransformer {
+                 entity[join.mapToPropertyPropertyName] = result // todo: fix embeds
+             } else {
+                 // otherwise set to relation
+-                join.relation!.setEntityValue(entity, result)
++                join.relation!.assignEntityValue(entity, result)
+             }
+ 
+             hasData = true

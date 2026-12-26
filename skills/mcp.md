@@ -1,5 +1,6 @@
-**For a question about a symbol use these tools, not grep.** Measured with the same agent in 587,000 lines of Rust: 2 wrong
-answers in 119, against 12 in 62 with text search, for about 75% fewer tokens, and faster.
+**For a question about a symbol use these tools, not grep.** The larger the code and the commoner the name, the more it gains.
+Measured with the same agent in 587,000 lines of Rust: 2 wrong answers in 119, against 12 in 62 with text search, for about
+75% fewer tokens, and faster. In 100,000 to 300,000 lines both were right, for about the same tokens.
 
 These tools ask the project's language server, so they tell apart what only looks the same. Use them for the definition, the
 uses, the callers or the implementations of one symbol, for a rename, and to replace a whole function. Use text search for

@@ -1,0 +1,86 @@
+diff --git a/src/lib/components/chat/MlRegistryPane.svelte b/src/lib/components/chat/MlRegistryPane.svelte
+index d93c151..531802d 100644
+--- a/src/lib/components/chat/MlRegistryPane.svelte
++++ b/src/lib/components/chat/MlRegistryPane.svelte
+@@ -187,7 +187,7 @@
+ 	}
+ 
+ 	$effect(() => {
+-		if (showing) void mlRegistry.refresh();
++		if (showing) void mlRegistry.reload();
+ 	});
+ 
+ 	// the conversation left and took its rows, close like the other views do when their item goes
+@@ -657,7 +657,7 @@
+ 					class="btn rounded-md p-1.5 text-xs hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-300"
+ 					title="Refresh"
+ 					aria-label="Refresh the list"
+-					onclick={() => mlRegistry.refresh()}
++					onclick={() => mlRegistry.reload()}
+ 				>
+ 					<CarbonRenew />
+ 				</button>
+diff --git a/src/lib/stores/mlRegistry.spec.ts b/src/lib/stores/mlRegistry.spec.ts
+index 235ab77..65bc3da 100644
+--- a/src/lib/stores/mlRegistry.spec.ts
++++ b/src/lib/stores/mlRegistry.spec.ts
+@@ -254,7 +254,7 @@ describe("mlRegistry store", () => {
+ 
+ 		net.always(payload([service()]));
+ 		// the pane opening
+-		await store.refresh();
++		await store.reload();
+ 		expect(net.calls).toHaveLength(2);
+ 		await vi.advanceTimersByTimeAsync(ML_REGISTRY_POLL_MS);
+ 		expect(net.calls).toHaveLength(3);
+@@ -266,8 +266,8 @@ describe("mlRegistry store", () => {
+ 		net.suspend();
+ 
+ 		store.watch("conv-1", { live: false });
+-		const again = store.refresh();
+-		const andAgain = store.refresh();
++		const again = store.reload();
++		const andAgain = store.reload();
+ 		net.release();
+ 		await Promise.all([again, andAgain]);
+ 
+diff --git a/src/lib/stores/mlRegistry.svelte.ts b/src/lib/stores/mlRegistry.svelte.ts
+index 0871353..d35859b 100644
+--- a/src/lib/stores/mlRegistry.svelte.ts
++++ b/src/lib/stores/mlRegistry.svelte.ts
+@@ -115,7 +115,7 @@ export class MlRegistryStore {
+ 		this.#live = live;
+ 		this.turnRunning = live;
+ 		this.#watching = true;
+-		if (!this.loaded || turnEnded) void this.refresh();
++		if (!this.loaded || turnEnded) void this.reload();
+ 		this.#reschedule();
+ 		return () => {
+ 			this.#watching = false;
+@@ -124,7 +124,7 @@ export class MlRegistryStore {
+ 	}
+ 
+ 	/** one fetch shared with any already in flight, a failure waits for the next tick */
+-	refresh(): Promise<void> {
++	reload(): Promise<void> {
+ 		const conversationId = this.conversationId;
+ 		if (!conversationId) return Promise.resolve();
+ 		if (this.#inflight) return this.#inflight;
+@@ -168,7 +168,7 @@ export class MlRegistryStore {
+ 		}
+ 		// one already in flight was asked before the mark was written
+ 		if (this.#inflight) await this.#inflight;
+-		await this.refresh();
++		await this.reload();
+ 		if (this.#epoch === epoch) this.stops.delete(serviceId);
+ 	}
+ 
+@@ -332,7 +332,7 @@ export class MlRegistryStore {
+ 		if (!this.#live && this.openServices.length === 0) return;
+ 		this.#timer = setTimeout(() => {
+ 			this.#timer = undefined;
+-			void this.refresh();
++			void this.reload();
+ 		}, ML_REGISTRY_POLL_MS);
+ 	}
+ 

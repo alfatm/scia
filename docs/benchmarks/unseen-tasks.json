@@ -1,0 +1,149 @@
+{
+ "chosen": "2026-12-26, before any run; scia was not improved on them",
+ "answers": "From the compilers, not from scia: the definition is marked as deprecated (Rust) or renamed (TypeScript, Svelte), and each message is a use.",
+ "repos": {
+  "helix": {
+   "url": "https://github.com/helix-editor/helix",
+   "commit": "ffcec2edeb996a0169ca50e5d3e707cf1a1fb4b4",
+   "lines": 109000,
+   "prepare": [
+    [
+     "cargo",
+     "check",
+     "--workspace",
+     "--tests"
+    ]
+   ]
+  },
+  "typeorm": {
+   "url": "https://github.com/typeorm/typeorm",
+   "commit": "a68efbacdfceca3f2b76ffcbdf7de7c1ab8b09a5",
+   "lines": 306000,
+   "prepare": [
+    [
+     "pnpm",
+     "install",
+     "--ignore-scripts",
+     "--frozen-lockfile"
+    ]
+   ]
+  },
+  "chat-ui": {
+   "url": "https://github.com/huggingface/chat-ui",
+   "commit": "d5bc26d235f2f4c887d401201557d997830e82cf",
+   "lines": 191000,
+   "prepare": [
+    [
+     "npm",
+     "ci",
+     "--ignore-scripts"
+    ],
+    [
+     "npx",
+     "svelte-kit",
+     "sync"
+    ]
+   ]
+  }
+ },
+ "tasks": {
+  "n1": {
+   "repo": "helix",
+   "prompt": "Many types in this workspace have a method called `apply`. List every use of the one method `helix_core::Transaction::apply`, defined in the `impl Transaction` of helix-core/src/transaction.rs, in the whole workspace, unit tests and integration tests too. A call of an `apply` method of another type does not count, and neither does the definition. Change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each file to the number of uses in it:\n```json\n{\"crate/src/file.rs\": 2}\n```\n",
+   "expected": {
+    "helix-core/src/comment.rs": 7,
+    "helix-core/src/diff.rs": 2,
+    "helix-core/src/history.rs": 11,
+    "helix-core/src/snippets/active.rs": 6,
+    "helix-core/src/snippets/render.rs": 1,
+    "helix-core/src/syntax.rs": 1,
+    "helix-core/src/transaction.rs": 6,
+    "helix-core/src/wrap.rs": 1,
+    "helix-core/tests/indent.rs": 1,
+    "helix-lsp/src/lib.rs": 3,
+    "helix-term/src/commands/lsp.rs": 1,
+    "helix-term/src/handlers/completion/path.rs": 1
+   }
+  },
+  "n2": {
+   "repo": "helix",
+   "prompt": "Which functions of this workspace reach the method `helix_view::Editor::close` of helix-view/src/editor.rs in at most three calls? These are the functions that call it, the functions that call one of those, and the functions that call one of these again. Only calls count: that a function is listed in a table of commands or in a macro that makes such a table is no call. For a call in a closure give the named `fn` around it. Change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each file to the names of those functions, each once:\n```json\n{\"crate/src/file.rs\": [\"function_name\"]}\n```\n",
+   "expected": {
+    "helix-term/src/commands.rs": [
+     "wclose",
+     "wonly"
+    ],
+    "helix-view/src/editor.rs": [
+     "close_document"
+    ],
+    "helix-term/src/commands/typed.rs": [
+     "buffer_close",
+     "buffer_close_all",
+     "buffer_close_by_ids_impl",
+     "buffer_close_others",
+     "cquit",
+     "exit",
+     "force_buffer_close",
+     "force_buffer_close_all",
+     "force_buffer_close_others",
+     "force_cquit",
+     "force_exit",
+     "force_quit",
+     "force_quit_all",
+     "force_write_all_quit",
+     "force_write_buffer_close",
+     "force_write_quit",
+     "quit",
+     "quit_all",
+     "quit_all_impl",
+     "write_all_quit",
+     "write_buffer_close",
+     "write_quit"
+    ]
+   }
+  },
+  "n3": {
+   "repo": "typeorm",
+   "prompt": "Several classes in this workspace have a method called `getEntityValue`. List every use of the one method `RelationMetadata.getEntityValue`, defined in packages/typeorm/src/metadata/RelationMetadata.ts, in the whole workspace, tests too. A call of a `getEntityValue` method of another class does not count, and neither does the definition. Change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each file to the number of uses in it:\n```json\n{\"packages/x/src/file.ts\": 2}\n```\n",
+   "expected": {
+    "packages/typeorm/src/metadata-builder/EntityMetadataValidator.ts": 1,
+    "packages/typeorm/src/metadata/ColumnMetadata.ts": 2,
+    "packages/typeorm/src/metadata/EntityMetadata.ts": 1,
+    "packages/typeorm/src/metadata/RelationIdMetadata.ts": 1,
+    "packages/typeorm/src/persistence/SubjectChangedColumnsComputer.ts": 3,
+    "packages/typeorm/src/persistence/SubjectDatabaseEntityLoader.ts": 1,
+    "packages/typeorm/src/persistence/subject-builder/ManyToManySubjectBuilder.ts": 3,
+    "packages/typeorm/src/persistence/subject-builder/OneToManySubjectBuilder.ts": 2,
+    "packages/typeorm/src/persistence/subject-builder/OneToOneInverseSideSubjectBuilder.ts": 2,
+    "packages/typeorm/src/persistence/tree/ClosureSubjectExecutor.ts": 4,
+    "packages/typeorm/src/persistence/tree/MaterializedPathSubjectExecutor.ts": 4,
+    "packages/typeorm/src/persistence/tree/NestedSetSubjectExecutor.ts": 4,
+    "packages/typeorm/src/query-builder/transformer/PlainObjectToNewEntityTransformer.ts": 2,
+    "packages/typeorm/src/subscriber/Broadcaster.ts": 1
+   }
+  },
+  "n4": {
+   "repo": "typeorm",
+   "prompt": "Rename the method `setEntityValue` of the class `RelationMetadata` in packages/typeorm/src/metadata/RelationMetadata.ts to `assignEntityValue`, and all its uses in the workspace, tests too. The methods called `setEntityValue` of other classes and their calls stay as they are, and so do texts and comments. Finish with `pnpm --filter typeorm run typecheck`, which must pass; do not run the tests.\n"
+  },
+  "n5": {
+   "repo": "chat-ui",
+   "prompt": "List every use of the getter `view` of the class `SidePaneStore` in src/lib/stores/sidePane.svelte.ts, in the whole workspace: scripts, Svelte components with their markup, and tests. A property or variable called `view` of anything else does not count, and neither does the definition. Change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each file to the number of uses in it:\n```json\n{\"src/lib/file.svelte\": 2}\n```\n",
+   "expected": {
+    "src/lib/components/chat/ArtifactPanel.svelte": 2,
+    "src/lib/components/chat/HarnessEventChip.svelte.test.ts": 1,
+    "src/lib/components/chat/MlAssistantStrip.svelte": 4,
+    "src/lib/components/chat/MlAssistantStrip.svelte.test.ts": 2,
+    "src/lib/components/chat/MlRegistryPane.svelte": 1,
+    "src/lib/components/chat/MlReviewPane.svelte": 1,
+    "src/lib/components/chat/ToolUpdate.svelte.test.ts": 1,
+    "src/lib/stores/sidePane.svelte.test.ts": 8,
+    "src/lib/stores/sidePane.svelte.ts": 3
+   }
+  },
+  "n6": {
+   "repo": "chat-ui",
+   "prompt": "Rename the method `refresh` of the class `MlRegistryStore` in src/lib/stores/mlRegistry.svelte.ts to `reload`, and all its uses in the workspace, Svelte components and tests too. The methods called `refresh` of other classes and their calls stay as they are, and so do texts and comments. Finish with `npm run check`, which must pass; do not run the tests.\n"
+  }
+ }
+}

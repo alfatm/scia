@@ -39,7 +39,8 @@ tasks. Claude Code in a workspace of 587,000 lines, against the same agent with 
 These are medians of three to five runs. scia was improved on the list and the rename of a common name, so expect less than
 their best figures. The agent was Opus 5.5, and ran scia as a command, with the text of `scia skill install` in its CLAUDE.md.
 
-**Fewer wrong answers:** a small model gains the most. Haiku 5.5 through MCP, as `scia setup` connects it, on five such tasks:
+**Fewer wrong answers in a large workspace.** A small model, Haiku 5.5, through MCP as `scia setup` connects it, on five such
+tasks in the same 587,000 lines:
 
 | | With text search | With scia |
 |---|---|---|
@@ -48,7 +49,13 @@ their best figures. The agent was Opus 5.5, and ran scia as a command, with the 
 | input tokens, medians of the five tasks added up | 3.7 million | 0.9 million |
 
 Text search shows the name and not whose it is, so the agent counts calls of a namesake and loses real ones among hundreds of
-hits. The descriptions of the tools take about 5,000 tokens where the client loads them all at the start.
+hits.
+
+**Where it gains little:** in three projects of 100,000 to 300,000 lines, on six tasks that scia was not improved on, the same
+model was right in 72 of 72 runs with scia and in 72 of 72 without. With scia it read 6 to 26% fewer tokens in Rust and
+TypeScript, and 13 to 34% more in Svelte, where scia still warns of files that need no look.
+
+The descriptions of the tools take about 5,000 tokens where the client loads them all at the start.
 
 **What it takes:** scia itself is small. The gigabytes you may see belong to rust-analyzer, which needs them for any client,
 an editor too. Eight agents at work in that same workspace of 587,000 lines:
