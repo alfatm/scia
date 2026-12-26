@@ -9,9 +9,11 @@ use serde_json::{Value, json};
 use crate::backend::{Gap, Session, SourceFile, malformed};
 use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
+use crate::mentions::is_word;
 use crate::output::{Exit, Failure};
 use crate::projects::{
-    PROJECTS_NOT_SEARCHED, Places, Servers, is_imported, places_to_look_in, servers_for,
+    COMPONENTS, PROJECTS_NOT_SEARCHED, Places, SCRIPTS, Servers, has_extension, is_imported,
+    places_to_look_in, servers_for,
 };
 use crate::rust_text;
 use crate::symbols::{
@@ -101,7 +103,7 @@ pub fn search_workspace(
     };
     let mut failed: Option<Failure> = None;
     let mut failures = Vec::new();
-    for (server, files) in servers {
+    for (server, files) in worth_asking(session, servers, selector) {
         let asked = Asked {
             name,
             exact,
@@ -129,6 +131,45 @@ pub fn search_workspace(
         Some(failure) if search.servers == 0 => Err(failure),
         _ => Ok(search),
     }
+}
+
+/// Leaves out the files that cannot hold the symbol, and the servers that have no other: to read one takes the Svelte
+/// server a second. When none can, all are kept, because the text may not show it.
+fn worth_asking(
+    session: &Session,
+    servers: Vec<(String, Vec<String>)>,
+    selector: Option<&Selector>,
+) -> Vec<(String, Vec<String>)> {
+    let Some(selector) = selector.filter(|selector| selector.has_container()) else {
+        return servers;
+    };
+    let holding = servers.iter().map(|(server, files)| {
+        let files = files
+            .iter()
+            .filter(|file| may_hold(session, file, selector));
+        (server.clone(), files.cloned().collect())
+    });
+    let mut holding: Vec<(String, Vec<String>)> = holding.collect();
+    holding.retain(|(_, files)| !files.is_empty());
+    if holding.is_empty() {
+        return servers;
+    }
+    holding
+}
+
+/// Whether what the symbol stands in, such as its class, is named in the file. Said only of scripts and components.
+fn may_hold(session: &Session, file: &str, selector: &Selector) -> bool {
+    if !has_extension(file, &SCRIPTS) && !has_extension(file, &COMPONENTS) {
+        return true;
+    }
+    let Ok(text) = std::fs::read(session.root().join(file)) else {
+        return true;
+    };
+    let text = String::from_utf8_lossy(&text);
+    // Others are not as they stand in the text: `impl Trait for Type`, `describe("it") callback`.
+    let is_plain = |name: &&str| name.chars().all(|part| is_word(part) || part == '$');
+    let mut containers = selector.containers().filter(is_plain);
+    containers.all(|container| text.contains(container))
 }
 
 /// A search by name in one server.
@@ -398,7 +439,7 @@ fn resolve_by(
         names.insert(session.argument(file)?);
     } else {
         let search = search_workspace(session, parsed.name(), Some(&parsed))?;
-        names = files_naming(search.candidates, &parsed);
+        names = files_naming(session, search.candidates, &parsed);
         let too_many = names.len() > MAX_FILES;
         cut = search.cut.or_else(|| {
             too_many.then(|| Cut {
@@ -449,15 +490,20 @@ fn resolve_by(
     }
 }
 
-/// The files of the candidates that have the very name.
+/// The files of the candidates that have the very name, but those that cannot hold the symbol.
 fn files_naming(
+    session: &Session,
     candidates: Vec<(String, WorkspaceCandidate)>,
     selector: &Selector,
 ) -> BTreeSet<String> {
     let named = candidates
         .into_iter()
         .filter(|(_, candidate)| bare(&candidate.name) == bare(selector.name()));
-    named.map(|(file, _)| file).collect()
+    let files: BTreeSet<String> = named.map(|(file, _)| file).collect();
+    let files = files.into_iter();
+    files
+        .filter(|file| may_hold(session, file, selector))
+        .collect()
 }
 
 fn matches_in(
@@ -486,7 +532,7 @@ fn defined_elsewhere(
     kind: Option<SymbolKind>,
 ) -> Option<String> {
     let search = search_workspace(session, selector.name(), Some(selector)).ok()?;
-    let names = files_naming(search.candidates, selector);
+    let names = files_naming(session, search.candidates, selector);
     let matches = matches_in(session, &names, selector, kind).ok()?;
     let files: BTreeSet<&str> = matches.iter().map(|(file, _)| file.file.as_str()).collect();
     let files: Vec<String> = files.into_iter().map(quoted).collect();

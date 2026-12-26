@@ -556,6 +556,22 @@ fn a_workspace_may_be_deep_in_its_repository() {
 
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]
+fn a_member_is_not_looked_for_where_its_class_is_not_named() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    // More than are read, and each defines the name.
+    for index in 0..25 {
+        let file = format!("packages/ui/src/Other{index:02}.svelte");
+        let text = "<script lang=\"ts\">\n  let { create } = $props();\n</script>\n";
+        fixture.write(&file, text);
+    }
+
+    let found = fixture.scia(&["inspect", "UserService/create"]);
+
+    assert_eq!(found["result"]["target"]["file"], SERVICE, "{found}");
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_name_defined_in_two_projects_is_found_in_both() {
     for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
         let fixture = Fixture::new(typescript);
