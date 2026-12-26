@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3259,5 +3259,128 @@ fn a_symlink_out_of_the_project_is_not_followed() {
     assert_eq!(
         std::fs::read_to_string(fixture.path("outside.rs")).unwrap(),
         "fn outside() {}\n"
+    );
+}
+
+#[test]
+fn an_mcp_client_reads_renames_and_writes() {
+    let fixture = Fixture::cold();
+    let mut scia = fixture
+        .command(&fixture.workspace(), &["mcp"])
+        .spawn()
+        .unwrap();
+    let mut requests = scia.stdin.take().unwrap();
+    let mut answers = BufReader::new(scia.stdout.take().unwrap()).lines();
+    let mut ask = |method: &str, params: Value| -> Value {
+        let request = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params});
+        writeln!(requests, "{request}").unwrap();
+        let answer: Value = serde_json::from_str(&answers.next().unwrap().unwrap()).unwrap();
+        assert_eq!(
+            (&answer["id"], &answer["error"]),
+            (&json!(7), &Value::Null),
+            "{answer}"
+        );
+        answer["result"].clone()
+    };
+    let started = ask("initialize", json!({"protocolVersion": "2025-06-18"}));
+    assert_eq!(started["serverInfo"]["name"], "scia");
+    let tools = ask("tools/list", json!({}));
+    assert!(
+        tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "refs")
+    );
+
+    let mut call = |tool: &str, arguments: Value| -> (String, Value) {
+        let mut answer = ask("tools/call", json!({"name": tool, "arguments": arguments}));
+        let text = answer["content"][0]["text"].as_str().unwrap().to_owned();
+        (text, answer["isError"].take())
+    };
+    let symbol = "OrderService/create";
+    let (refs, failed) = call("refs", json!({"symbol": symbol}));
+    assert_eq!(failed, false, "{refs}");
+    assert!(refs.contains("orders.create()"), "{refs}");
+    let (missing, failed) = call("read", json!({"symbol": "NoSuchThing"}));
+    assert_eq!(failed, true, "{missing}");
+    assert!(missing.contains("symbol_not_found"), "{missing}");
+
+    let before = fixture.digests();
+    let (preview, failed) = call("rename", json!({"symbol": symbol, "new_name": "open"}));
+    assert_eq!(failed, false, "{preview}");
+    assert_eq!(fixture.digests(), before);
+    let id = preview
+        .split_whitespace()
+        .find(|word| word.starts_with("prv_"));
+    let (applied, failed) = call("apply", json!({"id": id.unwrap()}));
+    assert_eq!(failed, false, "{applied}");
+    assert!(fixture.text("tests/service.rs").contains("orders.open()"));
+
+    // The client ends it by closing its input.
+    drop(requests);
+    assert!(scia.wait().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_client_is_told_of_the_mcp_server_by_its_own_command() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::cold();
+    let programs = fixture.path("programs");
+    std::fs::create_dir(&programs).unwrap();
+    let install = |arguments: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_scia"))
+            .args(["mcp", "install", "--target"])
+            .args(arguments)
+            .current_dir(fixture.workspace().join("src"))
+            .env("PATH", &programs)
+            .output()
+            .unwrap();
+        Ran {
+            output,
+            passed_on: false,
+        }
+    };
+    let absent = install(&["claude"]).refused(4, "client_refused");
+    let line = "claude mcp add --scope project scia -- scia mcp";
+    assert!(absent["message"].as_str().unwrap().contains(line));
+
+    let client = |name: &str, script: &str| {
+        let path = programs.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+    };
+    client("claude", "echo \"$PWD $*\"");
+    client("opencode", "echo \"$PWD $*\"");
+    let root = fixture.workspace().canonicalize().unwrap();
+    let project = |arguments: &str| format!("{} {arguments}", root.display());
+    let said = |arguments: &[&str]| {
+        let mut answer = install(arguments).ok();
+        answer["result"]["said"].take()
+    };
+    assert_eq!(
+        said(&["claude"]),
+        project("mcp add --scope project scia -- scia mcp")
+    );
+    assert_eq!(said(&["opencode"]), project("mcp add scia -- scia mcp"));
+    let ends = |said: Value, end: &str| said.as_str().unwrap().ends_with(end);
+    assert!(ends(
+        said(&["claude", "--user"]),
+        " mcp add --scope user scia -- scia mcp"
+    ));
+    assert!(ends(
+        said(&["opencode", "--user"]),
+        " mcp add --global scia -- scia mcp"
+    ));
+
+    client("claude", "echo already there >&2; exit 1");
+    let refused = install(&["claude"]).refused(4, "client_refused");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("already there")
     );
 }

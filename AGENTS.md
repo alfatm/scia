@@ -13,7 +13,7 @@ SCIA — локальный Rust CLI для coding agents: меньше вызо
 - KISS/YAGNI: конкретный backend module, reuse типов/capabilities, одна range-edit функция и общий planner для LSP edits. Нет framework/DI/plugin API, второй конфигурации, global index/cache, БД, sidecar или daemon SCIA.
 - SourceLocator: workspace/file/range/digest; свежая SessionEvidence отдельно. Изменённый digest или ambiguous/unknown target → отказ; после restart снова проверь target. Не обходи trust/worktree isolation.
 - SCIA не пишет source напрямую: verified backend-owned preview → exact apply → receipt/recovery. Не повторяй write при unknown outcome.
-- `inspect` resolve один раз, refs locations по умолчанию, enrichment bounded; показывай partial/stale/unsupported/truncation. Doctor + skills, без config wizard; DAG, safe-delete и MCP — после MVP.
+- `inspect` resolve один раз, refs locations по умолчанию, enrichment bounded; показывай partial/stale/unsupported/truncation. Doctor + skills, без config wizard; DAG — после MVP. MCP (`scia mcp`) — те же команды без собственной логики: каждый вызов запускает `scia`, новых зависимостей нет.
 - Leta: адаптируй только нужные алгоритмы из [аудита](docs/scia-audit-leta.md); provenance/MIT notices и regression tests при переносе. Без Leta runtime/crates/LMDB/direct writes. Не копируй Serena.
 
 ## Workflow

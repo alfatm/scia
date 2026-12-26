@@ -1,0 +1,613 @@
+//! `scia mcp`: the commands as tools for an MCP client, and `scia mcp install`, which tells a client about it.
+//!
+//! Each call runs scia itself with the arguments made from the tool's parameters. So a call has the time limit, the
+//! refusals and the answer of the command, and one that hangs or dies leaves the others alone.
+//!
+//! Read on 2026-12-26: a client of the revision 2026-07-28, which has no `initialize`, falls back to it when
+//! `server/discover` is refused (<https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio>). So the
+//! older revisions below are enough for both.
+
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::Mutex;
+
+use serde_json::{Map, Value, json};
+
+use crate::backend::{text_of, workspace_root};
+use crate::cli::{Client, GlobalOptions};
+use crate::output::{Exit, Failure, Meta};
+use crate::schema;
+
+/// The newest first.
+const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2024-11-05"];
+
+/// Claude Code cuts longer ones.
+const INSTRUCTIONS: &str = include_str!("../skills/mcp.md");
+
+const PARSE_ERROR: i32 = -32700;
+const INVALID_REQUEST: i32 = -32600;
+const METHOD_NOT_FOUND: i32 = -32601;
+const INVALID_PARAMS: i32 = -32602;
+
+/// What a tool does to the source files.
+#[derive(Clone, Copy, PartialEq)]
+enum Effect {
+    Reads,
+    /// Leaves a record of its own that a later `apply` can write.
+    Previews,
+    Writes,
+}
+
+/// The commands that are tools. Not here: those about scia itself, and those an agent has no need of beside the others,
+/// because each tool costs every session its description.
+const TOOLS: [(&str, Effect); 21] = [
+    ("act", Effect::Previews),
+    ("actions", Effect::Reads),
+    ("apply", Effect::Writes),
+    ("calls", Effect::Reads),
+    ("definition", Effect::Reads),
+    ("delete", Effect::Previews),
+    ("diagnostics", Effect::Reads),
+    ("doctor", Effect::Reads),
+    ("find", Effect::Reads),
+    ("hover", Effect::Reads),
+    ("implementations", Effect::Reads),
+    ("insert", Effect::Previews),
+    ("inspect", Effect::Reads),
+    ("outline", Effect::Reads),
+    ("preview show", Effect::Reads),
+    ("read", Effect::Reads),
+    ("receipt show", Effect::Reads),
+    ("recovery status", Effect::Reads),
+    ("refs", Effect::Reads),
+    ("rename", Effect::Previews),
+    ("replace", Effect::Previews),
+];
+
+struct Tool {
+    /// As it is typed.
+    command: &'static str,
+    effect: Effect,
+    description: String,
+    parameters: Vec<Parameter>,
+}
+
+struct Parameter {
+    /// The one clap knows.
+    argument: String,
+    name: String,
+    place: Place,
+    required: bool,
+    /// JSON Schema of the value, with its description.
+    schema: Value,
+}
+
+/// Where the value goes on the command line.
+enum Place {
+    Positional,
+    Option(String),
+    Flag(String),
+    StandardInput,
+}
+
+/// A command line that a call stands for.
+#[derive(Debug, PartialEq)]
+struct Line {
+    arguments: Vec<String>,
+    input: Option<String>,
+}
+
+impl Tool {
+    fn name(&self) -> String {
+        self.command.replace([' ', '-'], "_")
+    }
+
+    /// Clients refuse a schema that asks for one of several parameters, so the description does.
+    fn new(name: &'static str, effect: Effect, command: &clap::Command) -> Self {
+        let about = command.get_about().map(ToString::to_string);
+        let mut description = about.unwrap_or_default();
+        let mut parameters: Vec<Parameter> = command.get_arguments().flat_map(parameters).collect();
+        for group in command.get_groups().filter(|group| group.is_required_set()) {
+            let of_group = |parameter: &&mut Parameter| {
+                let mut members = group.get_args();
+                members.any(|id| id.as_str() == parameter.argument)
+            };
+            let mut members: Vec<&mut Parameter> = parameters.iter_mut().filter(of_group).collect();
+            if let [only] = members.as_mut_slice() {
+                only.required = true;
+                continue;
+            }
+            let names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
+            description.push_str(". Needs one of: ");
+            description.push_str(&names.join(", "));
+        }
+        Self {
+            command: name,
+            effect,
+            description,
+            parameters,
+        }
+    }
+
+    fn all() -> Vec<Self> {
+        let commands = schema::commands();
+        let described = TOOLS.iter().filter_map(|(name, effect)| {
+            let command = commands.get(*name)?;
+            Some(Self::new(name, *effect, command))
+        });
+        described.collect()
+    }
+
+    fn listed(&self) -> Value {
+        let properties: Map<String, Value> = self
+            .parameters
+            .iter()
+            .map(|parameter| (parameter.name.clone(), parameter.schema.clone()))
+            .collect();
+        let required: Vec<&str> = self
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.required)
+            .map(|parameter| parameter.name.as_str())
+            .collect();
+        json!({
+            "name": self.name(),
+            "description": self.description,
+            "inputSchema": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": false,
+            },
+            "annotations": {
+                "readOnlyHint": self.effect == Effect::Reads,
+                "destructiveHint": self.effect == Effect::Writes,
+                "openWorldHint": false,
+            },
+        })
+    }
+
+    /// Checks only what the command line could not: scia then refuses the rest in its own words.
+    fn line(&self, given: &Map<String, Value>) -> Result<Line, String> {
+        let known = |name: &String| self.parameters.iter().any(|known| known.name == *name);
+        let unknown = given.keys().find(|name| !known(name));
+        if let Some(unknown) = unknown {
+            let names: Vec<&str> = self
+                .parameters
+                .iter()
+                .map(|one| one.name.as_str())
+                .collect();
+            return Err(format!(
+                "{} has no parameter {unknown:?}; it takes {}",
+                self.name(),
+                names.join(", ")
+            ));
+        }
+        let mut arguments: Vec<String> = self.command.split(' ').map(str::to_owned).collect();
+        arguments.push("--format=compact".to_owned());
+        let mut positional = Vec::new();
+        let mut input = None;
+        for parameter in &self.parameters {
+            let value = given.get(&parameter.name).filter(|value| !value.is_null());
+            let Some(value) = value else {
+                if parameter.required {
+                    return Err(format!("{} needs {:?}", self.name(), parameter.name));
+                }
+                continue;
+            };
+            let text = match value {
+                Value::String(text) => text.clone(),
+                value => value.to_string(),
+            };
+            match &parameter.place {
+                Place::Positional => positional.push(text),
+                // One word, so that a value that begins with a dash is no option.
+                Place::Option(long) => arguments.push(format!("--{long}={text}")),
+                Place::Flag(long) => match text.as_str() {
+                    "true" => arguments.push(format!("--{long}")),
+                    "false" => {}
+                    _ => return Err(format!("{:?} takes true or false", parameter.name)),
+                },
+                Place::StandardInput => {
+                    arguments.push("--stdin".to_owned());
+                    input = Some(text);
+                }
+            }
+        }
+        if !positional.is_empty() {
+            arguments.push("--".to_owned());
+            arguments.append(&mut positional);
+        }
+        Ok(Line { arguments, input })
+    }
+}
+
+/// Most arguments are one parameter under their own name.
+fn parameters(argument: &clap::Arg) -> Vec<Parameter> {
+    let id = argument.get_id().as_str();
+    let help = argument.get_help().map(ToString::to_string);
+    // Those of every tool are short, because each tool repeats them.
+    let help = match id {
+        "server" => "Language server to ask, by its configured name".to_owned(),
+        "timeout" => "Such as 2m".to_owned(),
+        "max_output_bytes" => "Largest answer [default: 16384]".to_owned(),
+        _ => help.unwrap_or_default(),
+    };
+    let text = |name: &str, place, required, description: &str| Parameter {
+        argument: id.to_owned(),
+        name: name.to_owned(),
+        place,
+        required,
+        schema: json!({"type": "string", "description": description}),
+    };
+    match id {
+        // The answer is always the one for reading: it has the lines of source and no locators and digests to give back.
+        // A file is where a shell would have put the new text.
+        "help" | "format" | "timings" | "include_source" | "from_file" | "locator"
+        | "expected_digest" => return Vec::new(),
+        "stdin" => return vec![text("text", Place::StandardInput, true, "The new text")],
+        "names" => {
+            let symbol = "name, Type/method, or /name for the top level of a file";
+            return vec![
+                text("symbol", Place::Positional, true, symbol),
+                text("new_name", Place::Positional, true, "Its new name"),
+            ];
+        }
+        "workspace" => {
+            let about = "Absolute path of another worktree or project";
+            return vec![text(id, Place::Option(id.to_owned()), false, about)];
+        }
+        _ => {}
+    }
+    let value = argument.get_value_names().and_then(<[_]>::first);
+    let mut schema = match value.map(|value| value.as_str()) {
+        _ if !argument.get_action().takes_values() => json!({"type": "boolean"}),
+        Some("N") => json!({"type": "integer", "minimum": 1}),
+        _ => json!({"type": "string"}),
+    };
+    let values = argument.get_possible_values();
+    if argument.get_action().takes_values() && !values.is_empty() {
+        let names: Vec<&str> = values.iter().map(|value| value.get_name()).collect();
+        schema["enum"] = json!(names);
+    }
+    let default = argument.get_default_values().first();
+    schema["description"] = match default.filter(|_| argument.get_action().takes_values()) {
+        Some(default) => json!(format!("{help} [default: {}]", default.to_string_lossy())),
+        None => json!(help),
+    };
+    let place = match argument.get_long() {
+        None => Place::Positional,
+        Some(long) if argument.get_action().takes_values() => Place::Option(long.to_owned()),
+        Some(long) => Place::Flag(long.to_owned()),
+    };
+    vec![Parameter {
+        argument: id.to_owned(),
+        name: id.to_owned(),
+        place,
+        required: argument.is_required_set(),
+        schema,
+    }]
+}
+
+/// Answers the requests on standard input, one on each line, until it is closed. Calls run at the same time.
+///
+/// A cancelled call runs on to its time limit: one that writes must not be stopped, and the others end by themselves.
+pub fn serve() -> std::io::Result<()> {
+    // Now, because later another version may stand there under a name that no longer leads to it.
+    let executable = std::env::current_exe()?;
+    let tools = Tool::all();
+    let output = Mutex::new(std::io::stdout());
+    let send = |message: &Value| {
+        let mut output = output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A client that no longer reads has closed standard input too, which ends the loop.
+        let _ = writeln!(output, "{message}").and_then(|()| output.flush());
+    };
+    std::thread::scope(|scope| {
+        for line in std::io::stdin().lock().split(b'\n') {
+            let line = line?;
+            if line.trim_ascii().is_empty() {
+                continue;
+            }
+            let request: Value = match serde_json::from_slice(&line) {
+                Ok(request) => request,
+                Err(error) => {
+                    send(&refusal(&Value::Null, PARSE_ERROR, &error.to_string()));
+                    continue;
+                }
+            };
+            let (executable, tools, send) = (&executable, &tools, &send);
+            scope.spawn(move || {
+                let answer = answer(&request, tools, |line| run(executable, line));
+                if let Some(answer) = answer {
+                    send(&answer);
+                }
+            });
+        }
+        Ok(())
+    })
+}
+
+/// `None` for a notification and for what is no request.
+fn answer(
+    request: &Value,
+    tools: &[Tool],
+    run: impl Fn(&Line) -> std::io::Result<Output>,
+) -> Option<Value> {
+    let id = request.get("id")?;
+    let Some(method) = request["method"].as_str() else {
+        // An answer to a question that scia never asks.
+        let answers = request.get("result").or(request.get("error")).is_some();
+        return (!answers).then(|| refusal(id, INVALID_REQUEST, "a request names its method"));
+    };
+    let result = match method {
+        "initialize" => {
+            let asked = request["params"]["protocolVersion"]
+                .as_str()
+                .unwrap_or_default();
+            let version = VERSIONS.iter().find(|version| **version <= asked);
+            json!({
+                "protocolVersion": version.unwrap_or(&VERSIONS[0]),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "scia", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": INSTRUCTIONS,
+            })
+        }
+        "ping" => json!({}),
+        "tools/list" => json!({"tools": tools.iter().map(Tool::listed).collect::<Vec<_>>()}),
+        "tools/call" => {
+            let name = request["params"]["name"].as_str().unwrap_or_default();
+            let Some(tool) = tools.iter().find(|tool| tool.name() == name) else {
+                return Some(refusal(
+                    id,
+                    INVALID_PARAMS,
+                    &format!("no tool is called {name:?}"),
+                ));
+            };
+            let none = Map::new();
+            let given = request["params"]["arguments"].as_object().unwrap_or(&none);
+            called(tool, given, run)
+        }
+        _ => {
+            let message = format!("scia does not know the method {method:?}");
+            return Some(refusal(id, METHOD_NOT_FOUND, &message));
+        }
+    };
+    Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+fn refusal(id: &Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// The answer of the command, as an error where the command failed.
+fn called(
+    tool: &Tool,
+    given: &Map<String, Value>,
+    run: impl Fn(&Line) -> std::io::Result<Output>,
+) -> Value {
+    let ran = tool.line(given).and_then(|line| {
+        run(&line).map_err(|error| {
+            let written = if tool.effect == Effect::Writes {
+                "; files may have been written: do not repeat it, ask recovery_status"
+            } else {
+                ""
+            };
+            format!("cannot run scia: {error}{written}")
+        })
+    });
+    let (text, failed) = match ran {
+        Ok(output) => {
+            // The refusal of a command line, and an answer that was lost, are on standard error.
+            let text = [output.stdout, output.stderr].concat();
+            let text = String::from_utf8_lossy(&text).into_owned();
+            (text, !output.status.success())
+        }
+        Err(message) => (format!("error {message}"), true),
+    };
+    json!({"content": [{"type": "text", "text": text}], "isError": failed})
+}
+
+fn run(executable: &Path, line: &Line) -> std::io::Result<Output> {
+    let mut child = Command::new(executable)
+        .args(&line.arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // A command that refuses its other arguments does not read the text.
+        let _ = stdin.write_all(line.input.as_deref().unwrap_or_default().as_bytes());
+    }
+    child.wait_with_output()
+}
+
+/// Lets the client itself write its configuration, whose place and form are its own.
+pub fn install(
+    options: &GlobalOptions,
+    client: Client,
+    user: bool,
+    workspace: &mut Option<String>,
+) -> Result<(Value, Meta), Failure> {
+    let (target, program, scope, next): (_, _, &[&str], _) = match (client, user) {
+        (Client::Claude, false) => (
+            "claude",
+            "claude",
+            &["--scope", "project"],
+            "start a new session and let it use the server: Claude Code asks once for one of a project",
+        ),
+        (Client::Claude, true) => (
+            "claude",
+            "claude",
+            &["--scope", "user"],
+            "start a new session",
+        ),
+        (Client::Opencode, false) => ("opencode", "opencode", &[], "start a new session"),
+        (Client::Opencode, true) => ("opencode", "opencode", &["--global"], "start a new session"),
+    };
+    let directory: PathBuf = if user {
+        std::env::temp_dir()
+    } else {
+        let root = workspace_root(options)?;
+        *workspace = Some(text_of(&root)?.to_owned());
+        root
+    };
+    let arguments = [&["mcp", "add"], scope, &["scia", "--", "scia", "mcp"]].concat();
+    let line = format!("{program} {}", arguments.join(" "));
+    let failure = |message: String| Failure::new("client_refused", Exit::Unavailable, message);
+    let output = Command::new(program)
+        .args(&arguments)
+        .current_dir(directory)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| failure(format!("cannot run `{line}`: {error}")))?;
+    let said = String::from_utf8_lossy(&[output.stdout, output.stderr].concat())
+        .trim()
+        .to_owned();
+    if !output.status.success() {
+        return Err(failure(format!("`{line}` failed: {said}")));
+    }
+    let result = json!({"target": target, "command": line, "said": said, "next": next});
+    Ok((result, Meta::without_server()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::*;
+    use crate::cli::{Parsed, parse};
+
+    fn line(tool: &str, given: &Value) -> Result<Line, String> {
+        let tools = Tool::all();
+        let tool = tools.iter().find(|one| one.name() == tool).unwrap();
+        tool.line(given.as_object().unwrap())
+    }
+
+    fn asked(request: &Value) -> Option<Value> {
+        answer(request, &Tool::all(), |_| panic!("no command is run"))
+    }
+
+    #[test]
+    fn every_tool_is_a_command_with_parameters_that_are_explained() {
+        let tools = Tool::all();
+        assert_eq!(tools.len(), TOOLS.len());
+        for tool in tools {
+            let listed = tool.listed();
+            assert_ne!(listed["description"], "");
+            let schema = &listed["inputSchema"];
+            let properties = schema["properties"].as_object().unwrap();
+            assert_eq!(properties.len(), tool.parameters.len(), "{listed}");
+            for (name, property) in properties {
+                assert_ne!(property["description"], "", "{name} {listed}");
+            }
+            for name in schema["required"].as_array().unwrap() {
+                assert!(properties.contains_key(name.as_str().unwrap()), "{listed}");
+            }
+        }
+        assert!((1..=4096).contains(&INSTRUCTIONS.len()));
+    }
+
+    #[test]
+    fn only_apply_is_told_to_write_and_a_preview_not_to_be_a_question() {
+        for tool in Tool::all() {
+            let hints = &tool.listed()["annotations"];
+            let previews = ["act", "delete", "insert", "rename", "replace"];
+            let writes = tool.command == "apply";
+            let reads = !writes && !previews.contains(&tool.command);
+            assert_eq!(hints["readOnlyHint"], reads, "{}", tool.command);
+            assert_eq!(hints["destructiveHint"], writes, "{}", tool.command);
+        }
+    }
+
+    #[test]
+    fn a_call_becomes_a_command_line_that_scia_takes() {
+        let calls = [
+            ("find", json!({"pattern": "create", "limit": 5})),
+            ("refs", json!({"symbol": "A/b", "group_by": "symbol"})),
+            (
+                "refs",
+                json!({"file": "a.rs", "position": "4:13", "count": true}),
+            ),
+            ("actions", json!({"file": "a.rs", "text": "--x"})),
+            (
+                "act",
+                json!({"title": "-x", "file": "a.rs", "position": "1:1", "end": "1:2"}),
+            ),
+            (
+                "insert",
+                json!({"symbol": "a", "text": "-b", "after": true, "before": false}),
+            ),
+            ("replace", json!({"symbol": "a", "text": "", "file": null})),
+            (
+                "rename",
+                json!({"symbol": "a", "new_name": "b", "mentions_checked": "true"}),
+            ),
+            ("delete", json!({"symbol": "a", "workspace": "/w"})),
+            ("diagnostics", json!({"all": true, "timeout": "2m"})),
+            (
+                "preview_show",
+                json!({"id": "prv_0", "max_output_bytes": 60000}),
+            ),
+            ("recovery_status", json!({})),
+        ];
+        for (tool, given) in calls {
+            let line = line(tool, &given).unwrap();
+            let words = std::iter::once("scia").chain(line.arguments.iter().map(String::as_str));
+            let words: Vec<OsString> = words.map(Into::into).collect();
+            if let Parsed::Exit(report) = parse(&words) {
+                panic!("{tool} {given}: {}", report.text);
+            }
+        }
+        let rename = line(
+            "rename",
+            &json!({"new_name": "-b", "symbol": "a", "file": "-c"}),
+        );
+        let words = ["rename", "--format=compact", "--file=-c", "--", "a", "-b"];
+        let expected = Line {
+            arguments: words.map(str::to_owned).to_vec(),
+            input: None,
+        };
+        assert_eq!(rename, Ok(expected));
+        let replace = line("replace", &json!({"symbol": "a", "text": "fn a() {}"}));
+        assert_eq!(replace.unwrap().input.as_deref(), Some("fn a() {}"));
+    }
+
+    #[test]
+    fn a_call_with_parameters_the_tool_does_not_have_is_not_run() {
+        let unknown = line("read", &json!({"name": "a"})).unwrap_err();
+        assert!(
+            unknown.contains("\"name\"") && unknown.contains("symbol"),
+            "{unknown}"
+        );
+        let missing = line("replace", &json!({"symbol": "a"})).unwrap_err();
+        assert!(missing.contains("\"text\""), "{missing}");
+        assert!(line("refs", &json!({"symbol": "a", "count": "yes"})).is_err());
+    }
+
+    #[test]
+    fn the_version_is_the_newest_that_the_client_may_know() {
+        let agreed = |asked_for: &str| {
+            let params = json!({"protocolVersion": asked_for});
+            let request = json!({"id": 1, "method": "initialize", "params": params});
+            asked(&request).unwrap()["result"]["protocolVersion"].take()
+        };
+        assert_eq!(agreed("2025-06-18"), "2025-06-18");
+        assert_eq!(agreed("2025-03-26"), "2024-11-05");
+        assert_eq!(agreed("2027-01-01"), "2025-11-25");
+        assert_eq!(agreed("2024-10-07"), "2025-11-25");
+    }
+
+    #[test]
+    fn what_is_no_question_gets_no_answer_and_an_unknown_one_a_refusal() {
+        assert_eq!(asked(&json!({"method": "notifications/initialized"})), None);
+        assert_eq!(asked(&json!({"id": 1, "result": {}})), None);
+        let code = |request: Value| asked(&request).unwrap()["error"]["code"].take();
+        assert_eq!(code(json!({"id": 1, "method": "server/discover"})), -32601);
+        assert_eq!(code(json!({"id": 1})), -32600);
+        let call = json!({"id": 1, "method": "tools/call", "params": {"name": "version"}});
+        assert_eq!(code(call), -32602);
+    }
+}

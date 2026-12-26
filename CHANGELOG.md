@@ -8,7 +8,8 @@ The first release. `0.0.1` on crates.io only held the name.
 
 - `find`, `outline`, `read`, `refs`, `calls`, `inspect`, `definition`, `implementations`, `hover`, `diagnostics`;
 - `replace`, `insert`, `rename`, `delete`, `actions` and `act`, each a preview first, which `apply` writes exactly;
-- a skill for Claude Code and OpenCode: `scia skill install`.
+- a skill for Claude Code and OpenCode: `scia skill install`;
+- the same commands as MCP tools: `scia mcp`, and `scia mcp install` for Claude Code and OpenCode.
 
 An edit is refused, not guessed, when its target is ambiguous, when a file changed since it was read, and when a rename or
 a deletion would leave a line behind that the server does not know.

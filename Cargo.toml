@@ -7,7 +7,7 @@ description = "Semantic Code Intelligence for Agents: symbol-level code navigati
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/alfatm/scia"
 readme = "README.md"
-keywords = ["lsp", "agent", "refactoring", "code-intelligence", "language-server"]
+keywords = ["lsp", "mcp", "agent", "code-intelligence", "language-server"]
 categories = ["command-line-utilities", "development-tools"]
 exclude = ["/.github", "/AGENTS.md", "/docs/scia-*", "/justfile", "/scripts"]
 

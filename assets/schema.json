@@ -979,6 +979,17 @@
       "required": ["target", "directory", "files", "next", "instructions"],
       "additionalProperties": false
     },
+    "mcp install": {
+      "type": "object",
+      "properties": {
+        "target": {"enum": ["claude", "opencode"]},
+        "command": {"type": "string", "description": "the client's own command that was run"},
+        "said": {"type": "string", "description": "what the client answered"},
+        "next": {"type": "string"}
+      },
+      "required": ["target", "command", "said", "next"],
+      "additionalProperties": false
+    },
     "version": {
       "type": "object",
       "properties": {

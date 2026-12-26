@@ -20,6 +20,7 @@ pub mod delta;
 pub mod doctor;
 pub mod edit;
 pub mod inspect;
+pub mod mcp;
 mod mentions;
 pub mod navigation;
 pub mod output;

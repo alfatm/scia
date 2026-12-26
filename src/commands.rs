@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile};
 use crate::calls::Calls;
-use crate::cli::{Cli, Command, SkillCommand, SymbolArgs};
+use crate::cli::{Cli, Command, McpCommand, SkillCommand, SymbolArgs};
 use crate::inspect::inspect;
 use crate::navigation::{self, Occurrence, Refs, Scope};
 use crate::output::{Completeness, Exit, Failure, Format, Meta, Report, SCHEMA_VERSION, Success};
@@ -17,7 +17,7 @@ use crate::resolve::{
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
 };
-use crate::{actions, doctor, edit, schema, skill, workspaces};
+use crate::{actions, doctor, edit, mcp, schema, skill, workspaces};
 
 /// The `result` and the `meta`.
 pub type Answer = Result<(Value, Meta), Failure>;
@@ -42,6 +42,13 @@ pub fn run(cli: &Cli) -> Report {
             // A refusal for its size would hide that the files were written.
             max_bytes = usize::MAX;
             skill::install(options, *target, *user, *force, &mut workspace)
+        }
+        Command::Mcp {
+            command: McpCommand::Install { target, user },
+        } => {
+            // As above.
+            max_bytes = usize::MAX;
+            mcp::install(options, *target, *user, &mut workspace)
         }
         Command::Find { pattern, limit, .. } if options.workspace.len() > 1 => {
             parse_selector(pattern).and_then(|_| workspaces::find(cli, usize::from(*limit)))
@@ -85,7 +92,8 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
         Command::Version
         | Command::Schema { .. }
         | Command::Doctor { .. }
-        | Command::Skill { .. } => {
+        | Command::Skill { .. }
+        | Command::Mcp { .. } => {
             let message = format!("{} opens no session", command.name());
             Err(Failure::new("internal_error", Exit::Internal, message))
         }

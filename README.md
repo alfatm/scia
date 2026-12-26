@@ -146,6 +146,28 @@ args = ["--stdio"]
 | TypeScript 7 instead: `executable = "/path/to/tsc"`, `args = ["--lsp", "--stdio"]` | faster, with diagnostics that are certain, but it takes no plugin: for projects without components |
 | `default_server` | only decides who is asked first; a name is looked for with every server whose files hold it |
 
+### Tell the agent
+
+There are two ways, and one is enough. **The skill** is for an agent with a shell, which runs the commands above; what
+[docs/performance.md](https://github.com/alfatm/scia/blob/main/docs/performance.md) measured is this way. **MCP** gives the
+same commands as tools, without a shell; every session pays for their descriptions, about 5,000 tokens where the client loads
+all tools at the start.
+
+| Agent | Skill | MCP |
+|---|---|---|
+| OpenCode | `scia skill install --target opencode` | `scia mcp install --target opencode` |
+| Claude Code | `scia skill install --target claude` | `scia mcp install --target claude` |
+| T3 Code | as for the agent that it runs | as for the agent that it runs |
+| Codex, not tried | | `codex mcp add scia -- scia mcp` |
+| any other | the text of `scia skill install` in its AGENTS.md | a local server on standard input and output: command `scia`, argument `mcp` |
+
+Each is for this project; `--user` makes it for all of yours.
+
+`scia mcp install` runs the client's own command, `opencode mcp add` or `claude mcp add`, and shows it in its answer, so the
+client writes its own configuration. The client starts `scia` by that name: it has to be in the `PATH` the client sees. A
+tool works in the directory the client started it in; `workspace` names another. The tools are those commands that ask and
+edit, always with the compact answer. `rename`, `replace`, `insert`, `delete` and `act` write nothing: `apply` does.
+
 The skill teaches a coding agent when to use scia, and how:
 
 | Command | Where the files go |

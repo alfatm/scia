@@ -26,7 +26,7 @@ const MAX_WORKSPACES: usize = 8;
     name = "scia",
     disable_help_subcommand = true,
     arg_required_else_help = false,
-    after_help = "`scia backend session|trust|capabilities|recovery|state …` manages the language servers behind it."
+    after_help = "`scia backend session|trust|capabilities|recovery|state …` manages the language servers behind it.\n`scia mcp` alone serves the commands as tools to an MCP client over standard input and output."
 )]
 pub struct Cli {
     #[command(flatten)]
@@ -400,6 +400,11 @@ pub enum Command {
         #[command(subcommand)]
         command: SkillCommand,
     },
+    /// Serve the commands as tools to an MCP client over standard input and output; `mcp install` adds it to one
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
+    },
     /// Show the versions of scia and its backend
     Version,
 }
@@ -491,7 +496,20 @@ pub enum SkillCommand {
     },
 }
 
-/// A coding agent that reads skills.
+#[derive(Debug, Clone, Subcommand)]
+pub enum McpCommand {
+    /// Add `scia mcp` to the MCP servers of one client, by the client's own command
+    Install {
+        /// The client that will start the server
+        #[arg(long, value_enum)]
+        target: Client,
+        /// For all your projects instead of this one
+        #[arg(long)]
+        user: bool,
+    },
+}
+
+/// A coding agent that reads skills and starts MCP servers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Client {
     Claude,
@@ -531,6 +549,7 @@ impl Command {
             Self::Doctor { .. } => "doctor",
             Self::Schema { .. } => "schema",
             Self::Skill { .. } => "skill install",
+            Self::Mcp { .. } => "mcp install",
             Self::Version => "version",
         }
     }

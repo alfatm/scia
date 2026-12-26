@@ -9,6 +9,7 @@ use std::time::Duration;
 use scia::cli::{self, Cli, Command, Parsed};
 use scia::commands;
 use scia::edit;
+use scia::mcp;
 use scia::output::{Exit, Failure, Format, Report};
 use serde_json::json;
 
@@ -28,6 +29,9 @@ fn main() -> ExitCode {
     }
     if arguments.get(1).is_some_and(|word| word == "backend") {
         return backend(&arguments);
+    }
+    if arguments.len() == 2 && arguments[1] == "mcp" {
+        return serve();
     }
     match cli::parse(&arguments) {
         Parsed::Run(cli) => {
@@ -79,6 +83,17 @@ fn backend(arguments: &[OsString]) -> ExitCode {
         );
     }
     exit
+}
+
+fn serve() -> ExitCode {
+    let served = mcp::serve();
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(std::io::stderr(), "scia: the MCP server stopped: {error}");
+            ExitCode::from(Exit::Internal as u8)
+        }
+    }
 }
 
 /// Runs the command on its own thread, because the backend's read from a hung Owner has no time limit.
