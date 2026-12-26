@@ -36,10 +36,14 @@ def prepare(work, clones, tasks):
     for name in {TASKS[task]["repo"] for task in tasks}:
         template = work / f"template-{name}"
         if not template.exists():
-            sh("git", "clone", "-q", "--no-hardlinks", clones[name], str(template))
-            sh("git", "checkout", "-q", REPOS[name]["commit"], cwd=template)
+            # Under its own name only when it is whole.
+            unready = work / f"unready-{name}"
+            shutil.rmtree(unready, ignore_errors=True)
+            sh("git", "clone", "-q", "--no-hardlinks", clones[name], str(unready))
+            sh("git", "checkout", "-q", REPOS[name]["commit"], cwd=unready)
             for command in REPOS[name]["prepare"]:
-                sh(*command, cwd=template)
+                sh(*command, cwd=unready)
+            unready.rename(template)
     for task in set(CHANGES) & set(tasks):
         right = work / f"right-{task}"
         if not right.exists():
@@ -52,13 +56,12 @@ def changed(directory):
     return {line[3:] for line in lines}
 
 
-def code(path):
-    """Without white space, commas and comments, but with the expectations of tests, which are `//^^^ error: …`."""
+def code(path, comments):
+    """Without white space and commas; without `comments` also without these, but with the expectations of tests, which are
+    `//^^^ error: …`."""
     if not path.exists():
         return None
-    # In Rust a line may begin with `*` as code.
-    comment = r"\s*//(?!\^)" if path.suffix == ".rs" else r"\s*(//|/?\*)"
-    lines = [line for line in path.read_text().splitlines() if not re.match(comment, line)]
+    lines = [line for line in path.read_text().splitlines() if comments or not re.match(r"\s*//(?!\^)", line)]
     return re.sub(r"[\s,]", "", "\n".join(lines))
 
 
@@ -73,7 +76,9 @@ def judge(work, task, directory, answer):
     files = changed(directory)
     if task in CHANGES:
         right = work / f"right-{task}"
-        wrong = sorted(f for f in files | changed(right) if code(directory / f) != code(right / f))
+        # The prompts of `n…` say that comments stay as they are.
+        comments = task.startswith("n")
+        wrong = sorted(f for f in files | changed(right) if code(directory / f, comments) != code(right / f, comments))
         return not wrong, f"differs: {wrong}" if wrong else ""
     if files:
         return False, f"left changes: {sorted(files)}"

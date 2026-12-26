@@ -9,7 +9,27 @@
   "none": "no MCP server, and `scia` in the shell says that it is not found",
   "scia": "8a28c7c"
  },
- "note": "All runs in one random order, three at a time, so the two arms compare in time.",
+ "note": "All runs in one random order, three at a time, so the two arms compare in time. The judge of these runs left out comments; the logged edits of n4 and n6 were read afterwards, and none changed a comment.",
+ "storeMembers": {
+  "note": "scia refs 8a28c7c, without an agent, for members of src/lib/stores/*.svelte.ts of chat-ui, against svelte-check",
+  "symbols": [
+   {"symbol": "conversations.remove", "usesByCompiler": 1, "usesByScia": 1, "sameLines": true, "warnings": ["other_languages"]},
+   {"symbol": "conversations.init", "usesByCompiler": 2, "usesByScia": 2, "sameLines": true, "warnings": ["other_languages", "projects_not_searched"]},
+   {"symbol": "conversations.refresh", "usesByCompiler": 4, "usesByScia": 4, "sameLines": true, "warnings": ["other_languages"]},
+   {"symbol": "mlAssistant.complete", "usesByCompiler": 8, "usesByScia": 8, "sameLines": true, "warnings": ["other_languages", "projects_not_searched"]},
+   {"symbol": "mlAssistant.toggle", "usesByCompiler": 14, "usesByScia": 14, "sameLines": true, "warnings": ["other_languages"]},
+   {"symbol": "mlRegistry.summary", "usesByCompiler": 10, "usesByScia": 10, "sameLines": true, "warnings": ["other_languages"]},
+   {"symbol": "mlRegistry.stop", "usesByCompiler": 3, "usesByScia": 3, "sameLines": true, "warnings": ["other_languages", "projects_not_searched"]},
+   {"symbol": "mlReview.draft", "usesByCompiler": 70, "usesByScia": 70, "sameLines": true, "warnings": ["other_languages"]},
+   {"symbol": "notifications.items", "usesByCompiler": 1, "usesByScia": 1, "sameLines": true, "warnings": ["other_languages"]},
+   {"symbol": "sidePane.active", "usesByCompiler": 10, "usesByScia": 10, "sameLines": true, "warnings": ["other_languages"]},
+   {"symbol": "sidePane.identifier", "usesByCompiler": 5, "usesByScia": 5, "sameLines": true, "warnings": ["other_languages"]},
+   {"symbol": "sidePane.reviewId", "usesByCompiler": 2, "usesByScia": 2, "sameLines": true, "warnings": ["other_languages"]},
+   {"symbol": "sidePane.closeTab", "usesByCompiler": 13, "usesByScia": 13, "sameLines": true, "warnings": []},
+   {"symbol": "sidePane.close", "usesByCompiler": 14, "usesByScia": 14, "sameLines": true, "warnings": ["other_languages", "projects_not_searched"]},
+   {"symbol": "queuedInputs.remove", "usesByCompiler": 6, "usesByScia": 6, "sameLines": true, "warnings": ["other_languages"]}
+  ]
+ },
  "runs": [
 {"model": "claude-haiku-5-5", "scenario": "n4", "arm": "scia", "run": 1, "ok": true, "why": "", "end": "success", "seconds": 30.8, "load": 25, "cost": 0.00753378, "inputTokens": 174401, "outputTokens": 2690, "toolCalls": 9, "tools": {"Bash": 5, "ToolSearch": 1, "mcp__scia__inspect": 1, "mcp__scia__rename": 1, "mcp__scia__apply": 1}, "refusals": []},
 {"model": "claude-haiku-5-5", "scenario": "n2", "arm": "none", "run": 1, "ok": true, "why": "", "end": "success", "seconds": 36.5, "load": 24, "cost": 0.012924129999999999, "inputTokens": 185542, "outputTokens": 8917, "toolCalls": 15, "tools": {"Grep": 6, "Read": 9}, "refusals": []},

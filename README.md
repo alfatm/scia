@@ -52,8 +52,8 @@ Text search shows the name and not whose it is, so the agent counts calls of a n
 hits.
 
 **Where it gains little:** in three projects of 100,000 to 300,000 lines, on six tasks that scia was not improved on, the same
-model was right in 72 of 72 runs with scia and in 72 of 72 without. With scia it read 6 to 26% fewer tokens in Rust and
-TypeScript, and 13 to 34% more in Svelte, where scia still warns of files that need no look.
+model was right in 72 of 72 runs with scia and in 72 of 72 without. With scia the runs cost about 20% less in Rust and
+TypeScript, and no less in Svelte.
 
 The descriptions of the tools take about 5,000 tokens where the client loads them all at the start.
 

@@ -150,15 +150,21 @@ Twelve runs of each task with scia and twelve without, all in one random order. 
 | the same: rename a method that three classes have (`n6`) | 12 and 12 | 160,000 | 180,000 | +13% | 34 | 39 |
 | **all of them** | **72 and 72 of 72** | | | **−5%** of the sum | | **−3%** of the sum |
 
-- **In code of this size scia makes this agent no better.** There are a few dozen hits and not a thousand, and the variables have telling names, such as
-  `sidePane.view`, so text search is enough. What scia gives here is a shorter way in Rust and TypeScript: a quarter fewer output
-  tokens over all six tasks.
-- **In Svelte it costs more, and that is scia's fault.** The list was right and whole, but came with warnings that the name also stands in 22
-  components and 120 other files, so the agent searched them all. For fifteen other symbols of the same project scia's list was that of
-  the compiler too, and 14 of the 15 had the first of these warnings.
-- In `n6` 8 of 12 agents did not use scia at all, and in `n5` 3 of 12, although its instructions ask for it.
+- **In code of this size scia makes this agent no better.** There are a few dozen hits and not a thousand, and the variables have
+  telling names, such as `sidePane.view`, so text search is enough.
+- **What it saves here is small.** Over all six tasks the sum of the medians is lower by 5% for input tokens (95% range by bootstrap: 19%
+  lower to 5% higher), 3% for time (12% lower to 5% higher), 25% for output tokens (20 to 33%) and 14% for cost (7 to 22%).
+  In Rust and TypeScript alone cost is 21% lower (14 to 31%). For one task the input tokens differ beyond chance only in `n2` and,
+  at the limit, in `n5`.
+- **In Svelte it saves nothing.** In `n5` it took more tokens and more time. The list was right and whole, but came with warnings that
+  the name also stands in 25 components and 123 other files, and agents went on to search them. How much of the difference that
+  makes is not measured: the 3 of 12 agents that did not use scia also read more than those that had none. For fifteen
+  other symbols of the same project scia's list was that of the compiler too, and 14 of the 15 had the first of these warnings.
+- In `n6` 8 of 12 agents did not use scia at all, although its instructions ask for it. They read 180,000 tokens, and the four that
+  did 162,000.
 - In `n1` 38 lines are of a feature that is off, so the server does not know them. The agent checked these, and the whole list with them.
-- The size of the code is not the only difference between the two tables: the names and the languages differ too.
+- The size of the code is not the only difference between the two tables, and within this one the larger projects gain no more: the
+  names and the languages differ too.
 
 ### Through MCP, version against version
 
