@@ -166,6 +166,32 @@ Twelve runs of each task with scia and twelve without, all in one random order. 
 - The size of the code is not the only difference between the two tables, and within this one the larger projects gain no more: the
   names and the languages differ too.
 
+#### The two Svelte tasks again
+
+After `8a28c7c` `refs` and `calls` no longer send the agent to components that the TypeScript server has read. Ten runs of each task and
+version, in one random order. All 60 were right. Medians.
+
+| Task | | Without scia | `8a28c7c` | After |
+|---|---|---|---|---|
+| list the 23 uses of a getter (`n5`) | input tokens | 150,000 | 154,000 | 152,000 |
+| | output tokens | 5,300 | 3,900 | 3,700 |
+| | seconds | 23 | 26 | 28 |
+| | searched the text after scia's answer | | 8 of 10 | 10 of 10 |
+| rename a method that three classes have (`n6`) | input tokens | 176,000 | 240,000 | 183,000 |
+| | output tokens | 4,700 | 5,500 | 3,000 |
+| | seconds | 30 | 36 | 34 |
+| | used scia | | 3 of 10 | 9 of 10 |
+
+- **The agent gains nothing from it in `n5`.** The warnings that sent it to 25 components and 123 files are gone, but it searches the
+  text as before. It says why: the line that is left tells which uses the server cannot know, and it takes that for a gap in the list.
+- That scia costs a third more tokens in `n5`, as in the table above, did not repeat: the difference is 1% here (28% lower to 33%
+  higher). It is slower than text search there, by 22% (3 to 44%).
+- In `n6` the new version took 45% fewer output tokens than the old one (7 to 59%), because more agents used `rename`. Why
+  more did is not known: they choose before the first answer, and what they read until then differs in one sentence.
+- **The command itself is faster**: 1.2 seconds instead of 15 for the getter of `n5` with a running server, and an answer in 0.9
+  seconds where it refused after 28 (`SidePaneStore/close`). The lists for the fifteen other symbols are still those of the compiler, and
+  2 of them are sent to a component, not 14.
+
 ### Through MCP, version against version
 
 The same tasks with `scia mcp` in the settings that `scia setup` makes, and no other word about scia. "Before" is 1.1.2, "after"
@@ -244,6 +270,7 @@ about a method with 293 uses; the lists of the others fit one page, or nearly.
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
 | 2026-12-27 | after 1.1.2, `69d150d` and `04a4ea5` | long lists in pages, before and after, through MCP, Haiku 5.5, $3.93 | 312 in all | 12 to 591 | [pages](benchmarks/2026-12-27-pages.json) |
+| 2026-12-26 | `8a28c7c` and after: what the server has read | the two Svelte tasks, without scia and through MCP, Haiku 5.5, $0.51 | 60 in all | 13 to 33 | [svelte](benchmarks/2026-12-26-svelte.json) |
 | 2026-12-26 | after 1.1.2, `8a28c7c` | six new tasks in three projects, without scia and through MCP, Haiku 5.5, $1.42 | 144 in all | 14 to 589 | [unseen](benchmarks/2026-12-26-unseen.json) |
 | 2026-12-26 | after 1.1.2: a preview of a rename at once | agents without scia and through MCP, Haiku 5.5, $2.45 | 101 in all | 18 to 312 | [haiku-with-and-without](benchmarks/2026-12-26-haiku-with-and-without.json) |
 | 2026-12-26 | after 1.1.2: what the other places are | agents through MCP, Haiku 5.5, $1.57 | 175 in all | 11 to 252 | [haiku-errors](benchmarks/2026-12-26-haiku-errors.json) |

@@ -8,6 +8,13 @@
   tells which part the answer has, and `page.next` is the next offset.
 - `refs` tells which files the uses on the next pages are in, and `--in PATH` gives those of one file or directory.
 - `outline` shows a Rust `mod tests` as one line with how much is in it; `--tests` lists that too.
+- **Far fewer false alarms about Svelte components and large TypeScript projects.** `refs` and `calls` sent the agent to
+  every component and to all files over 100 that hold the name, although the server had read them. Now they do so only for
+  those that it has not read, cannot parse or that are written without types. For the others `other_mentions` says in one line
+  which uses the server cannot know. In scripts that it has read, such uses are not told. `rename` still lists every line,
+  because it is written.
+- **`Class/member` without a file is found faster in a project with components**: only files that name the class are read. In
+  one project a question took 1 second instead of 15, and one that was refused because too many files held the name is answered.
 
 ## 1.1.1
 

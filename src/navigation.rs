@@ -103,13 +103,15 @@ impl Occurrence {
 
     /// Asks for places in all projects that may use the name: shows the server files that hold it first, and more of them
     /// when the answer leaves some out. Warns of what could not be searched, and of the files that the server does not
-    /// look into.
+    /// look into. With `trust` it believes the server that it knows what stands in the files that it reads: for an answer
+    /// that nothing is written by.
     pub fn ask_everywhere(
         &self,
         session: &mut Session,
+        trust: bool,
         call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
     ) -> Result<Everywhere, Failure> {
-        let uses = projects::show_uses(session, &self.file, self.name());
+        let uses = projects::show_uses(session, &self.file, self.name(), trust);
         let answer = self.ask(session, &call)?;
         let spots = spots(session, &answer.result.result)?;
         let mut everywhere = Everywhere {
@@ -587,7 +589,7 @@ fn columns(
 
 pub fn implementations(session: &mut Session, place: &PlaceArgs) -> Result<(Value, Meta), Failure> {
     let place = Occurrence::named(session, place)?;
-    let found = place.ask_everywhere(session, lspctl::Backend::implementation)?;
+    let found = place.ask_everywhere(session, false, lspctl::Backend::implementation)?;
     let mut part = places(session, &found.answer, &found.spots);
     if found.unsearched.is_some() {
         part.lacks(PROJECTS_NOT_SEARCHED);
@@ -697,7 +699,7 @@ pub struct Refs {
 }
 
 pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result<Part, Failure> {
-    let everywhere = place.ask_everywhere(session, |backend, file, at| {
+    let everywhere = place.ask_everywhere(session, true, |backend, file, at| {
         backend.references(file, at, options.declaration, PAGE)
     })?;
     // The first page has told it, and nothing has changed since.

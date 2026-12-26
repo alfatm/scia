@@ -411,7 +411,7 @@ fn rename(
     let file = Path::new(&source.file);
     let occurrence = Occurrence::of(target)?;
     // First, because it waits for the index: before that the server knows nothing to rename.
-    let references = occurrence.ask_everywhere(session, |backend, file, at| {
+    let references = occurrence.ask_everywhere(session, false, |backend, file, at| {
         backend.references(file, at, true, MAX_REFERENCES)
     })?;
     let unresolved = occurrence.unresolved(session, &references)?;

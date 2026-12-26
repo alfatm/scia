@@ -33,5 +33,6 @@ pub mod setup;
 pub mod skill;
 pub mod symbols;
 pub mod text;
+mod tsserver;
 mod unresolved;
 pub mod workspaces;
