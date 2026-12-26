@@ -75,9 +75,9 @@ impl GlobalOptions {
 /// How a command names one definition.
 #[derive(Debug, Clone, Args)]
 pub struct SymbolArgs {
-    /// name, Type/method, or /name for the top level of a file
+    /// name, Type/method, or /name at the top level
     pub symbol: Option<String>,
-    /// The file the symbol is in
+    /// The symbol's file
     #[arg(long)]
     pub file: Option<String>,
     /// function, method, struct, …
@@ -93,7 +93,7 @@ pub struct SymbolArgs {
 pub struct PlaceArgs {
     #[command(flatten)]
     pub symbol: SymbolArgs,
-    /// A place in FILE instead of SYMBOL, both numbers from 1, the column in characters
+    /// Instead of SYMBOL a place in FILE, from 1, in characters
     #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position, requires = "file")]
     pub position: Option<SourcePosition>,
 }
@@ -107,7 +107,7 @@ pub struct RangeArgs {
     /// The code itself, which stands in FILE only once
     #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub text: Option<String>,
-    /// Where the code begins, both numbers from 1, the column in characters
+    /// Where the code begins, from 1, in characters
     #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position)]
     pub position: Option<SourcePosition>,
     /// Where it ends, after its last character; without it the place is a point
@@ -336,7 +336,7 @@ pub enum Command {
         /// The symbol and its new name; with --locator only the new name
         #[arg(required = true, num_args = 1..=2, value_names = ["SYMBOL", "NEW_NAME"])]
         names: Vec<String>,
-        /// The file the symbol is in
+        /// The symbol's file
         #[arg(long)]
         file: Option<String>,
         /// function, method, struct, …
@@ -370,7 +370,7 @@ pub enum Command {
     Apply {
         /// The `previewId` of a preview
         id: String,
-        /// Tell which diagnostics the change added to and removed from the files it wrote; when --timeout is over, no further file is asked about
+        /// Tell which diagnostics the change added to and removed from the files it wrote; when the time is over, no further file is asked about
         #[arg(long)]
         diagnostics: bool,
     },
@@ -415,9 +415,9 @@ pub enum Command {
 
 #[derive(Debug, Clone, Args)]
 pub struct EditArgs {
-    /// name, Type/method, or /name for the top level of a file
+    /// name, Type/method, or /name at the top level
     pub symbol: Option<String>,
-    /// The file the symbol is in
+    /// The symbol's file
     #[arg(long)]
     pub file: Option<String>,
     /// function, method, struct, …

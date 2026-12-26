@@ -68,6 +68,21 @@ const TOOLS: [(&str, Effect); 21] = [
     ("replace", Effect::Previews),
 ];
 
+/// Whether a tool has a parameter of every command. Each costs every session its description, in every tool.
+fn offered(command: &str, option: &str) -> bool {
+    match option {
+        // Elsewhere the files, or the name in them, tell the server.
+        "server" => matches!(command, "diagnostics" | "doctor"),
+        "timeout" => !matches!(
+            command,
+            "apply" | "preview show" | "receipt show" | "recovery status"
+        ),
+        // What is cut there, `receipt_show` and `diagnostics` have.
+        "max_output_bytes" => command != "apply",
+        _ => true,
+    }
+}
+
 struct Tool {
     /// As it is typed.
     command: &'static str,
@@ -112,7 +127,11 @@ impl Tool {
     fn new(name: &'static str, effect: Effect, command: &clap::Command) -> Self {
         let about = command.get_about().map(ToString::to_string);
         let mut description = about.unwrap_or_default();
-        let mut parameters: Vec<Parameter> = command.get_arguments().flat_map(parameters).collect();
+        let arguments = command.get_arguments();
+        let mut parameters: Vec<Parameter> = arguments
+            .filter(|argument| offered(name, argument.get_id().as_str()))
+            .flat_map(parameters)
+            .collect();
         for group in command.get_groups().filter(|group| group.is_required_set()) {
             let of_group = |parameter: &&mut Parameter| {
                 let mut members = group.get_args();
@@ -126,10 +145,6 @@ impl Tool {
             let names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
             description.push_str(". Needs one of: ");
             description.push_str(&names.join(", "));
-        }
-        let limit = parameters.iter_mut().find(|one| one.name == "timeout");
-        if let Some(limit) = limit.filter(|_| effect == Effect::Writes) {
-            limit.schema["description"] = json!("Of `diagnostics`; the writing itself has none");
         }
         Self {
             command: name,
@@ -148,6 +163,7 @@ impl Tool {
         described.collect()
     }
 
+    /// The schema leaves out what a call is refused for anyway: other parameters, and numbers below 1.
     fn listed(&self) -> Value {
         let properties: Map<String, Value> = self
             .parameters
@@ -160,15 +176,14 @@ impl Tool {
             .filter(|parameter| parameter.required)
             .map(|parameter| parameter.name.as_str())
             .collect();
+        let mut schema = json!({"type": "object", "properties": properties});
+        if !required.is_empty() {
+            schema["required"] = json!(required);
+        }
         json!({
             "name": self.name(),
             "description": self.description,
-            "inputSchema": {
-                "type": "object",
-                "properties": properties,
-                "required": required,
-                "additionalProperties": false,
-            },
+            "inputSchema": schema,
             "annotations": {
                 "readOnlyHint": self.effect == Effect::Reads,
                 "destructiveHint": self.effect == Effect::Writes,
@@ -244,20 +259,14 @@ impl Tool {
 fn parameters(argument: &clap::Arg) -> Vec<Parameter> {
     let id = argument.get_id().as_str();
     let help = argument.get_help().map(ToString::to_string);
-    // Those of every tool are short, because each tool repeats them.
+    // Short, because so many tools repeat them.
     let help = match id {
         "server" => "Language server to ask, by its configured name".to_owned(),
         "timeout" => "Such as 2m".to_owned(),
-        "max_output_bytes" => "Largest answer, at least 1024 [default: 16384]".to_owned(),
-        "position" => format!(
-            "{}, as LINE:COLUMN such as 20:12, with `file`",
-            help.unwrap_or_default()
-        ),
+        "max_output_bytes" => "[default: 16384]".to_owned(),
+        "position" => format!("{}: LINE:COLUMN", help.unwrap_or_default()),
         "end" => format!("{}; as LINE:COLUMN", help.unwrap_or_default()),
-        "file" | "scope" => format!(
-            "{}, relative to the root of the project",
-            help.unwrap_or_default()
-        ),
+        "file" | "scope" => format!("{}, from the project root", help.unwrap_or_default()),
         _ => help.unwrap_or_default(),
     };
     let text = |name: &str, place, required, description: &str| Parameter {
@@ -274,14 +283,14 @@ fn parameters(argument: &clap::Arg) -> Vec<Parameter> {
         | "expected_digest" => return Vec::new(),
         "stdin" => return vec![text("text", Place::StandardInput, true, "The new text")],
         "names" => {
-            let symbol = "name, Type/method, or /name for the top level of a file";
+            let symbol = "name, Type/method, or /name at the top level";
             return vec![
                 text("symbol", Place::Positional, true, symbol),
                 text("new_name", Place::Positional, true, "Its new name"),
             ];
         }
         "workspace" => {
-            let about = "Absolute path of another worktree or project";
+            let about = "Absolute path of another project";
             return vec![text(id, Place::Workspace, false, about)];
         }
         _ => {}
@@ -289,7 +298,7 @@ fn parameters(argument: &clap::Arg) -> Vec<Parameter> {
     let value = argument.get_value_names().and_then(<[_]>::first);
     let mut schema = match value.map(|value| value.as_str()) {
         _ if !argument.get_action().takes_values() => json!({"type": "boolean"}),
-        Some("N") => json!({"type": "integer", "minimum": 1}),
+        Some("N") => json!({"type": "integer"}),
         _ => json!({"type": "string"}),
     };
     let values = argument.get_possible_values();
@@ -568,11 +577,44 @@ mod tests {
             for (name, property) in properties {
                 assert_ne!(property["description"], "", "{name} {listed}");
             }
-            for name in schema["required"].as_array().unwrap() {
+            for name in schema["required"].as_array().into_iter().flatten() {
                 assert!(properties.contains_key(name.as_str().unwrap()), "{listed}");
             }
         }
         assert!((1..=4096).contains(&INSTRUCTIONS.len()));
+    }
+
+    /// Some clients put the whole list before every session.
+    #[test]
+    fn the_list_of_tools_stays_short() {
+        let listed = Tool::all().into_iter().map(|tool| {
+            let mut listed = tool.listed();
+            // For the client, not for the model.
+            listed["annotations"].take();
+            listed.to_string().len()
+        });
+        let size: usize = listed.sum();
+        assert!(size < 16_500, "{size} bytes");
+    }
+
+    #[test]
+    fn a_tool_has_no_option_that_does_nothing_there() {
+        let with = |option: &str| -> Vec<String> {
+            let tools = Tool::all().into_iter();
+            let with = tools.filter(|tool| tool.parameters.iter().any(|one| one.name == option));
+            with.map(|tool| tool.name()).collect()
+        };
+        assert_eq!(with("server"), ["diagnostics", "doctor"]);
+        // It waits for an index, and a list of files that is cut must be had whole.
+        assert!(with("timeout").contains(&"doctor".to_owned()));
+        assert!(!with("timeout").contains(&"apply".to_owned()));
+        for tool in ["receipt_show", "recovery_status", "preview_show"] {
+            assert!(
+                with("max_output_bytes").contains(&tool.to_owned()),
+                "{tool}"
+            );
+        }
+        assert_eq!(with("workspace").len(), TOOLS.len());
     }
 
     #[test]
