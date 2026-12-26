@@ -91,6 +91,15 @@ pub fn servers_for(session: &mut Session, name: &str, exact: bool) -> Result<Ser
     let routes = session.routes()?;
     let only = session.chosen_server().map(str::to_owned);
     let first = only.clone().or_else(|| routes.default.clone());
+    if first.is_none() && routes.extensions.is_empty() {
+        let message =
+            "no language server is configured; `scia doctor` tells what to write, and where";
+        return Err(Failure::new(
+            "backend_unavailable",
+            Exit::Unavailable,
+            message,
+        ));
+    }
     let mut others = routes.extensions.iter().map(|(_, server)| server);
     let several = only.is_none() && others.any(|server| Some(server) != first.as_ref());
     let rust = |server: &String| routes.is_only_rust(server);

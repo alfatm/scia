@@ -2922,6 +2922,11 @@ fn doctor_without_configuration_gives_the_text_to_write() {
     let config = fixture.path("config/lspctl/config.toml");
     std::fs::remove_file(&config).unwrap();
     let before = fixture.digests();
+    // "no symbols" would be an answer, and nobody was asked.
+    for arguments in [["find", "create"], ["read", "OrderService/create"]] {
+        let refused = fixture.scia(&arguments).refused(4, "backend_unavailable");
+        assert!(refused["message"].as_str().unwrap().contains("scia doctor"));
+    }
     let doctor = fixture.doctor(&["--start"]);
     assert_eq!(doctor["ready"], false);
     assert_eq!(problems(&doctor), ["configuration_missing"]);
