@@ -37,9 +37,18 @@ tasks. Claude Code in a workspace of 587,000 lines, against the same agent with 
 | add a parameter to a function, change a text | no gain: the compiler and text search do that as well |
 
 These are medians of three to five runs. scia was improved on the list and the rename of a common name, so expect less than
-their best figures. The agent ran scia as a command, with the text of `scia skill install` in its CLAUDE.md. Through MCP it
-gets the same answers and advice, but that was not measured, and the descriptions of the tools take about 5,000 tokens where
-the client loads them all at the start.
+their best figures. The agent was Opus 5.5, and ran scia as a command, with the text of `scia skill install` in its CLAUDE.md.
+
+**Fewer wrong answers:** a small model gains the most. Haiku 5.5 through MCP, as `scia setup` connects it, on five such tasks:
+
+| | With text search | With scia |
+|---|---|---|
+| right answers | 50 of 62 | 117 of 119 |
+| the list of all 147 uses | 3 of 9 | 35 of 35 |
+| input tokens, medians of the five tasks added up | 3.7 million | 0.9 million |
+
+Text search shows the name and not whose it is, so the agent counts calls of a namesake and loses real ones among hundreds of
+hits. The descriptions of the tools take about 5,000 tokens where the client loads them all at the start.
 
 **What it takes:** scia itself is small. The gigabytes you may see belong to rust-analyzer, which needs them for any client,
 an editor too. Eight agents at work in that same workspace of 587,000 lines:

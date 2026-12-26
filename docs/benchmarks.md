@@ -98,7 +98,41 @@ in the project's CLAUDE.md, against the same agent without scia. Measured on 202
 
 The list and the rename of 28 uses are tasks that scia was improved on.
 
-### Through MCP
+### scia against text search
+
+Haiku 5.5 with `scia mcp`, and the same agent without scia, which has `rg`, its own search and the compiler. Measured on
+2026-12-26 on the same 587,000 lines; medians of the input tokens. What the tasks ask is in
+[agent-comparison.json](agent-comparison.json).
+
+| Task | Without scia: right, tokens | With scia | Tokens |
+|---|---|---|---|
+| list all 147 uses of a method (`h1`) | 3 of 9, 1,908,000 | 35 of 35, 131,000 | −93% |
+| which of eight methods are unused (`h7`) | 8 of 10, 902,000 | 20 of 20, 174,000 | −81% |
+| who calls a method, its file named (`h4`) | 13 of 15, 306,000 | 18 of 20, 140,000 | −54% |
+| the same, no file named (`h9`) | 12 of 14, 312,000 | 20 of 20, 225,000 | −28% |
+| rename a method of a trait, no file named (`h8`) | 14 of 14, 254,000 | 24 of 24, 194,000 | −24% |
+| **all of them** | **50 of 62 right** | **117 of 119 right** | **−77%** of the sum |
+| change a text, no work for scia (`h6`) | 5 of 5, 57,000 | 10 of 10, 63,000 | +10% |
+
+What goes wrong, and what scia does about it:
+
+| Error | Without scia | With scia | Why |
+|---|---|---|---|
+| counts a call of another method with the same name | 4 answers, each with `self.krate(f.db)`, which calls a trait's method | none | text shows the name and not whose it is. The server knows, and the answer says so of every place that looks like a use |
+| calls a method unused that the task did not ask about | 2 answers, both `TypeOrConstParam::parent` | none | the agent sorts the hits of all methods called `parent` itself, and mixes up their types. scia is asked about each of the eight by name |
+| leaves out a use in a list | 4 answers, two of them with the first error too | none | the agent goes through hundreds of hits by hand; scia gives the whole list with its lines |
+| names the wrong function around a use | 4 answers | 1 | the agent guesses the function from a few lines. scia names it with `group_by`; in the one answer it did, and the agent wrote another after reading the code itself |
+| leaves out the fence that the task asks for | none | 1 | nothing to do with scia |
+
+- **Time:** 15 runs without scia and 14 with it, in one random order, so under the same load: 55 against 38 seconds for `h4`, 60 against 43
+  for `h9`, 42 against 32 for `h8`. That is a quarter to a third less. The other runs without scia had a busier machine and do not compare.
+- The sum of the medians is mostly that of the first two tasks; a question with few answers saves less.
+- scia was improved on these very tasks, so expect less than that of others. The runs with it are of three versions of one day.
+- Nothing here says that the first line of the instructions, which names these figures to the agent, changes what it does: it came
+  together with the new `rename`.
+- The rename takes two calls of scia since its preview comes at once, in 9 of 9 runs; before it was three in 34 of 35.
+
+### Through MCP, version against version
 
 The same tasks with `scia mcp` in the settings that `scia setup` makes, and no other word about scia. "Before" is 1.1.2, "after"
 has shorter tools and instructions, which name the parameters as they are. Measured on 2026-12-26 with
@@ -139,7 +173,7 @@ has shorter tools and instructions, which name the parameters as they are. Measu
 
 | What | Why |
 |---|---|
-| agents without scia beside those with MCP | needs paid runs; the table of 2026-12-25 is of scia as a command |
+| Opus without scia beside Opus with MCP | needs paid runs; the table of 2026-12-25 is of scia as a command |
 | other tools on the same tasks | needs paid runs |
 | times on an idle machine | the machine has not been idle |
 | memory of the TypeScript and Svelte servers | the benchmark is for Rust only |
@@ -148,6 +182,7 @@ has shorter tools and instructions, which name the parameters as they are. Measu
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-26 | after 1.1.2: a preview of a rename at once | agents without scia and through MCP, Haiku 5.5, $2.45 | 101 in all | 18 to 312 | [haiku-with-and-without](benchmarks/2026-12-26-haiku-with-and-without.json) |
 | 2026-12-26 | after 1.1.2: what the other places are | agents through MCP, Haiku 5.5, $1.57 | 175 in all | 11 to 252 | [haiku-errors](benchmarks/2026-12-26-haiku-errors.json) |
 | 2026-12-26 | 1.1.2 and four later texts | agents through MCP, Haiku 5.5 and Opus 5.5, $5.77 | 195 in all | 9 to 72 | [mcp-agents](benchmarks/2026-12-26-mcp-agents.json) |
 | 2026-12-26 | 1.1.1, `d2b1b12` | memory of eight agents in three workspaces | 3 | 19 to 65 | [memory](benchmarks/2026-12-26-memory.json) |

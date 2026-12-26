@@ -6,8 +6,9 @@
 
 The prompts and the answers are in ../agent-comparison.json, the right changes in agents/. The clone must hold the commit below.
 Each run has a copy of the sources, a cold language server and a state directory of its own; the user's settings, memory and
-other MCP servers are left out. `RUSTUP_TOOLCHAIN` must be the toolchain of the configured rust-analyzer: it cannot run the
-proc macros that another one has built, and then knows less. The variants run in a random order, three at a time.
+other MCP servers are left out. `--scia none=` is the same agent without scia. `RUSTUP_TOOLCHAIN` must be the toolchain that
+`rustc` in PATH belongs to, or unset: rust-analyzer cannot load the proc macros that another one has built, and then knows
+less. The variants run in a random order, three at a time.
 """
 import argparse, json, os, random, re, shutil, subprocess, threading, time
 from concurrent.futures import ThreadPoolExecutor
@@ -126,12 +127,13 @@ class Bench:
         path = state / "bin"
         path.mkdir()
         wrapper = path / "scia"
-        wrapper.write_text(f'#!/bin/sh\nexport XDG_STATE_HOME="{state}"\nexec "{scia}" "$@"\n')
+        run = f'export XDG_STATE_HOME="{state}"\nexec "{scia}" "$@"' if scia else "echo scia: not found >&2; exit 127"
+        wrapper.write_text(f"#!/bin/sh\n{run}\n")
         wrapper.chmod(0o755)
         hidden = ("CLAUDE", "T3", "ENABLE_TOOL_SEARCH")
         env = {key: value for key, value in os.environ.items() if not key.startswith(hidden)}
         env["PATH"] = f"{path}:{env['PATH']}"
-        servers = {"mcpServers": {"scia": {"command": str(wrapper), "args": ["mcp"]}}}
+        servers = {"mcpServers": {"scia": {"command": str(wrapper), "args": ["mcp"]}} if scia else {}}
         command = ["claude", "-p", TASKS[task]["prompt"] + RULES, "--model", given.model, "--effort", "medium",
             "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources", "",
             "--strict-mcp-config", "--mcp-config", json.dumps(servers), "--max-budget-usd", str(given.run_budget),
@@ -191,7 +193,7 @@ def main():
     with ThreadPoolExecutor(3) as pool:
         waiting = []
         for number in range(first, last + 1):
-            block = [(task, arm, Path(path).resolve(), number) for task in given.tasks.split(",") for arm, path in arms]
+            block = [(task, arm, path and Path(path).resolve(), number) for task in given.tasks.split(",") for arm, path in arms]
             random.shuffle(block)
             waiting += [pool.submit(bench.run, *job) for job in block]
         for run in waiting:
