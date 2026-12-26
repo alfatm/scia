@@ -14,9 +14,9 @@ use crate::backend::{Answer, Session, SourceFile, Text};
 use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
 use crate::projects::{self, PROJECTS_NOT_SEARCHED, is_rust};
-use crate::resolve::{MAX_FILES, Target, inside, resolve_to_read};
+use crate::resolve::{MAX_FILES, Namesake, Target, inside, resolve_to_read};
 use crate::rust_text::Used;
-use crate::symbols::{Precision, Symbol, SymbolKind, own_type};
+use crate::symbols::{Precision, Symbol, SymbolKind, impl_of_trait, own_type};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
 use crate::unresolved::{Listed, Unresolved};
 
@@ -32,6 +32,10 @@ pub struct Occurrence {
     pub path: Option<String>,
     kind: Option<SymbolKind>,
     own_type: Option<String>,
+    left_out: Vec<Namesake>,
+    /// It may be a member of a trait or of an implementation of one, as whatever stands at a position: a call through the
+    /// trait may reach it, and the server names only the trait's then.
+    of_trait: bool,
 }
 
 impl Occurrence {
@@ -53,6 +57,8 @@ impl Occurrence {
             path: None,
             kind: None,
             own_type: None,
+            left_out: Vec::new(),
+            of_trait: true,
         })
     }
 
@@ -89,6 +95,8 @@ impl Occurrence {
             path: Some(target.symbol.qualified()),
             kind: Some(target.symbol.kind),
             own_type: container.and_then(|name| own_type(name)).map(str::to_owned),
+            left_out: target.left_out.clone(),
+            of_trait: of_trait(target),
         })
     }
 
@@ -166,6 +174,7 @@ impl Occurrence {
             spots: &listed.spots,
             whole: listed.whole_page(),
             defined,
+            left_out: &self.left_out,
         };
         let itself = (self.file.file.as_str(), self.at);
         Unresolved::of(session, &used, itself, &listed)
@@ -194,6 +203,16 @@ impl Occurrence {
         session.require_same_bytes(&self.file, &answer.result.evidence)?;
         Ok(answer)
     }
+}
+
+fn of_trait(target: &Target) -> bool {
+    let Some((_, container)) = target.symbol.path.split_last() else {
+        return false;
+    };
+    let in_impl = container.last().and_then(|block| impl_of_trait(block));
+    let mut symbols = target.file.symbols.iter();
+    in_impl == Some(true)
+        || symbols.any(|symbol| symbol.path == container && symbol.kind == SymbolKind::Interface)
 }
 
 /// The answer to a question about all projects.
@@ -698,6 +717,8 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     unresolved.warn(session, place.name());
     let known = !unknown && whole_page && unsearched.is_none() && answer.gap.is_none();
     let known = known.then_some(total);
+    let certain = known.is_some() && !place.of_trait;
+    let elsewhere = unresolved.elsewhere().filter(|_| certain);
     let lacks = |mut part: Part, cut: bool| {
         if unsearched.is_some() {
             part.lacks(PROJECTS_NOT_SEARCHED);
@@ -713,7 +734,8 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         part
     };
     if options.count {
-        let result = json!({"total": known, "files": by_file(&spots)});
+        let mut result = json!({"total": known, "files": by_file(&spots)});
+        add(&mut result, "elsewhere", elsewhere);
         let part = Part::new(result, Completeness::Unknown, &answer);
         return Ok(lacks(part, false));
     }
@@ -745,7 +767,8 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         }
     }
 
-    let result = json!({"total": known, "items": items.items});
+    let mut result = json!({"total": known, "items": items.items});
+    add(&mut result, "elsewhere", elsewhere);
     let mut part = Part::new(result, Completeness::Unknown, &answer);
     part.take_state(&items);
     if !grouped {
@@ -755,6 +778,13 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         part.lacks("grouping_limited");
     }
     Ok(lacks(part, total > options.limit))
+}
+
+/// Adds a field that is there only when it has something to say.
+fn add(result: &mut Value, name: &str, value: Option<Value>) {
+    if let Some(value) = value {
+        result[name] = value;
+    }
 }
 
 /// How many of the places each file has, in the order of the files.

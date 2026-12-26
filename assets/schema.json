@@ -348,10 +348,38 @@
             "additionalProperties": false
           }
         },
-        "filesTruncated": {"const": true, "description": "the size limit cut `files`"}
+        "filesTruncated": {"const": true, "description": "the size limit cut `files`"},
+        "elsewhere": {"$ref": "#/$defs/elsewhere"}
       },
       "required": ["total"],
       "oneOf": [{"required": ["items"]}, {"required": ["files"]}],
+      "additionalProperties": false
+    },
+    "elsewhere": {
+      "type": "object",
+      "description": "Rust: the places that look like a use and are none for the server. Only when it was asked about each, and not for what belongs to a trait",
+      "properties": {
+        "total": {"type": "integer", "minimum": 0, "description": "how many are of another symbol"},
+        "unknown": {"type": "integer", "minimum": 0, "description": "how many lines the warning `unresolved_uses` is about"},
+        "namesakes": {
+          "type": "array",
+          "maxItems": 5,
+          "description": "those that are of a method which `trait_methods_left_out` names",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": {"type": "string"},
+              "line": {"type": "integer", "minimum": 1},
+              "path": {"type": "string", "description": "what the server says it is"},
+              "text": {"type": "string"}
+            },
+            "required": ["file", "line", "path", "text"],
+            "additionalProperties": false
+          }
+        },
+        "namesakesTruncated": {"const": true, "description": "there are more of them"}
+      },
+      "required": ["total", "unknown", "namesakes"],
       "additionalProperties": false
     },
     "calls": {
@@ -481,10 +509,26 @@
               "properties": {
                 "total": {"type": ["integer", "null"], "description": "null when the server did not list all"},
                 "items": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}},
+                "files": {
+                  "type": "array",
+                  "description": "with --count instead of `items`: how many uses each file has",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
+                      "count": {"type": "integer", "minimum": 1},
+                      "external": {"const": true}
+                    },
+                    "required": ["file", "count"],
+                    "additionalProperties": false
+                  }
+                },
+                "elsewhere": {"$ref": "#/$defs/elsewhere"},
                 "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
                 "reason": {"type": "string", "description": "why the status is not ok"}
               },
-              "required": ["total", "items", "status"],
+              "required": ["total", "status"],
+              "oneOf": [{"required": ["items"]}, {"required": ["files"]}],
               "additionalProperties": false
             },
             {"$ref": "#/$defs/failedPart"}

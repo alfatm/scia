@@ -347,10 +347,12 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
     if whole.len() <= max_bytes {
         return Ok(whole);
     }
+    let shorter = without_elsewhere(&success);
     success.meta.truncate("max_output_bytes");
     let kept = if success.result.get("target").is_some() {
         let parts = [
             ("refs", "items"),
+            ("refs", "files"),
             ("diagnostics", "items"),
             ("source", "source"),
         ];
@@ -403,6 +405,9 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
     } else {
         shrink_files(&mut success, max_bytes, render)
     };
+    if let Some(shorter) = shorter.filter(|_| kept.is_none()) {
+        return fit(shorter, format, max_bytes);
+    }
     kept.ok_or_else(|| {
         Failure::new(
             "output_too_large",
@@ -410,6 +415,18 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
             format!("the answer does not fit {max_bytes} bytes; raise --max-output-bytes"),
         )
     })
+}
+
+/// The answer without what it says of places that are no uses; `None` when it says nothing of them.
+fn without_elsewhere(success: &Success) -> Option<Success> {
+    let mut shorter = success.clone();
+    let list = if shorter.result["target"].is_object() {
+        &mut shorter.result["refs"]
+    } else {
+        &mut shorter.result
+    };
+    list.as_object_mut()?.remove("elsewhere")?;
+    Some(shorter)
 }
 
 /// `count` items of the workspaces of one answer, taken from each in turn, so that one with many does not push out the rest.
@@ -1018,8 +1035,37 @@ fn references(text: &mut String, result: &Value) {
         None => format!("at least {} references (LSP scope)", items.len()),
     };
     line(text, &count);
+    elsewhere(text, &result["elsewhere"]);
     for item in items {
         line(text, &format!("  {}", location_line(item)));
+    }
+}
+
+/// What the other places are that hold the name. It stands before the list, whose end may be cut off.
+fn elsewhere(text: &mut String, elsewhere: &Value) {
+    let total = elsewhere["total"].as_u64().unwrap_or_default();
+    if total == 0 {
+        return;
+    }
+    let checked = format!(
+        "checked: {total} other places in Rust files look like a use, and the server says that each is another symbol: do not count them"
+    );
+    line(text, &checked);
+    let namesakes = elsewhere["namesakes"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    for namesake in namesakes {
+        let field = |name: &str| namesake[name].as_str().unwrap_or_default();
+        let place = format!("{}:{}", field("file"), namesake["line"]);
+        let (path, code) = (field("path"), field("text"));
+        line(text, &format!("  no use: {place} calls `{path}`  {code}"));
+    }
+    if elsewhere["namesakesTruncated"] == true {
+        line(text, "  no use: more lines like these");
+    }
+    if !namesakes.is_empty() {
+        let reason = "  Rust takes the trait's method there although the type has its own: on a reference, one with `&self` comes before one with `self`";
+        line(text, reason);
     }
 }
 
@@ -1032,6 +1078,7 @@ fn counts(text: &mut String, result: &Value) {
         None => format!("at least {listed}"),
     };
     line(text, &format!("{count} references (LSP scope)"));
+    elsewhere(text, &result["elsewhere"]);
     for file in files {
         line(
             text,
@@ -1124,6 +1171,8 @@ fn inspected(text: &mut String, result: &Value) {
         line(text, &format!("{name}: {status}{reason}"));
         if let Some(source) = part["source"].as_str().filter(|_| name == "source") {
             block(text, source);
+        } else if part["files"].is_array() {
+            counts(text, part);
         } else if part["items"].is_array() && name == "refs" {
             references(text, part);
         } else if part["items"].is_array() {
@@ -1721,6 +1770,30 @@ mod tests {
             shown("inspect", cut),
             "f  function  a.rs\ndiagnostics: partial (output_budget)\n"
         );
+    }
+
+    #[test]
+    fn compact_references_tell_what_the_other_places_are() {
+        let namesake =
+            json!({"file": "b.rs", "line": 5, "path": "impl T for A/f", "text": "self.f()"});
+        let mut success = success(json!({
+            "total": 1,
+            "files": [{"file": "a.rs", "count": 1}],
+            "elsewhere": {"total": 7, "unknown": 0, "namesakes": [namesake]},
+        }));
+        success.command = "refs";
+        let whole = success_compact(&success);
+        let lines: Vec<&str> = whole.lines().collect();
+        assert_eq!(lines[0], "1 references (LSP scope)");
+        assert!(lines[1].starts_with("checked: 7 other places"), "{whole}");
+        assert_eq!(
+            lines[2],
+            "  no use: b.rs:5 calls `impl T for A/f`  self.f()"
+        );
+        assert!(lines[3].contains("`&self` comes before one with `self`"));
+        assert_eq!(lines[4], "  a.rs  1");
+        success.result["elsewhere"] = json!({"total": 0, "unknown": 2, "namesakes": []});
+        assert!(!success_compact(&success).contains("checked"));
     }
 
     #[test]

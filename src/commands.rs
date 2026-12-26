@@ -193,12 +193,14 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             source,
             refs,
             group_by,
+            count,
             diagnostics,
         } => {
             let target = resolve_to_read(session, target)?;
-            let refs = refs.map(|limit| Refs {
+            let limit = refs.or(count.then_some(0));
+            let refs = limit.map(|limit| Refs {
                 limit: usize::from(limit),
-                count: false,
+                count: *count,
                 group: group_by.is_some(),
                 source: true,
                 declaration: false,
@@ -222,8 +224,11 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
 fn asks_about_all_files(command: &Command) -> bool {
     match command {
         Command::Inspect {
-            refs, diagnostics, ..
-        } => refs.is_some() || *diagnostics,
+            refs,
+            count,
+            diagnostics,
+            ..
+        } => refs.is_some() || *count || *diagnostics,
         Command::Refs { .. }
         | Command::Calls { .. }
         | Command::Definition { .. }

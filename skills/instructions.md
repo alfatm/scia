@@ -17,12 +17,15 @@ scia apply prv_…                                               # writes the pr
 ```
 
 - A symbol is `name`, `Type/method`, `Trait/method` or `/name` for the top level of a file. You need not know its file.
-  When several fit, the answer lists them: take one with `--file`, `--kind` or a longer path.
+  `--file` is the file of the definition, not one to look for uses in. When several fit, the answer lists them: take one with `--file`, `--kind` or a longer path.
 - The first command starts the server and waits for it. No setup; only when one fails with exit code 4, run
   `scia doctor --start --format compact` and do what it says.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
 - The first lines, those with `!`, show what a list or count lacks, such as the lines where the server does not know what the
   name is: inactive `cfg` and features, macro bodies, `quote!`, doctests. Read each: it may be a use.
+- `checked:` under the count: the server was asked about every other place that looks like a use, and each is another symbol.
+  To list or count uses take the list as it is: no text search, and no use added of your own. If you doubt a line, ask
+  `scia definition --file FILE --position LINE:COLUMN`.
 - Before you call something unused, delete it, or change its name or parameters, run `rg -w NAME` too and account for each line
   that is not in the list. Your own build does not show a use on another platform, behind a feature or in a doctest.
 - To change a signature, edit the definition and let the compiler list the calls it sees; the others are those of `rg -w`.

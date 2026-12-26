@@ -2,13 +2,14 @@ These tools ask the project's language server, so they tell apart what only look
 uses, the callers or the implementations of one symbol, for a rename, and to replace a whole function. Use text search for
 text, and an ordinary edit for a few characters.
 
-- `inspect` with `symbol, source: true, refs: 50`: the definition, and each use with its line. `refs` with `symbol`: every
-  use; `group_by: "symbol"` adds the function around each, and `count: true` gives only how many per file. `calls` with
-  `symbol`: who calls it.
+- `inspect` with `symbol, source: true, refs: 50`: the definition, and each use with its line. `refs` with
+  `symbol, limit: 1000`: every use; `group_by: "symbol"` adds the function around each, and `count: true` gives only how many
+  per file. `calls` with `symbol`: who calls it.
 - `rename` with `symbol, new_name`, and `replace`, `insert`, `delete` and `act` only preview. `apply` with `id`, which is the
   `previewId` of the preview, writes exactly that.
-- `symbol` is `name`, `Type/method`, `Trait/method` or `/name` for the top level of a file. You need not know its file: when
-  several fit, the answer lists them; take one with `file`, `kind` or a longer path.
+- `symbol` is `name`, `Type/method`, `Trait/method` or `/name` for the top level of a file. You need not know its file. When
+  you do, pass it as `file`: the file of the definition, not one to look for uses in. When several fit, the answer lists
+  them; take one with `file`, `kind` or a longer path.
 - On `backend_unavailable`, `backend_blocked` or `trust_required` call `doctor` with `start: true` and do what it says.
 - In another worktree or project, give its absolute path as `workspace` to every call.
 - An answer may name a command line: `scia preview show ID --max-output-bytes N` is the tool `preview_show` with `id` and
@@ -16,6 +17,11 @@ text, and an ordinary edit for a few characters.
 - `only the first N listed`: a larger `limit`, for `inspect` a larger `refs`, or `max_output_bytes`, such as 45000, gives more.
 - The lines at the top that begin with `!` tell what the list lacks: places where the server does not know what the name is,
   such as inactive `cfg`, macro bodies and doctests. Read each: it may be a use.
+- `checked:` under the count: the server was asked about every other place that looks like a use, and each is another symbol.
+  To list or count uses take the list as it is, with what you found at the top: no text search, and no use added of your own.
+  Where a call looks forgotten the server is right: on a reference Rust takes a trait's `&self` method before one of the
+  type's own that takes the value. If you doubt a line, ask `definition` with `file` and `position: "LINE:COLUMN"`,
+  without `symbol`.
 - Before you call something unused, delete it, or change its name or parameters, search the text for the whole word too
   (`rg -w NAME`) and account for each line that is not in the list. Your own build does not show them all.
 - To change a signature, edit the definition: the compiler lists the calls it sees, the text search the others.

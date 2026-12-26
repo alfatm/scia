@@ -715,6 +715,74 @@ fn counted() -> usize { count!(a b) }
     assert_eq!(known["meta"]["warnings"], json!([]));
 }
 
+/// `self.size()` in a method that takes `&self` reaches the trait's method, and looks like a forgotten use of the other.
+#[test]
+fn calls_of_a_namesake_from_a_trait_are_named() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let text = "\
+pub struct Two;
+pub trait Sized2 {
+    fn size(&self) -> u8;
+    fn twice(&self) -> u8;
+}
+impl Two {
+    pub fn size(self) -> u8 {
+        2
+    }
+}
+impl Sized2 for Two {
+    fn size(&self) -> u8 {
+        1
+    }
+    fn twice(&self) -> u8 {
+        self.size() + 1
+    }
+}
+pub fn own(two: Two) -> u8 {
+    two.size()
+}
+pub fn another(wide: &str) -> usize {
+    wide.bytes().size()
+}
+";
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+    });
+    let refs = fixture.scia(&["refs", "Two/size"]).ok();
+    assert_eq!(spots(&refs["result"]["items"]), ["src/crlf.rs:20:9"]);
+    let elsewhere = &refs["result"]["elsewhere"];
+    // The definitions in the trait and in its implementation, and the call of the latter; an iterator has no `size`.
+    assert_eq!(elsewhere["total"], 3);
+    assert_eq!(elsewhere["unknown"], 1);
+    let namesake = json!({
+        "file": "src/crlf.rs",
+        "line": 16,
+        "path": "impl Sized2 for Two/size",
+        "text": "self.size() + 1",
+    });
+    assert_eq!(elsewhere["namesakes"], json!([namesake]));
+
+    // Only how many there are, and in which files.
+    let counted = fixture.scia(&["inspect", "Two/size", "--count"]).ok();
+    let refs = &counted["result"]["refs"];
+    assert_eq!(refs["files"], json!([{"file": "src/crlf.rs", "count": 1}]));
+    assert_eq!(refs["elsewhere"], *elsewhere);
+
+    // A call through the trait may reach these, and the server names only the trait's method.
+    for of_trait in ["Sized2/twice", "Two/twice"] {
+        let refs = fixture.scia(&["refs", of_trait]).ok();
+        assert_eq!(refs["result"]["elsewhere"], Value::Null, "{of_trait}");
+    }
+
+    // The file of a use is no place to find the definition in.
+    let wrong = ["refs", "UserService/create", "--file", "src/crlf.rs"];
+    let error = fixture.scia(&wrong).refused(3, "symbol_not_found");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.ends_with("it is defined in src/service.rs"),
+        "{message}"
+    );
+}
+
 /// The server knows the name in the second crate, and still lists the uses of the first alone.
 #[test]
 fn uses_that_the_server_leaves_out_are_named() {
@@ -755,6 +823,7 @@ fn sources_that_cannot_be_searched_are_no_proof() {
     let refs = fixture.scia(&["refs", "UserService/create"]).ok();
     let warning = &refs["meta"]["warnings"][0];
     assert_eq!(warning["code"], "uses_not_searched");
+    assert_eq!(refs["result"]["elsewhere"], Value::Null);
     assert!(warning["message"].as_str().unwrap().contains("circle.rs"));
     let rename = ["rename", "UserService/create", "enrol"];
     let error = fixture.scia(&rename).refused(4, "incomplete_references");
@@ -1081,7 +1150,7 @@ fn refs_can_be_counted_by_file() {
         json!({"total": 3, "files": [
             {"file": "src/api.rs", "count": 1},
             {"file": "tests/service.rs", "count": 2},
-        ]})
+        ], "elsewhere": {"total": 2, "unknown": 0, "namesakes": []}})
     );
     assert_eq!(answer["meta"]["truncated"], false);
     // Agents give both, and a count needs no limit.

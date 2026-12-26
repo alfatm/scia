@@ -300,6 +300,9 @@ pub enum Command {
         /// Name the definition each use stands in
         #[arg(long, value_enum, requires = "refs")]
         group_by: Option<GroupBy>,
+        /// Add only how many uses each file has, of all of them
+        #[arg(long, conflicts_with = "group_by")]
+        count: bool,
         /// Add the diagnostics in the definition
         #[arg(long)]
         diagnostics: bool,

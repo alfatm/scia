@@ -26,9 +26,9 @@ scia insert --after UserService/create --format compact --stdin < more.rs
 scia apply prv_0123456789abcdef0123456789abcdef                       # … and only this writes it
 ```
 
-A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level of a file. You need not know its file.
-When several fit, the answer lists them: take one with `--file`, `--kind` or a longer path, as the answer says. No setup
-is needed: the first command starts the server and waits for its index.
+A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level of a file. You need not know its file;
+`--file` is that of the definition, not one to look for uses in. When several fit, the answer lists them: take one with
+`--file`, `--kind` or a longer path. No setup is needed: the first command starts the server and waits for its index.
 
 ## When
 
@@ -40,15 +40,13 @@ is needed: the first command starts the server and waits for its index.
 | one definition out of a large file | a few characters, or a line you already know: an ordinary edit |
 | a rename across files | a changed signature: edit the definition, and the compiler lists the calls it sees |
 | replacing one whole function | deleting a few lines: an ordinary edit |
-| deleting what nothing uses, with a check: `scia delete` | |
-| a missing import, an extraction, an inlining: `scia actions` | |
+| deleting what nothing uses: `scia delete`; a missing import, an extraction, an inlining: `scia actions` | |
 
 ## Fewer steps
 
 - Begin with the command that answers the question, not with `find`: `scia refs Type/method`, `scia rename Type/method …`.
-- One `inspect` answers what `find`, `read` and `refs` answer in three commands.
+- One `inspect` answers what `find`, `read` and `refs` do. The lines come with the uses: no need to open files or count.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
-- The lines come with the uses: there is no need to open the files for them, nor to count them with a script.
 - Look at the preview you were given and apply it; `scia preview show` only repeats it, for a rename with the lines around.
 - After an `apply` run the project's formatter and build once, and after a rename `rg -w OLD_NAME` in the same command.
 
@@ -57,6 +55,8 @@ is needed: the first command starts the server and waits for its index.
 - The first lines, those with `!`, tell what may be missing. For Rust `unresolved_uses` shows lines that hold the name and
   that the server does not know or has left out: inactive `cfg` and features, macro bodies, `quote!`, doctests, files of no
   crate. They are not in the list or its count. Read each. To explain code, the list with these lines is enough.
+- `checked:` under the count: the server was asked about every other place that looks like a use, and each is another symbol,
+  so add none of your own. If you doubt a line, ask `scia definition --file FILE --position LINE:COLUMN`.
 - **Before you call something unused, delete it, or change its name or parameters**, run `rg -w NAME` too and account for each
   line that is not in the list. A use the list lacks may break only another platform, feature or doctest, so your own build
   passing does not prove that there is none. Say which uses you found that way.

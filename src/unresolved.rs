@@ -7,14 +7,17 @@
 use std::collections::BTreeSet;
 
 use lspctl::SourcePosition;
+use serde_json::{Value, json};
 
 use crate::backend::Session;
 use crate::navigation::{Spot, spots};
 use crate::output::Failure;
+use crate::resolve::Namesake;
 use crate::rust_text::{Candidate, Used, candidates};
 
 /// How many lines a warning shows.
 const SHOWN: usize = 20;
+const SHOWN_NAMESAKES: usize = 5;
 
 #[derive(Default)]
 pub struct Unresolved {
@@ -23,6 +26,12 @@ pub struct Unresolved {
     pub cut: Option<String>,
     /// How many places of plain code were left out.
     plain: usize,
+    /// How many places the server knows as those of another symbol.
+    others: usize,
+    /// Those of them that are a namesake the caller has left out, with its path.
+    namesakes: Vec<(Line, String)>,
+    /// Whether the server's list is whole.
+    whole: bool,
 }
 
 pub struct Line {
@@ -39,6 +48,7 @@ pub struct Listed<'a> {
     pub whole: bool,
     /// Where it is defined: the file and the line.
     pub defined: Vec<(String, u32)>,
+    pub left_out: &'a [Namesake],
 }
 
 impl Unresolved {
@@ -57,6 +67,7 @@ impl Unresolved {
                 return Ok(unresolved);
             }
         };
+        unresolved.whole = listed.whole;
         let is_listed: BTreeSet<_> = listed.spots.iter().map(at_spot).collect();
         places.retain(|place| place.at() != itself && !is_listed.contains(&place.place()));
 
@@ -86,6 +97,18 @@ impl Unresolved {
                 let unlisted = same && listed.whole && !shown;
                 if found.is_empty() || unlisted {
                     out.push(*index);
+                } else if !same {
+                    unresolved.others += 1;
+                    let namesake = listed.left_out.iter().find(|namesake| {
+                        let at = (&namesake.file, namesake.line);
+                        found
+                            .iter()
+                            .any(|spot| (&spot.file, spot.name.start.line) == at)
+                    });
+                    let namesake = namesake.filter(|_| !place.defines);
+                    let namesake =
+                        namesake.map(|namesake| (Line::of(place), namesake.path.clone()));
+                    unresolved.namesakes.extend(namesake);
                 }
             }
             Ok((out, left))
@@ -129,6 +152,28 @@ impl Unresolved {
         };
         unresolved.lines.dedup_by(same);
         Ok(unresolved)
+    }
+
+    /// What the server says of the places that are in no list of uses, when it was asked about each of them. An agent that
+    /// is not told so searches the text again, and takes a line for a forgotten use. It is no proof: a file of two crates
+    /// is asked about in one of them, and a name may mean something else on another platform.
+    pub fn elsewhere(&self) -> Option<Value> {
+        if !self.whole || self.cut.is_some() || self.plain > 0 {
+            return None;
+        }
+        let namesake = |(line, path): &(Line, String)| json!({"file": line.file, "line": line.number, "path": path, "text": line.text});
+        let shown: Vec<Value> = self
+            .namesakes
+            .iter()
+            .take(SHOWN_NAMESAKES)
+            .map(namesake)
+            .collect();
+        let mut elsewhere =
+            json!({"total": self.others, "unknown": self.lines.len(), "namesakes": shown});
+        if self.namesakes.len() > SHOWN_NAMESAKES {
+            elsewhere["namesakesTruncated"] = json!(true);
+        }
+        Some(elsewhere)
     }
 
     pub fn warn(&self, session: &mut Session, name: &str) {

@@ -34,6 +34,28 @@ pub struct Target {
     pub file: Rc<SourceFile>,
     pub symbol: Symbol,
     pub locator: Option<SourceLocator>,
+    /// The methods of the same name that its type has from traits, when it was taken before them.
+    pub left_out: Vec<Namesake>,
+}
+
+/// Another symbol of the same name.
+#[derive(Clone)]
+pub struct Namesake {
+    pub path: String,
+    pub file: String,
+    /// Where its name stands, from 0.
+    pub line: u32,
+}
+
+impl Namesake {
+    fn of((file, symbol): &(Rc<SourceFile>, Symbol)) -> Option<Self> {
+        let (line, _) = file.snapshot.scalar_position(symbol.selection.start)?;
+        Some(Self {
+            path: symbol.qualified(),
+            file: file.file.clone(),
+            line,
+        })
+    }
 }
 
 /// Why a search may lack something.
@@ -376,13 +398,7 @@ fn resolve_by(
         names.insert(session.argument(file)?);
     } else {
         let search = search_workspace(session, parsed.name(), Some(&parsed))?;
-        names.extend(
-            search
-                .candidates
-                .into_iter()
-                .filter(|(_, candidate)| bare(&candidate.name) == bare(parsed.name()))
-                .map(|(file, _)| file),
-        );
+        names = files_naming(search.candidates, &parsed);
         let too_many = names.len() > MAX_FILES;
         cut = search.cut.or_else(|| {
             too_many.then(|| Cut {
@@ -392,19 +408,7 @@ fn resolve_by(
         });
         gap = search.gap;
     }
-    let mut matches = Vec::new();
-    for name in names.iter().take(MAX_FILES) {
-        let file = session.file(name)?;
-        match resolve(&file.symbols, &parsed, kind) {
-            Resolution::None => {}
-            Resolution::One(symbol) => matches.push((Rc::clone(&file), symbol.clone())),
-            Resolution::Ambiguous(symbols) => matches.extend(
-                symbols
-                    .into_iter()
-                    .map(|symbol| (Rc::clone(&file), symbol.clone())),
-            ),
-        }
-    }
+    let mut matches = matches_in(session, &names, &parsed, kind)?;
     let own = own_method(&matches).filter(|_| own_first && parsed.has_container() && cut.is_none());
     if let Some(own) = own {
         let (file, symbol) = matches.swap_remove(own);
@@ -419,19 +423,79 @@ fn resolve_by(
             others.join(", ")
         );
         session.warn("trait_methods_left_out", message);
-        return Ok(target(session, file, symbol));
+        let left_out = matches.iter().filter_map(Namesake::of).collect();
+        return Ok(Target {
+            left_out,
+            ..target(session, file, symbol)
+        });
     }
     match matches.len() {
-        0 => Err(gap.map_or_else(
-            || not_found(selector, file.is_some(), cut.as_ref()),
-            |gap| gap.refusal(),
-        )),
+        0 => {
+            if let Some(gap) = gap {
+                return Err(gap.refusal());
+            }
+            let mut failure = not_found(selector, file.is_some(), cut.as_ref());
+            if file.is_some() {
+                let elsewhere = defined_elsewhere(session, &parsed, kind);
+                failure.message.push_str(&elsewhere.unwrap_or_default());
+            }
+            Err(failure)
+        }
         1 if cut.is_none() => {
             let (file, symbol) = matches.remove(0);
             Ok(target(session, file, symbol))
         }
         _ => Err(ambiguous(selector, &matches, cut.as_ref())),
     }
+}
+
+/// The files of the candidates that have the very name.
+fn files_naming(
+    candidates: Vec<(String, WorkspaceCandidate)>,
+    selector: &Selector,
+) -> BTreeSet<String> {
+    let named = candidates
+        .into_iter()
+        .filter(|(_, candidate)| bare(&candidate.name) == bare(selector.name()));
+    named.map(|(file, _)| file).collect()
+}
+
+fn matches_in(
+    session: &mut Session,
+    names: &BTreeSet<String>,
+    selector: &Selector,
+    kind: Option<SymbolKind>,
+) -> Result<Vec<(Rc<SourceFile>, Symbol)>, Failure> {
+    let mut matches = Vec::new();
+    for name in names.iter().take(MAX_FILES) {
+        let file = session.file(name)?;
+        let found = match resolve(&file.symbols, selector, kind) {
+            Resolution::None => Vec::new(),
+            Resolution::One(symbol) => vec![symbol.clone()],
+            Resolution::Ambiguous(symbols) => symbols.into_iter().cloned().collect(),
+        };
+        matches.extend(found.into_iter().map(|symbol| (Rc::clone(&file), symbol)));
+    }
+    Ok(matches)
+}
+
+/// For a refusal: which other files define what is not in the named one. An agent names the file it looks for uses in.
+fn defined_elsewhere(
+    session: &mut Session,
+    selector: &Selector,
+    kind: Option<SymbolKind>,
+) -> Option<String> {
+    let search = search_workspace(session, selector.name(), Some(selector)).ok()?;
+    let names = files_naming(search.candidates, selector);
+    let matches = matches_in(session, &names, selector, kind).ok()?;
+    let files: BTreeSet<&str> = matches.iter().map(|(file, _)| file.file.as_str()).collect();
+    let files: Vec<String> = files.into_iter().map(quoted).collect();
+    (!files.is_empty()).then(|| {
+        format!(
+            "; --file is the file of the definition, not of the uses: it is defined in {}",
+            files.join(", ")
+        )
+    })
 }
 
 /// The one of several matches that stands in an impl block of the type itself, when all others are in impls of traits.
@@ -483,6 +547,7 @@ fn target(session: &Session, file: Rc<SourceFile>, symbol: Symbol) -> Target {
         file,
         symbol,
         locator,
+        left_out: Vec::new(),
     }
 }
 

@@ -134,7 +134,7 @@ Classic tool mapping, REPL-анализ и conformance criteria — [Serena audi
 | `scia outline FILE [--depth N]` | Компактное дерево (без тел по умолчанию) | document symbols |
 | `scia read SYMBOL [--body] [--signature] [--docs]` | Полное определение или указанные части, если достоверно доступны | document symbols + filesystem snapshot + hover при необходимости |
 | `scia refs SYMBOL [--group-by symbol] [--include-source] [--count]` | Locations по умолчанию, в compact со строкой; опционально enclosing symbols; `--count` — сколько использований в каждом файле | references; document symbols только по запросу |
-| `scia inspect SYMBOL [--source] [--refs N] [--diagnostics]` | Single resolve, составной read-only context | те же queries и verified snapshot |
+| `scia inspect SYMBOL [--source] [--refs N] [--count] [--diagnostics]` | Single resolve, составной read-only context | те же queries и verified snapshot |
 | `scia definition SYMBOL` | Определение символа | definition |
 | `scia declaration SYMBOL` | Объявление, если отличается от определения | declaration |
 | `scia type-definition SYMBOL` | Определение типа | typeDefinition |

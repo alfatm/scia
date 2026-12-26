@@ -615,6 +615,7 @@ mod tests {
             "previewId",
             "name",
             "cfg",
+            "checked",
             "backend_unavailable",
             "backend_blocked",
             "trust_required",
