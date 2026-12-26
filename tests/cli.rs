@@ -1331,17 +1331,25 @@ fn the_pages_of_a_long_answer_add_up_to_all_of_it() {
             text.push_str(&format!("#[test]\nfn use_{number:03}() {{\n    rust_service::service::UserService::default().create(\"x\");\n}}\n"));
         }
         text.push_str("fn long() {\n");
-        for number in 0..90 {
+        for number in 0..200 {
             text.push_str(&format!("    let _name_{number} = \"текст {number}\";\n"));
         }
         text.push_str("}\nmod tests {\n    fn one() {}\n    fn two() {}\n}\n");
         std::fs::write(workspace.join("tests/many.rs"), text).unwrap();
+        let method = "struct Other;\nimpl Other {\n    fn use_0_method(&self) {}\n}\n";
+        std::fs::write(workspace.join("tests/method.rs"), method).unwrap();
     });
     let refs = ["refs", "UserService/create"];
     let whole = fixture.scia(&[&refs[..], &["--limit", "1000"]].concat());
     let whole = whole.ok()["result"].take();
     assert_eq!(whole["total"], 163);
-    assert!(whole.get("page").is_none());
+    let page = &whole["page"];
+    let list = page["list"].as_str().unwrap().to_owned();
+    let next = format!("100/{list}");
+    assert_eq!(
+        *page,
+        json!({"offset": 0, "total": 163, "list": list, "left": []})
+    );
     let parts = pages(&fixture, &refs, "items");
     assert_eq!(parts.len(), 2);
     assert_eq!(json!(joined(&parts)), whole["items"]);
@@ -1352,7 +1360,7 @@ fn the_pages_of_a_long_answer_add_up_to_all_of_it() {
         json!([{"file": "tests/many.rs", "count": 61}, {"file": "tests/service.rs", "count": 2}]);
     assert_eq!(
         first["page"],
-        json!({"offset": 0, "total": 163, "next": "100/163", "left": left})
+        json!({"offset": 0, "total": 163, "list": list, "next": next, "left": left})
     );
     for (path, total) in [
         ("tests/service.rs", 2),
@@ -1374,18 +1382,18 @@ fn the_pages_of_a_long_answer_add_up_to_all_of_it() {
     };
     let compact = shown(&refs);
     assert!(
-        compact.starts_with("! NOT COMPLETE: uses 1-100 of 163; for the next ones make the same call with offset 100/163\n"),
+        compact.starts_with(&format!("! NOT COMPLETE: uses 1-100 of 163; for the next ones make the same call with offset {next}\n")),
         "{compact}"
     );
     assert!(compact.contains("\nnot shown: tests/many.rs 61, tests/service.rs 2; "));
-    let last = shown(&[&refs[..], &["--offset", "100/163"]].concat());
+    let last = shown(&[&refs[..], &["--offset", &next]].concat());
     assert!(last.starts_with("uses 101-163 of 163: the last page\n"));
     let inspected = shown(&["inspect", "UserService/create", "--refs", "100"]);
-    assert!(inspected.starts_with("! NOT COMPLETE: uses 1-100 of 163; for the next ones call `refs` with the same symbol and offset 100/163\n"), "{inspected}");
+    assert!(inspected.starts_with(&format!("! NOT COMPLETE: uses 1-100 of 163; for the next ones call `refs` with the same symbol and offset {next}\n")), "{inspected}");
 
     for (offset, exit, code) in [
-        ("100/164", 5, "list_changed"),
-        ("163/163", 2, "offset_past_end"),
+        ("100/163-0", 5, "list_changed"),
+        ("163", 2, "offset_past_end"),
     ] {
         let page = [&refs[..], &["--offset", offset]].concat();
         fixture.scia(&page).refused(exit, code);
@@ -1411,7 +1419,10 @@ fn the_pages_of_a_long_answer_add_up_to_all_of_it() {
     assert_eq!(joined(&pages(&fixture, &open, "items")).len(), 164);
 
     let read = ["read", "long", "--file", "tests/many.rs"];
-    let whole = fixture.scia(&read).ok()["result"]["source"].take();
+    let whole = fixture.scia(&read).ok();
+    assert_eq!(whole["result"]["page"]["next"], Value::Null);
+    let whole = whole["result"]["source"].clone();
+    assert_eq!(whole.as_str().unwrap().lines().count(), 202);
     let small = [&read[..], &["--max-output-bytes", "1024"]].concat();
     let parts = pages(&fixture, &small, "source");
     assert!(parts.len() > 2);
@@ -1419,15 +1430,39 @@ fn the_pages_of_a_long_answer_add_up_to_all_of_it() {
     assert_eq!(parts.concat(), whole);
 
     let find = ["find", "use_0", "--limit", "30"];
-    for kind in [&[][..], &["--kind", "function"]] {
+    for kind in [
+        &["--file", "tests/many.rs"][..],
+        &["--kind", "function"],
+        &[],
+    ] {
         let parts = pages(&fixture, &[&find[..], kind].concat(), "items");
         let paths: Vec<Value> = joined(&parts)
             .iter()
             .map(|item| item["path"].clone())
             .collect();
-        let expected: Vec<Value> = (0..100).map(|at| json!(format!("use_{at:03}"))).collect();
+        let mut expected: Vec<Value> = (0..100).map(|at| json!(format!("use_{at:03}"))).collect();
+        if kind.is_empty() {
+            expected.push(json!("impl Other/use_0_method"));
+        }
         assert_eq!(paths, expected);
     }
+    // The method is no function, so there is no page behind the last function.
+    let functions = ["find", "use_0", "--kind", "function", "--limit", "100"];
+    let functions = fixture.scia(&functions).ok();
+    assert_eq!(functions["result"]["page"]["next"], Value::Null);
+
+    // One use gone and one new leave as many as before, and the one that moved up would be on no page.
+    let many = fixture.workspace().join("tests/many.rs");
+    let text = std::fs::read_to_string(&many).unwrap();
+    let call = "    rust_service::service::UserService::default().create(\"x\");\n";
+    let text = text
+        .replacen(call, "", 1)
+        .replace("fn one() {}", &format!("fn one() {{\n{call}}}"));
+    std::fs::write(&many, text).unwrap();
+    assert_eq!(fixture.scia(&refs).ok()["result"]["total"], 163);
+    fixture
+        .scia(&[&refs[..], &["--offset", &next]].concat())
+        .refused(5, "list_changed");
 }
 
 #[test]

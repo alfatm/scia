@@ -9,11 +9,10 @@ use serde_json::{Value, json};
 
 use crate::backend::{Answer, Session, SourceFile};
 use crate::navigation::{
-    Everywhere, Found, Items, Location, Occurrence, PAGE, Part, Spot, add, lsp_range, malformed,
-    place,
+    Everywhere, Found, Items, Location, Occurrence, PAGE, Part, Spot, lsp_range, malformed, place,
 };
 use crate::output::{Completeness, Exit, Failure};
-use crate::pages::Page;
+use crate::pages::{Known, Page};
 use crate::projects::{PROJECTS_NOT_SEARCHED, is_rust, named};
 use crate::resolve::MAX_FILES;
 use crate::symbols::SymbolKind;
@@ -77,7 +76,7 @@ impl Calls {
         }
         part.take_state(&asked_about);
 
-        let most = self.page.furthest();
+        let most = self.page.most();
         let mut items = Items::default();
         let mut all_opened = true;
         let mut questions = 0;
@@ -155,14 +154,20 @@ impl Calls {
                 part.lacks("callers_missing");
             }
         }
-        let whole = part.truncated.is_none();
         let more = part.truncated == Some("limit");
         let count = items.items.len();
+        if part.truncated == Some("time_limit") && count <= self.page.least() {
+            return Err(too_late());
+        }
+        let places: Vec<_> = items.items.iter().map(listed_at).collect();
+        self.page.check(&places)?;
         let range = self.page.range(count, more)?;
-        if range.end < count {
+        let total = part.truncated.is_none().then_some(count);
+        let cut = more || range.end < count;
+        let page = Page::told(&range, Known::of(&places), total, cut);
+        if cut {
             part.truncated = Some("limit");
         }
-        let page = Page::told(&range, whole.then_some(count), more || range.end < count);
         let items: Vec<Value> = items.items.drain(range).collect();
         // The first page has told it.
         if self.page.is_first() && !self.outgoing && is_rust(&target.file.file) {
@@ -178,8 +183,8 @@ impl Calls {
         } else {
             "incoming"
         };
-        part.result = json!({"symbol": symbol, "direction": direction, "items": items});
-        add(&mut part.result, "page", page);
+        part.result =
+            json!({"symbol": symbol, "direction": direction, "items": items, "page": page});
         Ok(part)
     }
 
@@ -355,6 +360,19 @@ fn list(
     }
     items.set("callLines", json!(lines));
     called.node(found.as_ref(), path, node.depth + 1)
+}
+
+/// What tells an item of the answer from the others.
+fn listed_at(item: &Value) -> [String; 4] {
+    ["file", "line", "path", "via"].map(|field| item[field].to_string())
+}
+
+/// An end of the list there would be taken for the end of the calls.
+fn too_late() -> Failure {
+    let message = "the time was over before the calls of this page were reached: ask again with a longer --timeout, such as 2m";
+    let mut failure = Failure::new("timeout", Exit::Unavailable, message);
+    failure.retry = "safe";
+    failure
 }
 
 fn no_function(answer: &Answer) -> Failure {

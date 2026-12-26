@@ -374,18 +374,19 @@
     },
     "page": {
       "type": "object",
-      "description": "only when the answer has a part of the list, or of the lines of a source",
+      "description": "which part of the list, or of the lines of a source, the answer has",
       "properties": {
         "offset": {"type": "integer", "minimum": 0, "description": "how many come before this page"},
         "total": {"type": ["integer", "null"], "description": "null when it is not known"},
-        "next": {"type": "string", "description": "the --offset of the next page; none on the last"},
+        "list": {"type": "string", "description": "how many of the list the answer knew of, and a digest of them"},
+        "next": {"type": "string", "description": "the --offset of the next page: how many come before it, and `list`; none on the last"},
         "left": {
           "type": "array",
           "description": "on the first page of uses: how many of each file are on the next ones",
           "items": {"$ref": "#/$defs/fileCount"}
         }
       },
-      "required": ["offset", "total"],
+      "required": ["offset", "total", "list"],
       "additionalProperties": false
     },
     "elsewhere": {

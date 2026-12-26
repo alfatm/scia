@@ -81,9 +81,9 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word. F
 - `refs --count` when only the number matters, or which files it touches.
 - `refs`, `calls` and `outline` give pages of 100, and up to 150 when that is all; `find` gives the 20 best matches. `--limit N`
   changes that; more than the largest N there is counts as that one.
-- The next page is the same command with the `--offset` that the answer names, in JSON `page.next`. `100/315` means: go on after
-  100 of 315. When there are no longer 315, the page is refused with `list_changed`: begin again without it. The warnings
-  and `checked:` stand only on the first page.
+- The next page is the same command with the `--offset` that the answer names, in JSON `page.next`. `100/315-3fa9c1` means: go
+  on after 100 of 315, and the end stands for which 315. When the list has changed, the page is refused with `list_changed`:
+  begin again without it. The warnings and `checked:` stand only on the first page.
 - `--max-output-bytes N` cuts an answer to N bytes: at least 1024, by default 16384 for compact, 24576 for a list there, and
   1048576 for JSON. A cut answer says `truncated`, and `--offset` goes on from there, in `read` too, where it counts lines.
 - `refs` gives the line of each use in the compact form, and in JSON only with `--include-source`.

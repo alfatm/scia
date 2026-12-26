@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::backend::{Answer, Session, SourceFile, Text};
 use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
-use crate::pages::{Page, is_in};
+use crate::pages::{Known, Page, is_in};
 use crate::projects::{self, PROJECTS_NOT_SEARCHED, is_rust};
 use crate::resolve::{MAX_FILES, Namesake, Target, inside, resolve_to_read};
 use crate::rust_text::Used;
@@ -724,12 +724,13 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     let known = !unknown && whole_page && unsearched.is_none() && answer.gap.is_none();
     let known = known.then_some(total);
     if let Some(path) = &options.within {
-        spots.retain(|spot| is_in(path, &spot.file));
+        spots.retain(|spot| !spot.external && is_in(path, &spot.file));
     }
     let count = spots.len();
     let within = options
         .within
         .as_ref()
+        .map(|path| if path.is_empty() { "." } else { path })
         .map(|path| json!({"path": path, "of": known}));
     let known = known.map(|_| count);
     let certain = known.is_some() && !place.of_trait;
@@ -755,13 +756,18 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         let part = Part::new(result, Completeness::Unknown, &answer);
         return Ok(lacks(part, false));
     }
+    // An edit within a line moves no use.
+    let places: Vec<_> = spots
+        .iter()
+        .map(|spot| (&spot.file, spot.name.start.line))
+        .collect();
+    options.page.check(&places)?;
     let range = options.page.range(count, false)?;
-    let mut page = Page::told(&range, Some(count), false);
-    let left = by_file(&spots[range.end..]);
-    if let Some(page) = page.as_mut().filter(|_| first) {
-        page["left"] = json!(left);
-    }
     let cut = range.end < count;
+    let mut page = Page::told(&range, Known::of(&places), Some(count), cut);
+    if first {
+        page["left"] = json!(by_file(&spots[range.end..]));
+    }
     let spots = &spots[range];
 
     let mut items = Items::default();
@@ -790,9 +796,8 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         }
     }
 
-    let mut result = json!({"total": known, "items": items.items});
+    let mut result = json!({"total": known, "items": items.items, "page": page});
     add(&mut result, "in", within);
-    add(&mut result, "page", page);
     add(&mut result, "elsewhere", elsewhere);
     let mut part = Part::new(result, Completeness::Unknown, &answer);
     part.take_state(&items);

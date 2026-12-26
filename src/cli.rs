@@ -115,7 +115,7 @@ pub struct PageArgs {
     /// Items on a page, at most 1000; from 100 on, a rest of up to 50 comes along
     #[arg(long, value_name = "N", default_value = "100", value_parser = parse_items)]
     pub limit: u16,
-    /// Where the next page begins, as the answer before gave it, such as 100/315
+    /// Where the next page begins, as the answer before gave it, such as 100/315-3fa9c1
     #[arg(long, value_name = "OFFSET")]
     pub offset: Option<Offset>,
 }

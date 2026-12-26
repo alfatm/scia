@@ -6,6 +6,7 @@ use crate::backend::Session;
 use crate::commands::{definition_text, symbol_item};
 use crate::navigation::{Occurrence, Part, Refs, Scope, diagnostics, refs};
 use crate::output::{Completeness, Failure, Meta};
+use crate::pages::{Known, Page};
 use crate::resolve::Target;
 
 /// The diagnostics command's own default.
@@ -21,7 +22,12 @@ pub fn inspect(
     let mut result = json!({"target": described(&target)});
     let mut whole = Whole::default();
     if with_source {
-        let source = definition_text(&target).map(|text| json!({"source": text, "status": "ok"}));
+        let source = definition_text(&target).map(|text| {
+            let lines: Vec<&str> = text.split_inclusive('\n').collect();
+            let count = lines.len();
+            let page = Page::told(&(0..count), Known::of(&lines), Some(count), false);
+            json!({"source": text, "page": page, "status": "ok"})
+        });
         result["source"] = source.unwrap_or_else(|failure| whole.failed(&failure));
     }
     if let Some(options) = uses {

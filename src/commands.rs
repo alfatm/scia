@@ -9,9 +9,9 @@ use crate::backend::{Session, SourceFile};
 use crate::calls::Calls;
 use crate::cli::{Cli, Command, McpCommand, SkillCommand, SymbolArgs};
 use crate::inspect::inspect;
-use crate::navigation::{self, Occurrence, Refs, Scope, add};
+use crate::navigation::{self, Occurrence, Refs, Scope};
 use crate::output::{Completeness, Exit, Failure, Format, Meta, Report, SCHEMA_VERSION, Success};
-use crate::pages::{Offset, Page, is_in};
+use crate::pages::{Known, Offset, Page, is_in};
 use crate::projects::{is_rust, no_server};
 use crate::resolve::{
     MAX_FILES, Search, Target, parse_selector, range_unknown, resolve_to_read, search_workspace,
@@ -303,7 +303,7 @@ impl Find<'_> {
         }
         search.candidates.retain(|(file, _)| self.in_scope(file));
         let (cut, gap, servers) = (search.cut.take(), search.gap.take(), search.servers);
-        let (result, reasons) = if self.pattern.contains('/') {
+        let (mut result, reasons) = if self.pattern.contains('/') {
             self.nested(session, &search, name)?
         } else {
             self.named(session, search)?
@@ -311,6 +311,9 @@ impl Find<'_> {
         let empty = result["items"].as_array().is_none_or(Vec::is_empty);
         if let Some(gap) = gap.filter(|_| empty) {
             return Err(gap.refusal());
+        }
+        if cut.is_some() || reasons.contains(&"file_limit") {
+            result["page"]["total"] = Value::Null;
         }
         let mut meta = session.meta(Completeness::Unknown);
         if servers > 1 {
@@ -395,14 +398,23 @@ impl Find<'_> {
                 && (candidate.range.is_some() || candidate.container == kept.container)
         });
 
+        let places: Vec<_> = ranked
+            .iter()
+            .map(|(_, file, candidate)| {
+                let line = candidate.range.map(|range| range.start.line);
+                (file, &candidate.name, line)
+            })
+            .collect();
+        self.page.check(&places)?;
+
         let mut items = Vec::new();
         let mut reasons = Vec::new();
         let mut files = BTreeSet::new();
         let mut unknown_kinds = false;
         let (skipped, mut passed, mut more) = (self.page.skipped(), 0, false);
         for (rank, file, candidate) in &ranked {
-            if items.len() == self.page.limit {
-                reasons.push("limit");
+            let full = items.len() == self.page.limit;
+            if full && self.kind.is_none() {
                 more = true;
                 break;
             }
@@ -426,6 +438,10 @@ impl Find<'_> {
                 unknown_kinds |= symbol.is_none();
                 continue;
             }
+            if full {
+                more = true;
+                break;
+            }
             if passed < skipped {
                 passed += 1;
                 continue;
@@ -435,14 +451,18 @@ impl Find<'_> {
                 None => candidate_item(file, candidate, *rank),
             });
         }
+        if more {
+            reasons.push("limit");
+        }
         if unknown_kinds {
             reasons.push("file_limit");
         }
         let count = passed + items.len();
         // Refuses a page behind the last one.
         self.page.range(count, more)?;
-        let page = Page::told(&(skipped..count), (!more).then_some(count), more);
-        Ok((listed(items, page), reasons))
+        let total = (!more).then_some(count);
+        let page = Page::told(&(skipped..count), Known::of(&places), total, more);
+        Ok((json!({"items": items, "page": page}), reasons))
     }
 
     /// Servers call a method a function in one answer and a method in the other, so these are told apart only later.
@@ -484,18 +504,17 @@ impl Find<'_> {
     fn sorted(&self, mut found: Vec<(Place, Value)>) -> Result<(Value, bool), Failure> {
         found.sort_by(|(left, _), (right, _)| left.cmp(right));
         let count = found.len();
+        let places: Vec<_> = found
+            .iter()
+            .map(|((_, file, _), item)| (file, item["path"].as_str()))
+            .collect();
+        self.page.check(&places)?;
         let range = self.page.range(count, false)?;
         let cut = range.end < count;
-        let page = Page::told(&range, Some(count), false);
-        let items = found.drain(range).map(|(_, item)| item).collect();
-        Ok((listed(items, page), cut))
+        let page = Page::told(&range, Known::of(&places), Some(count), cut);
+        let items: Vec<Value> = found.drain(range).map(|(_, item)| item).collect();
+        Ok((json!({"items": items, "page": page}), cut))
     }
-}
-
-fn listed(items: Vec<Value>, page: Option<Value>) -> Value {
-    let mut result = json!({"items": items});
-    add(&mut result, "page", page);
-    result
 }
 
 /// The definition the server's candidate stands for: its place is that of the name, or for tsserver of the whole.
@@ -580,15 +599,17 @@ fn outline(
         item
     };
     let count = symbols.len();
+    let paths: Vec<String> = symbols.iter().map(|symbol| symbol.qualified()).collect();
+    page.check(&paths)?;
     let range = page.range(count, false)?;
     let mut meta = session.meta(Completeness::Complete);
-    if range.end < count {
+    let cut = range.end < count;
+    if cut {
         meta.truncate("limit");
     }
-    let told = Page::told(&range, Some(count), false);
+    let told = Page::told(&range, Known::of(&paths), Some(count), cut);
     let items: Vec<Value> = symbols[range].iter().map(item).collect();
-    let mut result = json!({"file": source.file, "items": items});
-    add(&mut result, "page", told);
+    let result = json!({"file": source.file, "items": items, "page": told});
     Ok((result, meta))
 }
 
@@ -631,15 +652,16 @@ fn read(
     let target = resolve_to_read(session, target)?;
     let (source, symbol) = (&target.file, &target.symbol);
     let text = definition_text(&target)?;
-    let count = text.split_inclusive('\n').count();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let count = lines.len();
     // Whole, however long: only the output limit cuts it.
     let page = Page {
         offset,
         limit: count.max(1),
     };
+    page.check(&lines)?;
     let range = page.range(count, false)?;
-    let before = text.split_inclusive('\n').take(range.start);
-    let start: usize = before.map(str::len).sum();
+    let start: usize = lines[..range.start].iter().map(|line| line.len()).sum();
     let mut result = symbol_item(source, symbol);
     result["file"] = json!(source.file);
     result["precision"] = json!(symbol.precision);
@@ -648,6 +670,6 @@ fn read(
     if start > 0 {
         result["sourceTruncated"] = json!(true);
     }
-    add(&mut result, "page", Page::told(&range, Some(count), false));
+    result["page"] = Page::told(&range, Known::of(&lines), Some(count), false);
     Ok((result, session.meta(Completeness::Complete)))
 }

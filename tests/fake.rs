@@ -814,14 +814,20 @@ fn a_cut_list_of_references_tells_the_total_or_that_it_is_unknown() {
             meta["truncationReason"].clone(),
         )
     };
-    let fake = used(150);
-    assert_eq!(cut(&fake, "100"), (100, json!(150), json!("limit")));
+    let fake = used(151);
+    assert_eq!(cut(&fake, "100"), (100, json!(151), json!("limit")));
     // One more than the backend gives at once.
     let fake = used(1001);
     assert_eq!(
         cut(&fake, "1000"),
         (1000, Value::Null, json!("server_limit"))
     );
+    let last = [
+        "refs", "target", "--file", LIB, "--offset", "900", "--format", "compact",
+    ];
+    let last = fake.scia(&last);
+    let told = "! NOT COMPLETE: uses 901-1000 of 1000, and no more can be listed (server_limit); ";
+    assert!(last.stdout().starts_with(told), "{}", last.stdout());
     // Whoever asks for more than that gets as much.
     assert_eq!(cut(&fake, "100000"), cut(&fake, "1000"));
     assert_eq!(cut(&fake, "10"), (10, Value::Null, json!("limit")));
@@ -1690,6 +1696,43 @@ fn a_wide_call_graph_costs_a_bounded_number_of_questions() {
     assert_eq!(answer["meta"]["truncationReason"], "question_limit");
     assert_eq!(answer["meta"]["completeness"], "partial");
     assert_eq!(asked_for_callers(&fake), 100);
+    // It is where the walk ended, not how many there are.
+    let page = &answer["result"]["page"];
+    assert_eq!(
+        (&page["total"], &page["next"]),
+        (&Value::Null, &Value::Null)
+    );
+    let shown = fake.scia(&[&command[..], &["--format", "compact"]].concat());
+    let told = "! NOT COMPLETE: functions 1-120, and no more can be listed (question_limit); ";
+    assert!(shown.stdout().starts_with(told), "{}", shown.stdout());
+
+    // A short rest comes along.
+    let direct = fake.scia(&command[..4]).ok();
+    assert_eq!(levels(&direct).len(), 120);
+    assert_eq!(direct["result"]["page"]["total"], 120);
+}
+
+#[test]
+fn a_page_of_callers_is_refused_when_one_before_it_is_gone() {
+    let names: Vec<String> = (0..30)
+        .map(|number| format!("caller_{number:02}"))
+        .collect();
+    let mut all = vec!["target"];
+    all.extend(names.iter().map(String::as_str));
+    let calls: Vec<_> = all[1..].iter().map(|name| (*name, "target")).collect();
+    let (fake, mut answers) = hierarchy(&all, &calls);
+    let command = ["calls", "target", "--file", LIB, "--limit", "10"];
+    let first = fake.scia(&command).ok();
+    let next = first["result"]["page"]["next"].as_str().unwrap();
+    // More are known to be there, not how many.
+    assert_eq!(first["result"]["page"]["total"], Value::Null);
+    let second = [&command[..], &["--offset", next]].concat();
+    let page = fake.scia(&second).ok();
+    assert_eq!(levels(&page)[0], "1 caller_10");
+    let callers = answers[format!("{INCOMING} target")]["result"].as_array_mut();
+    callers.unwrap().pop();
+    fake.answers(&answers);
+    fake.scia(&second).refused(5, "list_changed");
 }
 
 #[test]
@@ -1791,6 +1834,10 @@ fn a_question_that_takes_too_long_costs_only_what_is_behind_it() {
     let answer = fake.scia(&[&command[..], &["--depth", "2"]].concat()).ok();
     assert_eq!(levels(&answer), ["1 alpha"]);
     assert_eq!(answer["meta"]["truncationReason"], "time_limit");
+    // The page behind it is not reached, which is not the end of the list.
+    let page = ["--depth", "2", "--offset", "1"];
+    fake.scia(&[&command[..], &page].concat())
+        .refused(4, "timeout");
 
     answers[format!("{INCOMING} target")] = json!({"silent": "until_cancelled"});
     fake.answers(&answers);

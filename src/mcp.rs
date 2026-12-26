@@ -267,7 +267,7 @@ fn parameters(command: &str, argument: &clap::Arg) -> Vec<Parameter> {
             format!("[default: {}]", default_bytes(Format::Compact, command))
         }
         "limit" => "Items on a page".to_owned(),
-        "offset" => "For the next page, as the answer gave it: 100/315".to_owned(),
+        "offset" => "For the next page, exactly as the answer gave it".to_owned(),
         // What follows is about `--timeout`, which `apply` does not have here.
         "diagnostics" => {
             let help = help.unwrap_or_default();
