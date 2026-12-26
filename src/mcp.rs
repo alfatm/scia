@@ -20,6 +20,7 @@ use crate::backend::{
 use crate::cli::{Client, GlobalOptions};
 use crate::output::{Exit, Failure, Meta};
 use crate::schema;
+use crate::setup::NOWHERE;
 
 /// The newest first.
 const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2024-11-05"];
@@ -520,7 +521,7 @@ pub fn install(
         (_, true) => "start a new session",
     };
     let directory: PathBuf = if user {
-        std::env::temp_dir()
+        PathBuf::from(NOWHERE)
     } else {
         let root = workspace_root(options)?;
         *workspace = Some(text_of(&root)?.to_owned());

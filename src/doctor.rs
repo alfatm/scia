@@ -34,11 +34,11 @@ const PROXIES: [(&str, &str); 2] = [
 pub struct Problem {
     code: String,
     pub message: String,
-    fix: String,
+    pub fix: String,
 }
 
 impl Problem {
-    fn new(code: &str, message: impl Into<String>, fix: impl Into<String>) -> Self {
+    pub fn new(code: &str, message: impl Into<String>, fix: impl Into<String>) -> Self {
         Self {
             code: code.to_owned(),
             message: message.into(),
@@ -57,7 +57,7 @@ pub struct Server {
     extensions: Vec<String>,
     pub executable: Option<PathBuf>,
     /// The code of the problem that keeps it from being started.
-    refusal: Option<String>,
+    pub refusal: Option<String>,
 }
 
 /// The two files the configuration is read from; the user's is unknown when the backend stopped at the other one.

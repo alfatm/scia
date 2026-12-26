@@ -13,16 +13,16 @@ tested, on Linux x86_64; what else was tried is in [docs/compatibility.md](https
 cargo install scia --locked && scia setup
 ```
 
-That is all: start a new session of your agent, in any project. With [mise](https://mise.jdx.dev) the first half is
-`mise use --global cargo:scia`. It takes Rust 1.89 or newer with rustup, and npm for TypeScript and Svelte.
+That is all: start a new session of your agent, in any project. It takes Rust 1.89 or newer with rustup, and npm with Node 22
+or newer for TypeScript and Svelte. With [mise](https://mise.jdx.dev): `mise use --global cargo:scia`, then `scia setup`.
 
 | `scia setup` | How |
 |---|---|
 | installs the language servers | rust-analyzer as a component of rustup; those of TypeScript and Svelte with npm, 60 MB, into `~/.local/share/scia` and nowhere else |
-| configures them | writes `~/.config/lspctl/config.toml`. One that exists is left as it is |
+| configures them | writes `~/.config/lspctl/config.toml`. One that you wrote yourself is left as it is |
 | connects Claude Code and OpenCode, for all projects | by their own command, `claude mcp add` and `opencode mcp add`. T3 Code runs these two, so it has scia as well |
 
-It can be run again at any time. `scia doctor --start --format compact` in a project tells whether everything works there.
+Run it again after a change of the Rust toolchain, or to get what was missing the first time. `scia doctor --start --format compact` in a project tells whether everything works there.
 
 **What you get:** where the work is to find every place, the agent spends far fewer tokens, 40 to 60% fewer in most of these
 tasks. Claude Code in a workspace of 587,000 lines, against the same agent with text search and the compiler:
@@ -35,8 +35,10 @@ tasks. Claude Code in a workspace of 587,000 lines, against the same agent with 
 | list all 147 uses of a method | 93% fewer; all five lists were right, against three of five without scia |
 | add a parameter to a function, change a text | no gain: the compiler and text search do that as well |
 
-These are medians of three to five runs. The agent ran scia as a command, with the text of `scia skill install` in its
-CLAUDE.md; through MCP it gets the same answers and advice, but that was not measured. All runs:
+These are medians of three to five runs. scia was improved on the list and the rename of a common name, so expect less than
+their best figures. The agent ran scia as a command, with the text of `scia skill install` in its CLAUDE.md. Through MCP it
+gets the same answers and advice, but that was not measured, and the descriptions of the tools take about 5,000 tokens where
+the client loads them all at the start. All runs:
 [docs/performance.md](https://github.com/alfatm/scia/blob/main/docs/performance.md).
 
 ## Use
@@ -120,7 +122,7 @@ Over an older version of scia, stop its background servers first (`scia backend 
 refuses to talk to them. They also end by themselves when idle.
 
 What `scia setup` writes can be written by hand, as for lspctl, in `~/.config/lspctl/config.toml`; no `lspctl` binary is
-needed. To have it written anew, for another toolchain or a language that was added, delete the file and run `scia setup`:
+needed. `scia setup` replaces only a file that begins with its own line, and keeps the old text as `config.toml.old`:
 
 ```toml
 version = 1

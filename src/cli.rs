@@ -390,8 +390,8 @@ pub enum Command {
         #[arg(long)]
         start: bool,
     },
-    /// Make scia ready for all your projects: install and configure the language servers, unless there is a configuration
-    /// already, and connect Claude Code and OpenCode to `scia mcp`
+    /// Make scia ready for all your projects: install and configure the language servers, unless you have a configuration
+    /// of your own, and connect Claude Code and OpenCode to `scia mcp`
     Setup,
     /// Describe the arguments and the answer of a command; without COMMAND list the commands
     Schema {
@@ -651,7 +651,6 @@ fn complaint(text: &str) -> String {
     text[..end].split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The format the caller asked for on a command line clap has refused.
 fn names_format(arguments: &[OsString]) -> bool {
     arguments.iter().any(|argument| {
         let bytes = argument.as_encoded_bytes();
@@ -659,6 +658,7 @@ fn names_format(arguments: &[OsString]) -> bool {
     })
 }
 
+/// The format the caller asked for on a command line clap has refused.
 fn requested_format(arguments: &[OsString]) -> Format {
     let compact = arguments
         .iter()

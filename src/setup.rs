@@ -1,8 +1,8 @@
 //! Makes scia ready for every project of its user in one step: gets the language servers, writes the backend's
 //! configuration, and lets the agents that are installed know of `scia mcp`.
 
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::cli::{Client, GlobalOptions};
 use crate::doctor::{Problem, SVELTE_PLUGIN, configuration, installed, real};
-use crate::mcp::register;
+use crate::mcp::{Registration, register};
 use crate::output::{Exit, Failure, Meta};
 
 /// A language server that is found by the name of its program.
@@ -59,70 +59,49 @@ const NODE_SERVERS: [(&str, &str); 2] = [
     ),
 ];
 
+/// The first line of a configuration that is scia's to replace. Any other is its user's, and stays.
+const OURS: &str = "# Written by `scia setup`, which replaces it each time it runs. Delete this line to keep it as it is.\n";
+
+/// Where to run what is not about a project: nobody but the administrator can put a configuration there.
+pub const NOWHERE: &str = "/";
+
 pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
-    // Nothing here is about the project scia was called in, nor may that project's own configuration have a say.
-    let nowhere = std::env::temp_dir();
-    let backend = lspctl::Backend::open(&nowhere, None, Some(options.timeout))?;
-    let user_config = |problems: &mut Vec<Problem>| {
-        let (files, servers) = configuration(&backend, &nowhere, problems);
-        files.user.map(|path| (path, servers))
-    };
+    let backend = lspctl::Backend::open(Path::new(NOWHERE), None, Some(options.timeout))?;
     let mut problems = Vec::new();
-    let Some((path, mut servers)) = user_config(&mut problems) else {
-        let told = problems
-            .pop()
-            .map_or_else(String::new, |problem| problem.message);
-        return Err(refused(format!("the configuration cannot be read: {told}")));
+    let (files, mut servers) = configuration(&backend, Path::new(NOWHERE), &mut problems);
+    let path = files.user.ok_or_else(|| refused(&problems))?;
+    let old = fs::read_to_string(&path);
+    let ours = match &old {
+        Ok(old) => old.starts_with(OURS),
+        Err(error) => error.kind() == ErrorKind::NotFound,
     };
-    let mut missing = Vec::new();
-    let mut action = "kept";
-    if !path.exists() {
-        let found = find(&nowhere, &mut missing);
+    let mut lacking = Vec::new();
+    if ours {
+        let found = find(&mut lacking);
         if found.is_empty() {
-            let message = "no language server is there, and none could be installed: rust-analyzer takes rustup, those of TypeScript and Svelte take npm; install one of the two and run it again";
-            return Err(refused(message.to_owned()));
+            return Err(refused(&lacking));
         }
-        write_new(&path, &text(&found))?;
-        action = "written";
+        write(&path, old.ok().as_deref(), &text(&found)).map_err(|error| {
+            let message = format!("cannot write {}: {error}", path.display());
+            failure(message)
+        })?;
         problems.clear();
-        servers = user_config(&mut problems).map_or_else(Vec::new, |(_, servers)| servers);
+        (_, servers) = configuration(&backend, Path::new(NOWHERE), &mut problems);
     }
+    // An agent would be told of tools that cannot answer.
+    if servers.iter().all(|server| server.refusal.is_some()) {
+        return Err(refused(&problems));
+    }
+    problems.extend(lacking);
 
-    let mut clients = Vec::new();
-    let mut failed = Vec::new();
-    for client in [Client::Claude, Client::Opencode] {
-        let registration = register(client, true, &nowhere);
-        let (succeeded, said) = match registration.outcome {
-            Ok(outcome) => outcome,
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            Err(error) => (false, error.to_string()),
-        };
-        // Claude Code refuses a name it has; OpenCode writes the same again.
-        let known = said.contains("already exists");
-        if !succeeded && !known {
-            failed.push(format!("`{}` failed: {said}", registration.line));
-            continue;
-        }
-        clients.push(json!({
-            "client": client.name(),
-            "action": if known { "kept" } else { "connected" },
-            "command": registration.line,
-            "said": said,
-        }));
-    }
-    if !failed.is_empty() {
-        let message = format!(
-            "{} was {action}, but {}; when that is settled run it again",
-            path.display(),
-            failed.join("; ")
-        );
-        return Err(refused(message));
-    }
-
-    let next = if clients.is_empty() {
-        "found neither claude nor opencode: add to your agent the MCP server on standard input and output with the command `scia` and the argument `mcp`"
-    } else {
+    let clients: Vec<Value> = [Client::Claude, Client::Opencode]
+        .into_iter()
+        .filter_map(connected)
+        .collect();
+    let next = if clients.iter().any(|client| client["action"] != "failed") {
         "start a new session of your agent, in any project"
+    } else {
+        "connected neither claude nor opencode: add to your agent the MCP server on standard input and output with the command `scia` and the argument `mcp`"
     };
     let servers: Vec<Value> = servers
         .iter()
@@ -130,9 +109,8 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
         .collect();
     let problems: Vec<Value> = problems.iter().map(Problem::json).collect();
     let result = json!({
-        "config": {"path": path, "action": action},
+        "config": {"path": path, "action": if ours { "written" } else { "kept" }},
         "servers": servers,
-        "notFound": missing,
         "problems": problems,
         "clients": clients,
         "next": next,
@@ -140,24 +118,49 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
     Ok((result, Meta::without_server()))
 }
 
-fn refused(message: String) -> Failure {
+fn failure(message: String) -> Failure {
     Failure {
         retry: "after_change",
         ..Failure::new("setup_incomplete", Exit::Unavailable, message)
     }
 }
 
-/// Each server with its program, installed if need be. `missing` gets the programs that could not be had.
-fn find(directory: &Path, missing: &mut Vec<&'static str>) -> Vec<(&'static Language, String)> {
-    let rust = from_rustup(directory).or_else(|| program(RUST.program, directory));
+fn refused(problems: &[Problem]) -> Failure {
+    let told: Vec<String> = problems
+        .iter()
+        .map(|problem| format!("{}; {}", problem.message, problem.fix))
+        .collect();
+    failure(told.join("\n"))
+}
+
+/// `None` for a client that is not installed.
+fn connected(client: Client) -> Option<Value> {
+    let Registration { line, outcome } = register(client, true, Path::new(NOWHERE));
+    let (succeeded, said) = match outcome {
+        Err(error) if error.kind() == ErrorKind::NotFound => return None,
+        Err(error) => (false, error.to_string()),
+        Ok(outcome) => outcome,
+    };
+    // Claude Code refuses a name it has; OpenCode writes the same again.
+    let action = match succeeded {
+        true => "connected",
+        false if said.contains("already exists") => "kept",
+        false => "failed",
+    };
+    Some(json!({"client": client.name(), "action": action, "command": line, "said": said}))
+}
+
+/// Each server with its program, installed if need be. `lacking` gets what could not be had, and why.
+fn find(lacking: &mut Vec<Problem>) -> Vec<(&'static Language, String)> {
+    let rust = from_rustup().or_else(|| program(RUST.program));
     // Before those in PATH: together they are the versions that were tested, with the plugin for Svelte.
-    let modules = from_npm(directory);
+    let modules = from_npm();
     let on_node = |language: &Language| {
-        let ours = modules.as_ref().and_then(|modules| {
+        let ours = modules.as_ref().ok().and_then(|modules| {
             let path = real(&modules.join(".bin").join(language.program))?;
             path.to_str().map(str::to_owned)
         });
-        ours.or_else(|| program(language.program, directory))
+        ours.or_else(|| program(language.program))
     };
     let mut found = Vec::new();
     for (language, program) in [
@@ -165,51 +168,69 @@ fn find(directory: &Path, missing: &mut Vec<&'static str>) -> Vec<(&'static Lang
         (&TYPESCRIPT, on_node(&TYPESCRIPT)),
         (&SVELTE, on_node(&SVELTE)),
     ] {
-        match program {
-            Some(program) => found.push((language, program)),
-            None => missing.push(language.program),
+        if let Some(program) = program {
+            found.push((language, program));
+            continue;
         }
+        let why = match &modules {
+            Err(why) if language.name != RUST.name => why.as_str(),
+            _ => "rustup is not there, or could not add it",
+        };
+        lacking.push(Problem::new(
+            "server_not_installed",
+            format!("no {} for {}: {why}", language.program, language.name),
+            "when that is settled, run `scia setup` again",
+        ));
     }
     found
 }
 
 /// In PATH, or behind a shim of mise.
-fn program(name: &str, directory: &Path) -> Option<String> {
+fn program(name: &str) -> Option<String> {
     let direct = installed(name).and_then(|path| path.to_str().map(str::to_owned));
-    direct.or_else(|| printed("mise", &["which", name], directory))
+    direct.or_else(|| printed("mise", &["which", name]))
 }
 
 /// The one of the user's own toolchain, with the sources of the standard library, which it cannot do without. What is
 /// there already stays, also without a network.
-fn from_rustup(directory: &Path) -> Option<String> {
+fn from_rustup() -> Option<String> {
     // When it fails rustup says why on standard error, and there may be a rust-analyzer all the same.
-    let _ = ran(
-        "rustup",
-        &["component", "add", RUST.program, "rust-src"],
-        directory,
-    );
-    printed("rustup", &["which", RUST.program], directory)
+    let _ = ran("rustup", &["component", "add", RUST.program, "rust-src"]);
+    printed("rustup", &["which", RUST.program])
 }
 
-/// The `node_modules` with the servers of TypeScript and Svelte, in a directory of scia's own.
-fn from_npm(directory: &Path) -> Option<PathBuf> {
+/// The `node_modules` with the servers of TypeScript and Svelte, in a directory of scia's own; or why there is none.
+fn from_npm() -> Result<PathBuf, String> {
+    // So that nothing is left behind without npm.
+    let there = ran("npm", &["--version"]);
+    if !there {
+        return Err("it takes npm, with Node 22 or newer".to_owned());
+    }
     let set = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
     let data = set
         .filter(|path| path.is_absolute())
         .or_else(|| Some(std::env::home_dir()?.join(".local/share")))
-        .filter(|path| path.is_absolute())?;
+        .filter(|path| path.is_absolute())
+        .ok_or("the home directory is not known; set HOME")?;
     let own = data.join("scia/language-servers");
-    // So that nothing is left behind without npm.
-    if !ran("npm", &["--version"], directory) {
-        return None;
+    let modules = own.join("node_modules");
+    let same = |(name, text): (&str, &str)| {
+        fs::read_to_string(own.join(name)).is_ok_and(|present| present == text)
+    };
+    // npm writes its own list last, and `npm ci` begins by deleting all that is there.
+    let complete =
+        NODE_SERVERS.into_iter().all(same) && modules.join(".package-lock.json").is_file();
+    if complete {
+        return Ok(modules);
     }
     eprintln!(
         "installing the language servers of TypeScript and Svelte into {}",
         own.display()
     );
-    fs::create_dir_all(&own).ok()?;
+    let unwritable = |error| format!("cannot write into {}: {error}", own.display());
+    fs::create_dir_all(&own).map_err(unwritable)?;
     for (name, text) in NODE_SERVERS {
-        fs::write(own.join(name), text).ok()?;
+        fs::write(own.join(name), text).map_err(unwritable)?;
     }
     let install = [
         "ci",
@@ -218,16 +239,18 @@ fn from_npm(directory: &Path) -> Option<PathBuf> {
         "--no-audit",
         "--no-fund",
     ];
-    let arguments = [&install[..], &["--prefix", own.to_str()?]].concat();
-    let installed = ran("npm", &arguments, directory);
-    installed.then(|| own.join("node_modules"))
+    let prefix = own.to_str().ok_or("the home directory is no UTF-8")?;
+    let installed = ran("npm", &[&install[..], &["--prefix", prefix]].concat());
+    installed
+        .then_some(modules)
+        .ok_or_else(|| "npm could not install it, and says why above".to_owned())
 }
 
 /// Whether it did what it was told. If not, it has said why on standard error.
-fn ran(program: &str, arguments: &[&str], directory: &Path) -> bool {
+fn ran(program: &str, arguments: &[&str]) -> bool {
     let status = Command::new(program)
         .args(arguments)
-        .current_dir(directory)
+        .current_dir(NOWHERE)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .status();
@@ -235,10 +258,10 @@ fn ran(program: &str, arguments: &[&str], directory: &Path) -> bool {
 }
 
 /// The program whose path a proxy prints, unless that is a proxy too.
-fn printed(proxy: &str, arguments: &[&str], directory: &Path) -> Option<String> {
+fn printed(proxy: &str, arguments: &[&str]) -> Option<String> {
     let output = Command::new(proxy)
         .args(arguments)
-        .current_dir(directory)
+        .current_dir(NOWHERE)
         .stdin(Stdio::null())
         .output()
         .ok()
@@ -311,21 +334,15 @@ fn typescript_options(executable: &Path) -> String {
     format!("\n[servers.typescript.initialization_options]\n{options}")
 }
 
-/// Never over a file that is there, nor through a symlink.
-fn write_new(path: &Path, text: &str) -> Result<(), Failure> {
-    let failure = |error| refused(format!("cannot write {}: {error}", path.display()));
-    fs::create_dir_all(path.parent().unwrap_or(path)).map_err(failure)?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(failure)?;
-    let written = file
-        .write_all(text.as_bytes())
-        .and_then(|()| file.sync_all());
-    if written.is_err() {
-        // Half a file would be kept by the next run. The first error is the one to report.
-        let _ = fs::remove_file(path);
+/// The `old` text is kept beside it: somebody may have added to it all the same.
+fn write(path: &Path, old: Option<&str>, text: &str) -> io::Result<()> {
+    let text = format!("{OURS}{text}");
+    if old == Some(text.as_str()) {
+        return Ok(());
     }
-    written.map_err(failure)
+    fs::create_dir_all(path.parent().unwrap_or(path))?;
+    if let Some(old) = old {
+        fs::write(path.with_extension("toml.old"), old)?;
+    }
+    fs::write(path, text)
 }

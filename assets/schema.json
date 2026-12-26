@@ -967,7 +967,7 @@
           "type": "object",
           "properties": {
             "path": {"type": "string"},
-            "action": {"enum": ["written", "kept"], "description": "a file that was there is never changed"}
+            "action": {"enum": ["written", "kept"], "description": "one that setup did not write is kept"}
           },
           "required": ["path", "action"],
           "additionalProperties": false
@@ -981,11 +981,6 @@
             "additionalProperties": false
           }
         },
-        "notFound": {
-          "type": "array",
-          "items": {"type": "string"},
-          "description": "language servers that are not installed; empty when the configuration was kept"
-        },
         "problems": {"type": "array", "items": {"$ref": "#/$defs/problem"}},
         "clients": {
           "type": "array",
@@ -993,7 +988,7 @@
             "type": "object",
             "properties": {
               "client": {"enum": ["claude", "opencode"]},
-              "action": {"enum": ["connected", "kept"]},
+              "action": {"enum": ["connected", "kept", "failed"]},
               "command": {"type": "string", "description": "the client's own command that was run"},
               "said": {"type": "string", "description": "what the client answered"}
             },
@@ -1003,7 +998,7 @@
         },
         "next": {"type": "string"}
       },
-      "required": ["config", "servers", "notFound", "problems", "clients", "next"],
+      "required": ["config", "servers", "problems", "clients", "next"],
       "additionalProperties": false
     },
     "skill install": {

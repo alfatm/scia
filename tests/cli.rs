@@ -3476,6 +3476,7 @@ fn setup_makes_scia_ready_for_all_projects_in_one_step() {
         }
     };
     let config = home.join(".config/lspctl/config.toml");
+    let text = || std::fs::read_to_string(&config).unwrap();
     let json = ["--format", "json"];
     const CLAUDE: &str = "claude mcp add --scope user scia -- scia mcp";
     const OPENCODE: &str = "opencode mcp add --global scia -- scia mcp";
@@ -3486,50 +3487,64 @@ fn setup_makes_scia_ready_for_all_projects_in_one_step() {
     assert_eq!(calls(), [""; 0]);
     assert!(!config.exists());
 
-    let rust_analyzer = program("rust-analyzer", "");
+    // What cannot be had now is told, and costs nothing else.
+    let rust_analyzer = home.join("rust-analyzer");
+    std::fs::copy(program("typescript-language-server", ""), &rust_analyzer).unwrap();
+    std::fs::remove_file(programs.join("typescript-language-server")).unwrap();
     let rustup = format!("[ $1 = component ] || echo {}", rust_analyzer.display());
     program("rustup", &rustup);
+    program("npm", "[ $1 != ci ]");
+    program("opencode", "echo broken >&2; exit 1");
+    let output = setup(&[]).output;
+    let shown = String::from_utf8(output.stdout).unwrap();
+    let own = home.join(".local/share/scia/language-servers");
+    let lacks = |program: &str, language: &str| {
+        format!(
+            "! server_not_installed: no {program} for {language}: npm could not install it, and says why above; fix: when that is settled, run `scia setup` again"
+        )
+    };
+    let expected = [
+        &format!("{}  written", config.display()),
+        &format!("  server rust  {}", rust_analyzer.display()),
+        &lacks("typescript-language-server", "typescript"),
+        &lacks("svelteserver", "svelte"),
+        &format!("claude  connected  {CLAUDE}"),
+        &format!("opencode  failed  {OPENCODE}"),
+        "broken",
+        "next: start a new session of your agent, in any project",
+    ];
+    assert_eq!(shown.lines().collect::<Vec<_>>(), expected);
+    let npm = "npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix";
+    let npm = format!("{npm} {}", own.display());
+    let rustup = [
+        "rustup component add rust-analyzer rust-src",
+        "rustup which rust-analyzer",
+    ];
+    let rest = ["npm --version", &npm, CLAUDE, OPENCODE];
+    assert_eq!(calls(), [&rustup[..], &rest].concat());
+
+    // The next run gets it, before a server in PATH that nobody has tested.
+    let first = text();
+    program("typescript-language-server", "");
     program(
         "npm",
         "[ $1 = ci ] || exit 0
 for last; do :; done
 cd $last && ls package.json package-lock.json > /dev/null || exit 1
 mkdir -p node_modules/.bin node_modules/typescript/lib node_modules/typescript-svelte-plugin
-touch node_modules/typescript/lib/tsserver.js
+touch node_modules/.package-lock.json node_modules/typescript/lib/tsserver.js
 for name in typescript-language-server svelteserver; do
   mkdir node_modules/$name; cp $0 node_modules/$name/run.js; ln -s ../$name/run.js node_modules/.bin/$name
 done",
     );
-    program("opencode", "echo broken >&2; exit 1");
-    let refused = setup(&json).refused(4, "setup_incomplete");
-    let message = refused["message"].as_str().unwrap();
-    assert!(message.contains(&format!("`{OPENCODE}` failed: broken")));
-    let own = home.join(".local/share/scia/language-servers");
-    let npm = "npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix";
-    assert_eq!(
-        calls(),
-        [
-            "rustup component add rust-analyzer rust-src",
-            "rustup which rust-analyzer",
-            "npm --version",
-            &format!("{npm} {}", own.display()),
-            CLAUDE,
-            OPENCODE,
-        ]
-    );
-
-    // The second run ends what the first could not, and leaves what is there.
-    let written = std::fs::read_to_string(&config).unwrap();
     program("claude", "echo scia already exists >&2; exit 1");
     program("opencode", "");
     let answer = setup(&json).ok()["result"].take();
-    assert_eq!(calls(), [CLAUDE, OPENCODE]);
-    assert_eq!(std::fs::read_to_string(&config).unwrap(), written);
-    assert_eq!(answer["config"], json!({"path": config, "action": "kept"}));
+    assert_eq!(calls(), [&rustup[..], &rest].concat());
     assert_eq!(answer["problems"], json!([]));
-    let actions: Vec<&Value> = answer["clients"].as_array().unwrap().iter().collect();
-    assert_eq!(actions[0]["action"], "kept");
-    assert_eq!(actions[1]["action"], "connected");
+    let actions = answer["clients"].as_array().unwrap().iter();
+    let actions: Vec<&Value> = actions.map(|client| &client["action"]).collect();
+    assert_eq!(actions, ["kept", "connected"]);
     let modules = own.join("node_modules");
     let run = |name: &str| modules.join(name).join("run.js");
     assert_eq!(
@@ -3540,25 +3555,33 @@ done",
             {"name": "typescript", "executable": run("typescript-language-server")},
         ])
     );
-    let plugin = format!(
-        "name = \"typescript-svelte-plugin\", location = {}",
-        json!(modules)
-    );
-    assert!(written.contains(&plugin), "{written}");
-    let library = format!("path = {}", json!(modules.join("typescript/lib")));
-    assert!(written.contains(&library), "{written}");
+    for option in [
+        format!(
+            "name = \"typescript-svelte-plugin\", location = {}",
+            json!(modules)
+        ),
+        format!("path = {}", json!(modules.join("typescript/lib"))),
+    ] {
+        assert!(text().contains(&option), "{}", text());
+    }
+    let old = std::fs::read_to_string(config.with_extension("toml.old")).unwrap();
+    assert_eq!(old, first);
 
-    // Without npm Rust is set up all the same, and lines are the answer to a person.
-    std::fs::remove_file(&config).unwrap();
-    std::fs::remove_file(programs.join("npm")).unwrap();
-    let shown = String::from_utf8(setup(&[]).output.stdout).unwrap();
-    let expected = [
-        &format!("{}  written", config.display()),
-        &format!("  server rust  {}", rust_analyzer.display()),
-        "  not found, so not configured: typescript-language-server, svelteserver",
-        &format!("claude  kept  {CLAUDE}"),
-        &format!("opencode  connected  {OPENCODE}"),
-        "next: start a new session of your agent, in any project",
-    ];
-    assert_eq!(shown.lines().collect::<Vec<_>>(), expected);
+    // What is installed is not fetched again.
+    setup(&json).ok();
+    assert!(!calls().contains(&npm));
+
+    // A configuration of the user's own stays, and no agent is connected to one that does not work.
+    let (_, own) = first.split_once('\n').unwrap();
+    std::fs::write(&config, own).unwrap();
+    let answer = setup(&json).ok()["result"].take();
+    assert_eq!(answer["config"], json!({"path": config, "action": "kept"}));
+    assert_eq!(calls(), [CLAUDE, OPENCODE]);
+    assert_eq!(text(), own);
+    std::fs::write(&config, "version = ").unwrap();
+    let refused = setup(&json).refused(4, "setup_incomplete");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains(config.to_str().unwrap()), "{message}");
+    assert_eq!(calls(), [""; 0]);
+    assert_eq!(text(), "version = ");
 }

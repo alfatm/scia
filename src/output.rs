@@ -962,18 +962,14 @@ fn set_up(text: &mut String, result: &Value) {
         let shown = format!("  server {}  {executable}", word(&server["name"]));
         line(text, shown.trim_end());
     }
-    let missing: Vec<String> = list("notFound").iter().map(word).collect();
-    if !missing.is_empty() {
-        let missing = missing.join(", ");
-        line(text, &format!("  not found, so not configured: {missing}"));
-    }
     problems(text, result);
     for client in list("clients") {
         let (name, action) = (word(&client["client"]), word(&client["action"]));
-        line(
-            text,
-            &format!("{name}  {action}  {}", word(&client["command"])),
-        );
+        let command = word(&client["command"]);
+        line(text, &format!("{name}  {action}  {command}"));
+        if action == "failed" {
+            block(text, &word(&client["said"]));
+        }
     }
     line(text, &format!("next: {}", word(&result["next"])));
 }
