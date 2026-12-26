@@ -12,9 +12,11 @@ tested, on Linux x86_64; what else was tried is in [docs/compatibility.md](https
 | With | Command | What you get |
 |---|---|---|
 | [mise](https://mise.jdx.dev) | `mise use --global github:alfatm/scia` | the built binary, for Linux x86_64 with glibc 2.39 or newer: Ubuntu 24.04, Arch |
-| mise and Rust 1.89 or newer | `mise use --global cargo:scia` | built here, for any other Linux |
-| Rust alone | `cargo install scia --locked` | the same |
+| mise and Rust 1.89 or newer | `mise use --global 'cargo:alfatm/scia@tag:v1.0.0'` | built here, for any other Linux |
+| Rust alone | `cargo install --git https://github.com/alfatm/scia --tag v1.0.0 --locked` | the same |
 | neither | the archive and `SHA256SUMS` from the [releases](https://github.com/alfatm/scia/releases), then the commands below | the built binary |
+
+Not `cargo install scia`: on crates.io there is only a placeholder of that name.
 
 Over an older version, stop its background servers first (`scia backend session list`, then `… stop`): the new one refuses
 to talk to them. They also end by themselves when idle.
@@ -203,7 +205,7 @@ expects from lspctl is in [docs/backend-contract.md](https://github.com/alfatm/s
 | `just package` | writes the archive to `dist/`. Only its `cargo fetch` needs the network |
 | `just smoke` | takes the archive through a small job on a clean Ubuntu and a clean Arch, in docker |
 | `just verify` | all of these and the oldest Rust that is promised; publishes nothing |
-| `just publish` | `verify`, then a question, then GitHub and crates.io. The version comes from `Cargo.toml`, the notes from `CHANGELOG.md`; a run that broke off is started again |
+| `just publish` | `verify`, then a question, then the release on GitHub. The version comes from `Cargo.toml`, the notes from `CHANGELOG.md` |
 
 The same checkout and toolchain give the same archive.
 

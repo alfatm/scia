@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-The first release. `0.0.1` on crates.io only held the name.
+The first release, on GitHub only: `scia 0.0.1` on crates.io is a placeholder.
 
 **What it does.** One command for coding agents that finds, reads and changes code by symbol, through language servers:
 
@@ -15,7 +15,7 @@ An edit is refused, not guessed, when its target is ambiguous, when a file chang
 a deletion would leave a line behind that the server does not know.
 
 **What it was tried with.** Rust, TypeScript and Svelte, on Linux x86_64. The archive runs on Ubuntu 24.04 and Arch, and on
-what has glibc 2.39 or newer; elsewhere build it with `cargo install scia --locked`. macOS and Windows are not tried.
+what has glibc 2.39 or newer; elsewhere build it from the source, as the README tells. macOS and Windows are not tried.
 [docs/compatibility.md](https://github.com/alfatm/scia/blob/main/docs/compatibility.md) has the whole list.
 
 **What to know before you use it.**

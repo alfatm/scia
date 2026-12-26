@@ -46,6 +46,6 @@ smoke: package
 # everything that `publish` wants to pass; publishes nothing
 verify: lint msrv test test-languages smoke
 
-# to GitHub and crates.io, after `verify` and a question; goes on where a broken off one stopped
+# to GitHub, after `verify` and a question
 publish: verify
     scripts/publish.sh dist
