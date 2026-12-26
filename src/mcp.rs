@@ -68,16 +68,16 @@ const TOOLS: [(&str, Effect); 21] = [
     ("replace", Effect::Previews),
 ];
 
-/// Whether a tool has a parameter of every command. Each costs every session its description, in every tool.
+/// Whether a tool has a parameter of every command. Each is described again in every tool that has it.
 fn offered(command: &str, option: &str) -> bool {
     match option {
-        // Elsewhere the files, or the name in them, tell the server.
+        // Elsewhere the files tell the server, unless the user has declared two for the same files.
         "server" => matches!(command, "diagnostics" | "doctor"),
         "timeout" => !matches!(
             command,
             "apply" | "preview show" | "receipt show" | "recovery status"
         ),
-        // What is cut there, `receipt_show` and `diagnostics` have.
+        // The files that are cut there `receipt_show` has.
         "max_output_bytes" => command != "apply",
         _ => true,
     }
@@ -264,6 +264,11 @@ fn parameters(argument: &clap::Arg) -> Vec<Parameter> {
         "server" => "Language server to ask, by its configured name".to_owned(),
         "timeout" => "Such as 2m".to_owned(),
         "max_output_bytes" => "[default: 16384]".to_owned(),
+        // What follows is about `--timeout`, which `apply` does not have here.
+        "diagnostics" => {
+            let help = help.unwrap_or_default();
+            help.split(';').next().unwrap_or_default().to_owned()
+        }
         "position" => format!("{}: LINE:COLUMN", help.unwrap_or_default()),
         "end" => format!("{}; as LINE:COLUMN", help.unwrap_or_default()),
         "file" | "scope" => format!("{}, from the project root", help.unwrap_or_default()),
@@ -290,7 +295,7 @@ fn parameters(argument: &clap::Arg) -> Vec<Parameter> {
             ];
         }
         "workspace" => {
-            let about = "Absolute path of another project";
+            let about = "Absolute path of another worktree or project";
             return vec![text(id, Place::Workspace, false, about)];
         }
         _ => {}
@@ -594,11 +599,41 @@ mod tests {
             listed.to_string().len()
         });
         let size: usize = listed.sum();
-        assert!(size < 16_500, "{size} bytes");
+        assert!(size < 16_800, "{size} bytes");
+    }
+
+    /// An agent often calls a tool by what the instructions say, before it has seen the parameters.
+    #[test]
+    fn the_instructions_name_tools_and_parameters_as_they_are() {
+        let tools = Tool::all();
+        let names = tools.iter().map(Tool::name);
+        let parameters = tools.iter().flat_map(|tool| &tool.parameters);
+        let mut known: Vec<String> = names
+            .chain(parameters.map(|one| one.name.clone()))
+            .collect();
+        let others = [
+            "previewId",
+            "name",
+            "cfg",
+            "backend_unavailable",
+            "backend_blocked",
+            "trust_required",
+            "recovery_required",
+            "apply_outcome_unknown",
+        ];
+        known.extend(others.map(str::to_owned));
+        let quoted = INSTRUCTIONS.split('`').skip(1).step_by(2);
+        for word in quoted.flat_map(|quoted| quoted.split(", ")) {
+            let word = word.split(':').next().unwrap_or_default();
+            let is_name = !word.is_empty() && word.chars().all(|c| c.is_alphabetic() || c == '_');
+            assert!(!is_name || known.iter().any(|one| one == word), "{word}");
+        }
+        assert!(INSTRUCTIONS.contains("`rename` with `symbol, new_name`"));
+        assert!(INSTRUCTIONS.contains("`apply` with `id`"));
     }
 
     #[test]
-    fn a_tool_has_no_option_that_does_nothing_there() {
+    fn a_tool_has_the_common_options_that_an_agent_needs_there() {
         let with = |option: &str| -> Vec<String> {
             let tools = Tool::all().into_iter();
             let with = tools.filter(|tool| tool.parameters.iter().any(|one| one.name == option));
@@ -607,7 +642,9 @@ mod tests {
         assert_eq!(with("server"), ["diagnostics", "doctor"]);
         // It waits for an index, and a list of files that is cut must be had whole.
         assert!(with("timeout").contains(&"doctor".to_owned()));
-        assert!(!with("timeout").contains(&"apply".to_owned()));
+        for option in ["timeout", "max_output_bytes"] {
+            assert!(!with(option).contains(&"apply".to_owned()), "{option}");
+        }
         for tool in ["receipt_show", "recovery_status", "preview_show"] {
             assert!(
                 with("max_output_bytes").contains(&tool.to_owned()),

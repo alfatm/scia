@@ -93,7 +93,7 @@ pub struct SymbolArgs {
 pub struct PlaceArgs {
     #[command(flatten)]
     pub symbol: SymbolArgs,
-    /// Instead of SYMBOL a place in FILE, from 1, in characters
+    /// Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters
     #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position, requires = "file")]
     pub position: Option<SourcePosition>,
 }
@@ -107,7 +107,7 @@ pub struct RangeArgs {
     /// The code itself, which stands in FILE only once
     #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub text: Option<String>,
-    /// Where the code begins, from 1, in characters
+    /// Where the code begins, both numbers from 1, the column in characters
     #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position)]
     pub position: Option<SourcePosition>,
     /// Where it ends, after its last character; without it the place is a point
@@ -370,7 +370,7 @@ pub enum Command {
     Apply {
         /// The `previewId` of a preview
         id: String,
-        /// Tell which diagnostics the change added to and removed from the files it wrote; when the time is over, no further file is asked about
+        /// Tell which diagnostics the change added to and removed from the files it wrote; when --timeout is over, no further file is asked about
         #[arg(long)]
         diagnostics: bool,
     },
