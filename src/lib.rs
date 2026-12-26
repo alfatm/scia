@@ -1,8 +1,10 @@
 //! SCIA: Semantic Code Intelligence for Agents.
 //!
-//! A high-level layer over [`lspctl`](https://crates.io/crates/lspctl) that gives coding agents symbol-level
+//! A high-level layer over a fork of [`lspctl`](https://crates.io/crates/lspctl) that gives coding agents symbol-level
 //! navigation and editing (find a symbol, its references, its body; replace or insert at a symbol) instead of
 //! line- and grep-level access.
+//!
+//! The interface is the `scia` command. This library is a part of it, and may change in any release.
 
 #![forbid(unsafe_code)]
 // A failure is built at most once per command, on its way out.

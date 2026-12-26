@@ -1,13 +1,13 @@
 # Compatibility
 
-What scia 0.0.1 was tried with, and what nobody has tried. The state on 2026-12-25. "Not tried" is no "does not work",
+What scia 1.0.0 was tried with, and what nobody has tried. The state on 2026-12-26. "Not tried" is no "does not work",
 but nothing here vouches for it.
 
 ## Platforms
 
 | Platform | State |
 |---|---|
-| Linux x86_64, glibc | tested: Ubuntu 26.04 in CI, CachyOS by hand and in the measurements. The release archive is built for it only, and needs `libgcc_s` and glibc |
+| Linux x86_64, glibc | tested: Ubuntu 26.04 in CI, CachyOS by hand and in the measurements. The release archive is built for it only, and needs `libgcc_s` and glibc 2.39 or newer: `just smoke` runs it on Ubuntu 24.04 and Arch. Debian 12 and Ubuntu 22.04 have to build from source |
 | Linux on other architectures, musl | not tried |
 | macOS, Windows | not tried with scia. The CI of the original lspctl covers them, that of the fork has not run |
 | A sandbox without a network | works, as long as the loopback interface is up: the client and the Owner talk over it. With it down, every query ends in `timeout`, which does not name the reason |
@@ -17,8 +17,8 @@ but nothing here vouches for it.
 
 | Component | State |
 |---|---|
-| Building scia | stable in CI (1.101.0) and nightly 1.102.0 (2026-12-04). `rust-version` says 1.89, which no run checks |
-| lspctl | only the commit that `Cargo.toml` pins. An Owner of another build is refused with `backend_unavailable`, and never stopped |
+| Building scia | stable in CI (1.101.0) and nightly 1.102.0 (2026-12-04). `rust-version` says 1.89, which `just msrv` checks |
+| lspctl | only the commit that `Cargo.toml` pins, on crates.io as `scia-lspctl`. An Owner of another build is refused with `backend_unavailable`, and never stopped |
 | A standalone `lspctl` beside scia | not needed. Its Owners are of another build, so one of them on the same workspace has to be stopped first |
 
 ## Language servers
@@ -67,7 +67,8 @@ names and its answers, are not claimed.
 
 | Subject | Promise |
 |---|---|
-| JSON answers | `schemaVersion` 1, described by `scia schema`; every test checks its answers against it |
+| The command line, the JSON answers with `schemaVersion` 1, the codes of errors and warnings | no 1.x takes one away or changes its meaning; new ones may come. `scia schema` describes them, and every test checks its answers against it |
 | Compact answers | for reading, without a promise of format |
 | Exit codes | 0, 2, 3, 4, 5, 6, 8, listed by `scia schema` |
-| Before the first release | any of this may change, and state of an earlier build is not converted |
+| The Rust library `scia` | none: it is a part of the command and may change in any release |
+| State on disk: Owners, previews, receipts | no promise between versions; settle an interrupted apply before you install another |

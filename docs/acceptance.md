@@ -93,7 +93,7 @@ Two OpenCode agents at once are in [performance.md](performance.md#two-agents-at
 | What a user meets | What to do |
 |---|---|
 | A file created or changed by another program can be missing from `find` and `refs` (above) | `scia outline FILE` on it and on the file that declares it, or `scia backend session stop --workspace . --server NAME`; do not take an empty list as proof |
-| Only rust-analyzer has been tried, on Linux | other servers may work through lspctl; nothing here vouches for it |
+| Only the servers for Rust, TypeScript and Svelte have been tried, on Linux | others may work through lspctl; nothing here vouches for it |
 | `refs` and `rename` reach what the server knows. For Rust the lines it does not know are shown apart (`unresolved_uses`); names in doc links and strings, those a macro puts together, code a build script writes and doctests in Markdown are not | `rg -w NAME`, and the project's build after an apply |
 | `diagnostics` are rust-analyzer's own checks, and `diagnostics --all` is refused | `cargo check` |
 | The first command waits for the index: 2 s on a tiny crate, 3 to 6 s on lspctl | `scia doctor --start` first; raise `--timeout` on a large workspace |

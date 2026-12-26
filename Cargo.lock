@@ -752,37 +752,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lspctl"
-version = "0.1.5"
-source = "git+https://github.com/alfatm/lspctl?rev=bd5ed07a15f0085f64eb204fa98087080391a75b#bd5ed07a15f0085f64eb204fa98087080391a75b"
-dependencies = [
- "async-lsp",
- "atomic-write-file",
- "cap-fs-ext",
- "cap-std",
- "clap",
- "directories",
- "dunce",
- "getrandom",
- "hex",
- "libc",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "similar",
- "thiserror",
- "time",
- "tokio",
- "toml",
- "tower-service",
- "url",
- "which",
- "windows-sys 0.101.0",
- "xattr",
-]
-
-[[package]]
 name = "maybe-owned"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -999,16 +968,47 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "scia"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "boon",
  "clap",
  "hex",
- "lspctl",
+ "scia-lspctl",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "scia-lspctl"
+version = "0.2.0"
+source = "git+https://github.com/alfatm/lspctl?rev=2e61e12fc8af3e368c66b22b6dc3371695053a1d#2e61e12fc8af3e368c66b22b6dc3371695053a1d"
+dependencies = [
+ "async-lsp",
+ "atomic-write-file",
+ "cap-fs-ext",
+ "cap-std",
+ "clap",
+ "directories",
+ "dunce",
+ "getrandom",
+ "hex",
+ "libc",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "similar",
+ "thiserror",
+ "time",
+ "tokio",
+ "toml",
+ "tower-service",
+ "url",
+ "which",
+ "windows-sys 0.101.0",
+ "xattr",
 ]
 
 [[package]]

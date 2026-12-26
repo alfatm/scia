@@ -1,0 +1,13 @@
+[graph]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+# scripts/release.sh judges the licences, because it also collects their texts.
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = ["https://github.com/alfatm/lspctl"]

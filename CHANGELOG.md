@@ -1,0 +1,26 @@
+# Changelog
+
+## 1.0.0
+
+The first release. `0.0.1` on crates.io only held the name.
+
+**What it does.** One command for coding agents that finds, reads and changes code by symbol, through language servers:
+
+- `find`, `outline`, `read`, `refs`, `calls`, `inspect`, `definition`, `implementations`, `hover`, `diagnostics`;
+- `replace`, `insert`, `rename`, `delete`, `actions` and `act`, each a preview first, which `apply` writes exactly;
+- a skill for Claude Code and OpenCode: `scia skill install`.
+
+An ambiguous name, a file that changed since it was read, or a use the server does not know ends in a refusal, not in a
+guess.
+
+**What it was tried with.** Rust, TypeScript and Svelte, on Linux x86_64. The archive runs on Ubuntu 24.04 and Arch, and on
+what has glibc 2.39 or newer; elsewhere build it with `cargo install scia --locked`. macOS and Windows are not tried.
+[docs/compatibility.md](https://github.com/alfatm/scia/blob/main/docs/compatibility.md) has the whole list.
+
+**What to know before you use it.**
+
+- The language server is not included, and is told in a configuration file; `scia doctor` says what is missing.
+- `refs` and `rename` reach what the server knows. For Rust the lines it does not know are shown beside the list; names in
+  strings, doc links and generated code are not.
+- `delete` takes Rust only.
+- The first question about a workspace waits for the server's index, from seconds to minutes.

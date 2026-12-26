@@ -1,12 +1,30 @@
 # SCIA: Semantic Code Intelligence for Agents
 
-A high-level layer over [lspctl](https://crates.io/crates/lspctl) that gives coding agents symbol-level navigation and
-editing on top of language servers: find a symbol, its references and its body; replace, insert before or after a
-symbol; instead of reading and editing code by lines and grep.
+A high-level layer over a [fork](https://github.com/alfatm/lspctl) of [lspctl](https://crates.io/crates/lspctl) that
+gives coding agents symbol-level navigation and editing on top of language servers: find a symbol, its references and its
+body; replace, insert before or after a symbol; instead of reading and editing code by lines and grep.
 
-**Status:** early development. The published `0.0.x` releases reserve the name and have no API yet. From source, one
-binary finds, lists, reads and changes symbols and answers questions about them through language servers. Rust,
-TypeScript and Svelte are tested.
+One binary finds, lists, reads and changes symbols and answers questions about them. Rust, TypeScript and Svelte are
+tested, on Linux x86_64; what else was tried is in [docs/compatibility.md](https://github.com/alfatm/scia/blob/main/docs/compatibility.md).
+
+## Install
+
+| System | How |
+|---|---|
+| Ubuntu 24.04 or newer, Arch, anything with glibc 2.39 or newer | take the archive and `SHA256SUMS` from the [releases](https://github.com/alfatm/scia/releases), then the commands below |
+| any other, with Rust 1.89 or newer | `cargo install scia --locked` |
+
+```console
+$ sha256sum --check SHA256SUMS
+$ tar --extract --gzip --file scia-*.tar.gz
+$ install -D scia-*/scia ~/.local/bin/scia    # any directory in PATH
+$ scia doctor                                 # what is missing, such as the language server: see Setup
+```
+
+Stop the background servers of an older version with that version first (`scia backend session list`, then `… stop`): a
+new one refuses to talk to them. They also end by themselves when idle.
+
+## Use
 
 ```console
 $ scia find create --format compact
@@ -144,16 +162,22 @@ A later install updates the files, but keeps one you have changed and says so (`
 arguments of one command and the JSON Schema of its result.
 
 `scia backend session list` and `scia backend session stop --workspace . --server NAME` manage the background server. What scia
-expects from lspctl is in [docs/backend-contract.md](docs/backend-contract.md).
+expects from lspctl is in [docs/backend-contract.md](https://github.com/alfatm/scia/blob/main/docs/backend-contract.md).
 
 ## Build and package
 
-```console
-$ cargo fetch --locked       # the only step that needs the network
-$ scripts/release.sh dist    # writes to dist/ and publishes nothing
-```
+`just` lists the recipes. They need `cargo-deny`, `cargo-sort`, `cargo-machete`, `shellcheck`, `jq` and GNU tar.
 
-The script needs Linux with GNU tar, git and `jq`. The same checkout and toolchain give the same archive.
+| Recipe | What it does |
+|---|---|
+| `just lint`, `just fix` | checks; repairs what can be repaired without a decision |
+| `just test`, `just test-languages` | the tests; those with the TypeScript and Svelte servers, which need npm |
+| `just package` | writes the archive to `dist/`. Only its `cargo fetch` needs the network |
+| `just smoke` | takes the archive through a small job on a clean Ubuntu and a clean Arch, in docker |
+| `just verify` | all of these and the oldest Rust that is promised; publishes nothing |
+| `just publish` | `verify`, then a question, then GitHub and crates.io. The version comes from `Cargo.toml`, the notes from `CHANGELOG.md`; a run that broke off is started again |
+
+The same checkout and toolchain give the same archive.
 
 | File | What it holds |
 |---|---|
