@@ -1,4 +1,4 @@
-//! Installs the skill, the instructions for coding agents. The only code in scia that writes files.
+//! Installs the skill, the instructions for coding agents. Beside `setup` the only code in scia that writes files.
 //!
 //! Where the clients look and what they need, read on 2026-12-24:
 //! - Claude Code (<https://code.claude.com/docs/en/skills>): `.claude/skills/<name>/SKILL.md` in the project and
@@ -76,12 +76,12 @@ pub fn install(
     // Last: after an interruption the old one still vouches for the files that were not reached.
     write_manifest(&directory)?;
 
-    let (target, always_read) = match client {
-        Client::Claude => ("claude", "CLAUDE.md"),
-        Client::Opencode => ("opencode", "AGENTS.md"),
+    let always_read = match client {
+        Client::Claude => "CLAUDE.md",
+        Client::Opencode => "AGENTS.md",
     };
     let result = json!({
-        "target": target,
+        "target": client.name(),
         "directory": directory,
         "files": files,
         "next": format!("add `instructions` to {always_read}: an agent has them without loading the skill first"),

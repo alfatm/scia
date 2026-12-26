@@ -17,9 +17,10 @@ use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta};
 use crate::projects::{PROJECT_FILES, named, svelte_projects};
 use crate::schema;
+use crate::setup::text_for_rust;
 
 /// What makes a TypeScript server read Svelte components.
-const SVELTE_PLUGIN: &str = "typescript-svelte-plugin";
+pub const SVELTE_PLUGIN: &str = "typescript-svelte-plugin";
 
 const PROJECT_CONFIG: &str = ".lspctl.toml";
 
@@ -30,9 +31,9 @@ const PROXIES: [(&str, &str); 2] = [
     ("mise", "mise which NAME"),
 ];
 
-struct Problem {
+pub struct Problem {
     code: String,
-    message: String,
+    pub message: String,
     fix: String,
 }
 
@@ -44,20 +45,24 @@ impl Problem {
             fix: fix.into(),
         }
     }
+
+    pub fn json(&self) -> Value {
+        json!({"code": self.code, "message": self.message, "fix": self.fix})
+    }
 }
 
-struct Server {
-    name: String,
+pub struct Server {
+    pub name: String,
     default: bool,
     extensions: Vec<String>,
-    executable: Option<PathBuf>,
+    pub executable: Option<PathBuf>,
     /// The code of the problem that keeps it from being started.
     refusal: Option<String>,
 }
 
 /// The two files the configuration is read from; the user's is unknown when the backend stopped at the other one.
-struct Files {
-    user: Option<PathBuf>,
+pub struct Files {
+    pub user: Option<PathBuf>,
     project: PathBuf,
 }
 
@@ -156,12 +161,7 @@ pub fn examine(
         problems.push(Problem::new("project_not_loaded", message, NOT_LOADED_FIX));
     }
 
-    let problems: Vec<Value> = problems
-        .iter()
-        .map(
-            |problem| json!({"code": problem.code, "message": problem.message, "fix": problem.fix}),
-        )
-        .collect();
+    let problems: Vec<Value> = problems.iter().map(Problem::json).collect();
     let servers: Vec<Value> = servers
         .iter()
         .map(|server| {
@@ -223,7 +223,7 @@ fn no_choice(servers: &[Server], asked: Option<&str>, files: &Files) -> Problem 
     }
 }
 
-fn configuration(
+pub fn configuration(
     backend: &lspctl::Backend,
     root: &Path,
     problems: &mut Vec<Problem>,
@@ -250,7 +250,7 @@ fn configuration(
                 setup.user_config.display()
             ),
             format!(
-                "write this to {}, here for Rust:\n{}",
+                "`scia setup` writes it, and installs the language servers. By hand write this to {}, here for Rust:\n{}",
                 setup.user_config.display(),
                 minimal_configuration()
             ),
@@ -474,33 +474,30 @@ fn unreadable(failure: &lspctl::Failure) -> Problem {
     Problem::new(&failure.code, message.trim_end(), fix)
 }
 
-/// Ready to be written when the server is found, else with a placeholder that says what to put there.
+/// Ready to be written when the server is found, else with a placeholder and what to put there.
 fn minimal_configuration() -> String {
-    let executable = real_executable("rust-analyzer");
-    let executable = executable.as_deref().and_then(Path::to_str);
-    let hint = if executable.is_none() {
-        "# the path that `rustup which rust-analyzer` prints\n"
-    } else {
-        ""
-    };
-    format!(
-        "version = 1\n\
-         default_server = \"rust\"\n\
-         routes = [{{ server = \"rust\", language_id = \"rust\", extensions = [\".rs\"] }}]\n\
-         \n\
-         [servers.rust]\n\
-         {hint}executable = {}\n",
-        json!(executable.unwrap_or("/path/to/rust-analyzer"))
-    )
+    let found = installed("rust-analyzer");
+    match found.as_deref().and_then(Path::to_str) {
+        Some(executable) => text_for_rust(executable),
+        None => format!(
+            "# executable: the path that `rustup which rust-analyzer` prints\n{}",
+            text_for_rust("/path/to/rust-analyzer")
+        ),
+    }
 }
 
 /// The first of that name in PATH that is no proxy. The proxies are not asked: that could download a toolchain.
-fn real_executable(name: &str) -> Option<PathBuf> {
+pub fn installed(name: &str) -> Option<PathBuf> {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|directory| directory.is_absolute())
-        .filter_map(|directory| directory.join(&file).canonicalize().ok())
-        .find(|path| path.is_file() && proxy(path).is_none())
+        .find_map(|directory| real(&directory.join(&file)))
+}
+
+/// The file `path` leads to, unless that is a proxy.
+pub fn real(path: &Path) -> Option<PathBuf> {
+    let path = path.canonicalize().ok()?;
+    (path.is_file() && proxy(&path).is_none()).then_some(path)
 }
 
 fn started(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
@@ -610,6 +607,7 @@ mod tests {
                 "receipt show",
                 "recovery status",
                 "schema",
+                "setup",
                 "skill install",
                 "version"
             ]

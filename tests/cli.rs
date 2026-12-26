@@ -3429,3 +3429,136 @@ fn a_client_is_told_of_the_mcp_server_by_its_own_command() {
             .contains("already there")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn setup_makes_scia_ready_for_all_projects_in_one_step() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path().canonicalize().unwrap();
+    let programs = home.join("programs");
+    std::fs::create_dir(&programs).unwrap();
+    let program = |name: &str, script: &str| {
+        let path = programs.join(name);
+        // Each notes how it was called.
+        let text = format!(
+            "#!/bin/sh\nPATH=/usr/bin:/bin\necho \"${{0##*/}} $*\" >> {}/calls\n{script}\n",
+            home.display()
+        );
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+        path
+    };
+    let calls = || {
+        let calls = std::fs::read_to_string(home.join("calls")).unwrap_or_default();
+        let _ = std::fs::remove_file(home.join("calls"));
+        calls.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let setup = |arguments: &[&str]| {
+        let mut output = Command::new(env!("CARGO_BIN_EXE_scia"))
+            .arg("setup")
+            .args(arguments)
+            .current_dir(&home)
+            .env("HOME", &home)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env("XDG_STATE_HOME", home.join("state"))
+            .env("PATH", &programs)
+            .output()
+            .unwrap();
+        // What takes long is told beside the answer.
+        let told = String::from_utf8(std::mem::take(&mut output.stderr)).unwrap();
+        assert!(told.is_empty() || told.starts_with("installing the language servers"));
+        Ran {
+            output,
+            passed_on: false,
+        }
+    };
+    let config = home.join(".config/lspctl/config.toml");
+    let json = ["--format", "json"];
+    const CLAUDE: &str = "claude mcp add --scope user scia -- scia mcp";
+    const OPENCODE: &str = "opencode mcp add --global scia -- scia mcp";
+
+    // With no server an agent would be told of tools that cannot answer.
+    program("claude", "");
+    setup(&json).refused(4, "setup_incomplete");
+    assert_eq!(calls(), [""; 0]);
+    assert!(!config.exists());
+
+    let rust_analyzer = program("rust-analyzer", "");
+    let rustup = format!("[ $1 = component ] || echo {}", rust_analyzer.display());
+    program("rustup", &rustup);
+    program(
+        "npm",
+        "[ $1 = ci ] || exit 0
+for last; do :; done
+cd $last && ls package.json package-lock.json > /dev/null || exit 1
+mkdir -p node_modules/.bin node_modules/typescript/lib node_modules/typescript-svelte-plugin
+touch node_modules/typescript/lib/tsserver.js
+for name in typescript-language-server svelteserver; do
+  mkdir node_modules/$name; cp $0 node_modules/$name/run.js; ln -s ../$name/run.js node_modules/.bin/$name
+done",
+    );
+    program("opencode", "echo broken >&2; exit 1");
+    let refused = setup(&json).refused(4, "setup_incomplete");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains(&format!("`{OPENCODE}` failed: broken")));
+    let own = home.join(".local/share/scia/language-servers");
+    let npm = "npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix";
+    assert_eq!(
+        calls(),
+        [
+            "rustup component add rust-analyzer rust-src",
+            "rustup which rust-analyzer",
+            "npm --version",
+            &format!("{npm} {}", own.display()),
+            CLAUDE,
+            OPENCODE,
+        ]
+    );
+
+    // The second run ends what the first could not, and leaves what is there.
+    let written = std::fs::read_to_string(&config).unwrap();
+    program("claude", "echo scia already exists >&2; exit 1");
+    program("opencode", "");
+    let answer = setup(&json).ok()["result"].take();
+    assert_eq!(calls(), [CLAUDE, OPENCODE]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), written);
+    assert_eq!(answer["config"], json!({"path": config, "action": "kept"}));
+    assert_eq!(answer["problems"], json!([]));
+    let actions: Vec<&Value> = answer["clients"].as_array().unwrap().iter().collect();
+    assert_eq!(actions[0]["action"], "kept");
+    assert_eq!(actions[1]["action"], "connected");
+    let modules = own.join("node_modules");
+    let run = |name: &str| modules.join(name).join("run.js");
+    assert_eq!(
+        answer["servers"],
+        json!([
+            {"name": "rust", "executable": rust_analyzer},
+            {"name": "svelte", "executable": run("svelteserver")},
+            {"name": "typescript", "executable": run("typescript-language-server")},
+        ])
+    );
+    let plugin = format!(
+        "name = \"typescript-svelte-plugin\", location = {}",
+        json!(modules)
+    );
+    assert!(written.contains(&plugin), "{written}");
+    let library = format!("path = {}", json!(modules.join("typescript/lib")));
+    assert!(written.contains(&library), "{written}");
+
+    // Without npm Rust is set up all the same, and lines are the answer to a person.
+    std::fs::remove_file(&config).unwrap();
+    std::fs::remove_file(programs.join("npm")).unwrap();
+    let shown = String::from_utf8(setup(&[]).output.stdout).unwrap();
+    let expected = [
+        &format!("{}  written", config.display()),
+        &format!("  server rust  {}", rust_analyzer.display()),
+        "  not found, so not configured: typescript-language-server, svelteserver",
+        &format!("claude  kept  {CLAUDE}"),
+        &format!("opencode  connected  {OPENCODE}"),
+        "next: start a new session of your agent, in any project",
+    ];
+    assert_eq!(shown.lines().collect::<Vec<_>>(), expected);
+}

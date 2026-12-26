@@ -9,14 +9,35 @@ tested, on Linux x86_64; what else was tried is in [docs/compatibility.md](https
 
 ## Install
 
-| With | Command |
-|---|---|
-| Rust 1.89 or newer | `cargo install scia --locked` |
-| [mise](https://mise.jdx.dev) and Rust | `mise use --global cargo:scia` |
+```sh
+cargo install scia --locked && scia setup
+```
 
-Then `scia doctor` tells what is missing, such as the language server: see Setup. Over an older version, stop its background
-servers first (`scia backend session list`, then `… stop`): the new one refuses to talk to them. They also end by themselves
-when idle.
+That is all: start a new session of your agent, in any project. With [mise](https://mise.jdx.dev) the first half is
+`mise use --global cargo:scia`. It takes Rust 1.89 or newer with rustup, and npm for TypeScript and Svelte.
+
+| `scia setup` | How |
+|---|---|
+| installs the language servers | rust-analyzer as a component of rustup; those of TypeScript and Svelte with npm, 60 MB, into `~/.local/share/scia` and nowhere else |
+| configures them | writes `~/.config/lspctl/config.toml`. One that exists is left as it is |
+| connects Claude Code and OpenCode, for all projects | by their own command, `claude mcp add` and `opencode mcp add`. T3 Code runs these two, so it has scia as well |
+
+It can be run again at any time. `scia doctor --start --format compact` in a project tells whether everything works there.
+
+**What you get:** where the work is to find every place, the agent spends far fewer tokens, 40 to 60% fewer in most of these
+tasks. Claude Code in a workspace of 587,000 lines, against the same agent with text search and the compiler:
+
+| Task | Input tokens |
+|---|---|
+| find who calls one of many methods of the same name | 40 to 60% fewer |
+| rename a method with a common name | 25 to 60% fewer |
+| tell which of eight methods are unused | about 40% fewer |
+| list all 147 uses of a method | 93% fewer; all five lists were right, against three of five without scia |
+| add a parameter to a function, change a text | no gain: the compiler and text search do that as well |
+
+These are medians of three to five runs. The agent ran scia as a command, with the text of `scia skill install` in its
+CLAUDE.md; through MCP it gets the same answers and advice, but that was not measured. All runs:
+[docs/performance.md](https://github.com/alfatm/scia/blob/main/docs/performance.md).
 
 ## Use
 
@@ -89,13 +110,17 @@ line's indentation when it is the one already there; nothing else is reindented,
 `recovery status`, and do not apply again. An interrupted apply blocks every later one in the workspace; `next` in the
 answer of `recovery status` gives the commands that settle it.
 
-## Setup
+## Setup by hand
 
 `scia doctor` tells whether scia can work here, with the next step for each problem, and starts nothing.
 `scia doctor --start` starts the language server, waits for its index, and lists the commands it supports. Neither trusts
 a project's own configuration: that takes a `scia backend trust …` of yours.
 
-The language server is configured as for lspctl, in `~/.config/lspctl/config.toml`; no `lspctl` binary is needed:
+Over an older version of scia, stop its background servers first (`scia backend session list`, then `… stop`): the new one
+refuses to talk to them. They also end by themselves when idle.
+
+What `scia setup` writes can be written by hand, as for lspctl, in `~/.config/lspctl/config.toml`; no `lspctl` binary is
+needed. To have it written anew, for another toolchain or a language that was added, delete the file and run `scia setup`:
 
 ```toml
 version = 1
@@ -143,10 +168,10 @@ args = ["--stdio"]
 
 ### Tell the agent
 
-There are two ways, and one is enough. **The skill** is for an agent with a shell, which runs the commands above; what
-[docs/performance.md](https://github.com/alfatm/scia/blob/main/docs/performance.md) measured is this way. **MCP** gives
-the commands that ask and edit as tools, without a shell; every session pays for their descriptions, about 5,000 tokens where the client loads
-all tools at the start.
+`scia setup` connects MCP for all projects, and that is enough. **MCP** gives the commands that ask and edit as tools,
+without a shell; every session pays for their descriptions, about 5,000 tokens where the client loads all tools at the
+start. **The skill** is the other way, for an agent with a shell, which runs the commands above; what
+[docs/performance.md](https://github.com/alfatm/scia/blob/main/docs/performance.md) measured is this one.
 
 | Agent | Skill | MCP |
 |---|---|---|
@@ -193,8 +218,8 @@ A release is `cargo release --execute`, after `cargo publish` in the fork when i
 | `just lint`, `just fix` | checks; repairs what can be repaired without a decision. They need `cargo-deny`, `cargo-sort` and `cargo-machete` |
 | `just test`, `just test-languages` | the tests; those with the TypeScript and Svelte servers, which need npm |
 
-`scia` is one file and downloads nothing. The language server is installed apart (`rustup component add rust-analyzer`);
-once it and the dependencies of your project are on the machine, scia works offline.
+`scia` is one file, and only `scia setup` downloads anything. Once the language servers and the dependencies of your project
+are on the machine, scia works offline.
 
 ## License
 

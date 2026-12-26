@@ -3,12 +3,13 @@
 //! The servers need Node, so these tests run only when asked to:
 //!
 //! ```sh
-//! mkdir -p target/language-servers && cp tests/fixtures/language-servers/*.json target/language-servers/
+//! mkdir -p target/language-servers && cp assets/language-servers/*.json target/language-servers/
 //! npm ci --ignore-scripts --prefix target/language-servers
 //! cargo test --test languages -- --ignored
 //! ```
 #![cfg(unix)]
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -243,7 +244,7 @@ fn warnings(answer: &Value) -> Vec<&str> {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_name_is_found_in_every_language_before_any_file_was_opened() {
     for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
         let fixture = Fixture::new(typescript);
@@ -260,7 +261,52 @@ fn a_name_is_found_in_every_language_before_any_file_was_opened() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
+fn what_setup_writes_is_all_that_the_three_languages_need() {
+    let fixture = Fixture::new(TypeScript::Seven);
+    let config = fixture.path("config/lspctl/config.toml");
+    std::fs::remove_file(&config).unwrap();
+    // The npm that is run last gets the servers of these tests, and no agent of this machine is told of scia.
+    let programs = fixture.path("programs");
+    std::fs::create_dir(&programs).unwrap();
+    let npm = format!(
+        "[ \"$1\" = ci ] || exit 0; for last; do :; done; ln -s '{}' \"$last/node_modules\"",
+        servers().display()
+    );
+    for (name, script) in [("npm", npm.as_str()), ("claude", ""), ("opencode", "")] {
+        let path = programs.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::var_os("PATH").unwrap();
+    let path = std::iter::once(programs).chain(std::env::split_paths(&path));
+    let output = Command::new(env!("CARGO_BIN_EXE_scia"))
+        .arg("setup")
+        .env("XDG_CONFIG_HOME", fixture.path("config"))
+        .env("XDG_STATE_HOME", fixture.path("state"))
+        .env("XDG_DATA_HOME", fixture.path("data"))
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    let create = ["refs", "UserService/create", "--file", SERVICE];
+    assert_eq!(
+        fixture.places(&create),
+        [
+            format!("{TEST}:2"),
+            format!("{APP}:4"),
+            format!("{APP}:6"),
+            format!("{USE}:2")
+        ]
+    );
+    assert_eq!(warnings(&fixture.scia(&create)), [""; 0]);
+    assert_eq!(fixture.places(&["find", "again"]), [format!("{APP}:5")]);
+    assert_eq!(fixture.places(&["find", "only_rust"]), ["src/lib.rs:3"]);
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
 fn uses_are_found_in_projects_that_were_not_opened() {
     let create = ["refs", "UserService/create", "--file", SERVICE];
     let scripts = [format!("{TEST}:2"), format!("{USE}:2")];
@@ -281,7 +327,7 @@ fn uses_are_found_in_projects_that_were_not_opened() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_rename_in_typescript_reaches_into_svelte() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     let before: Vec<String> = [SERVICE, TEST, USE, APP]
@@ -304,7 +350,7 @@ fn a_rename_in_typescript_reaches_into_svelte() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_rename_in_svelte_starts_at_the_name() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     let before = fixture.text(APP);
@@ -315,7 +361,7 @@ fn a_rename_in_svelte_starts_at_the_name() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn callers_in_other_projects_are_pointed_to() {
     // The first renames, after which tsserver ends a file one column behind its last line.
     for (typescript, method) in [
@@ -348,7 +394,7 @@ fn callers_in_other_projects_are_pointed_to() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn more_files_than_are_shown_at_once_are_all_searched_and_renamed() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     // No project includes them, so the server knows only those it was shown.
@@ -372,7 +418,7 @@ fn more_files_than_are_shown_at_once_are_all_searched_and_renamed() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn uses_across_projects_and_languages_are_found_or_pointed_to() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     fixture.write(USE, "export const other = 1;\n");
@@ -399,7 +445,7 @@ fn uses_across_projects_and_languages_are_found_or_pointed_to() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn uses_of_a_default_export_are_found_under_another_name() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     fixture.write(
@@ -415,7 +461,7 @@ fn uses_of_a_default_export_are_found_under_another_name() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_server_that_does_not_start_spoils_only_its_own_answers() {
     let fixture = Fixture::new(TypeScript::Seven);
     let path = fixture.path("config/lspctl/config.toml");
@@ -442,7 +488,7 @@ fn a_server_that_does_not_start_spoils_only_its_own_answers() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_component_with_typed_properties_is_readable() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     let component = "packages/ui/src/Typed.svelte";
@@ -456,7 +502,7 @@ fn a_component_with_typed_properties_is_readable() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_workspace_may_be_deep_in_its_repository() {
     let fixture = Fixture::new(TypeScript::Seven);
     let find = ["find", "UserService", "--workspace", ".", "--timeout", "2m"];
@@ -476,7 +522,7 @@ fn a_workspace_may_be_deep_in_its_repository() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_name_defined_in_two_projects_is_found_in_both() {
     for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
         let fixture = Fixture::new(typescript);
@@ -496,7 +542,7 @@ fn a_name_defined_in_two_projects_is_found_in_both() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_definition_among_many_uses_is_found_and_among_many_others_is_not_guessed() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     let file = |index| format!("packages/api/e2e/a{index:02}.ts");
@@ -518,7 +564,7 @@ fn a_definition_among_many_uses_is_found_and_among_many_others_is_not_guessed() 
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn uses_that_no_server_looks_into_are_pointed_to() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     let using = fixture.text(TEST);
@@ -551,7 +597,7 @@ fn uses_that_no_server_looks_into_are_pointed_to() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_constructor_is_used_by_the_name_of_its_class() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     fixture.write(
@@ -568,7 +614,7 @@ fn a_constructor_is_used_by_the_name_of_its_class() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_rename_stops_at_components_the_server_does_not_read() {
     let fixture = Fixture::new(TypeScript::Six { plugin: false });
     // A longer word is no mention.
@@ -608,7 +654,7 @@ fn a_rename_stops_at_components_the_server_does_not_read() {
 }
 
 #[test]
-#[ignore = "needs the servers of tests/fixtures/language-servers"]
+#[ignore = "needs the servers of assets/language-servers"]
 fn doctor_tells_what_keeps_the_server_from_reading_components() {
     let problems = |fixture: &Fixture| -> Vec<String> {
         let doctor = fixture.scia(&["doctor"]);

@@ -18,7 +18,7 @@ use crate::resolve::{
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
 };
-use crate::{actions, doctor, edit, mcp, schema, skill, workspaces};
+use crate::{actions, doctor, edit, mcp, schema, setup, skill, workspaces};
 
 /// The `result` and the `meta`.
 pub type Answer = Result<(Value, Meta), Failure>;
@@ -32,6 +32,11 @@ pub fn run(cli: &Cli) -> Report {
         Command::Version => Ok(version()),
         Command::Schema { command } => schema::describe(command),
         Command::Doctor { start } => doctor::examine(options, *start, &mut workspace),
+        Command::Setup => {
+            // As below.
+            max_bytes = usize::MAX;
+            setup::run(options)
+        }
         Command::Skill {
             command:
                 SkillCommand::Install {
@@ -98,6 +103,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
         Command::Version
         | Command::Schema { .. }
         | Command::Doctor { .. }
+        | Command::Setup
         | Command::Skill { .. }
         | Command::Mcp { .. } => {
             let message = format!("{} opens no session", command.name());

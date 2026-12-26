@@ -814,6 +814,16 @@
       "required": ["version", "commit", "ownerProtocolVersion", "capabilityProfileVersion"],
       "additionalProperties": false
     },
+    "problem": {
+      "type": "object",
+      "properties": {
+        "code": {"type": "string"},
+        "message": {"type": "string"},
+        "fix": {"type": "string", "description": "the one next step"}
+      },
+      "required": ["code", "message", "fix"],
+      "additionalProperties": false
+    },
     "configFile": {
       "type": "object",
       "properties": {
@@ -829,16 +839,7 @@
         "ready": {"type": "boolean"},
         "problems": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "code": {"type": "string"},
-              "message": {"type": "string"},
-              "fix": {"type": "string", "description": "the one next step"}
-            },
-            "required": ["code", "message", "fix"],
-            "additionalProperties": false
-          }
+          "items": {"$ref": "#/$defs/problem"}
         },
         "build": {
           "type": "object",
@@ -958,6 +959,52 @@
           "additionalProperties": false
         }
       ]
+    },
+    "setup": {
+      "type": "object",
+      "properties": {
+        "config": {
+          "type": "object",
+          "properties": {
+            "path": {"type": "string"},
+            "action": {"enum": ["written", "kept"], "description": "a file that was there is never changed"}
+          },
+          "required": ["path", "action"],
+          "additionalProperties": false
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "executable": {"type": ["string", "null"]}},
+            "required": ["name", "executable"],
+            "additionalProperties": false
+          }
+        },
+        "notFound": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "language servers that are not installed; empty when the configuration was kept"
+        },
+        "problems": {"type": "array", "items": {"$ref": "#/$defs/problem"}},
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "client": {"enum": ["claude", "opencode"]},
+              "action": {"enum": ["connected", "kept"]},
+              "command": {"type": "string", "description": "the client's own command that was run"},
+              "said": {"type": "string", "description": "what the client answered"}
+            },
+            "required": ["client", "action", "command", "said"],
+            "additionalProperties": false
+          }
+        },
+        "next": {"type": "string"}
+      },
+      "required": ["config", "servers", "notFound", "problems", "clients", "next"],
+      "additionalProperties": false
     },
     "skill install": {
       "type": "object",

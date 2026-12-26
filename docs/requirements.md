@@ -73,7 +73,7 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 | SYS-03 | P0 | done | `many_references_in_one_file_cost_no_more_than_one`, `later_commands_reuse_the_owner` | |
 | SYS-04 | P0 | done | `clients_that_start_together_share_one_owner`, `answers_during_applies_are_about_one_state_of_the_file`; lspctl: `client_that_is_not_admitted_waits_until_its_deadline` | |
 | SYS-05 | P1 | done | the tests of lspctl's `owner_lifecycle`; scia passes `backend session` on | |
-| SYS-06 | P1 | done | `doctor_names_each_problem_of_a_server_and_starts_none`, `doctor_leaves_the_trust_in_a_project_to_the_user` | |
+| SYS-06 | P1 | done | `setup_makes_scia_ready_for_all_projects_in_one_step`, `what_setup_writes_is_all_that_the_three_languages_need`, `doctor_names_each_problem_of_a_server_and_starts_none`, `doctor_leaves_the_trust_in_a_project_to_the_user` | |
 | SYS-07 | P1 | part | `the_skill_goes_where_each_client_looks` | no target for Pi |
 | SYS-08 | P2 | part | `an_mcp_client_reads_renames_and_writes`, `a_client_is_told_of_the_mcp_server_by_its_own_command` | the names and schemas of Serena (levels B, C) |
 | SYS-09 | P1 | done | lspctl as a library; `every_command_defines_its_result_and_explains_its_arguments` | |

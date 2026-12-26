@@ -765,6 +765,7 @@ fn success_compact(success: &Success) -> String {
         "actions" => actions(&mut text, result),
         "doctor" => examined(&mut text, result),
         "schema" => described(&mut text, result),
+        "setup" => set_up(&mut text, result),
         "skill install" => installed(&mut text, result),
         "find" if result["workspaces"].is_array() => {
             let groups = result["workspaces"].as_array();
@@ -869,17 +870,7 @@ fn examined(text: &mut String, result: &Value) {
         }
         line(text, &shown);
     }
-    for problem in list(&result["problems"]) {
-        let field = |name: &str| problem[name].as_str().unwrap_or_default();
-        let head = format!("! {}: {}", field("code"), field("message"));
-        // The text of a configuration file is to be copied as it is.
-        if field("fix").contains('\n') {
-            line(text, &format!("{head}; fix:"));
-            block(text, field("fix"));
-        } else {
-            line(text, &format!("{head}; fix: {}", field("fix")));
-        }
-    }
+    problems(text, result);
     let capabilities = result["capabilities"].as_object();
     let unsupported: Vec<&str> = capabilities
         .into_iter()
@@ -944,6 +935,47 @@ fn described(text: &mut String, result: &Value) {
             line(text, &format!("{name}  {}", result[name]));
         }
     }
+}
+
+fn problems(text: &mut String, result: &Value) {
+    for problem in result["problems"].as_array().into_iter().flatten() {
+        let field = |name: &str| problem[name].as_str().unwrap_or_default();
+        let head = format!("! {}: {}", field("code"), field("message"));
+        // The text of a configuration file is to be copied as it is.
+        if field("fix").contains('\n') {
+            line(text, &format!("{head}; fix:"));
+            block(text, field("fix"));
+        } else {
+            line(text, &format!("{head}; fix: {}", field("fix")));
+        }
+    }
+}
+
+fn set_up(text: &mut String, result: &Value) {
+    let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let list = |name: &str| result[name].as_array().cloned().unwrap_or_default();
+    let config = &result["config"];
+    let shown = format!("{}  {}", word(&config["path"]), word(&config["action"]));
+    line(text, &shown);
+    for server in list("servers") {
+        let executable = word(&server["executable"]);
+        let shown = format!("  server {}  {executable}", word(&server["name"]));
+        line(text, shown.trim_end());
+    }
+    let missing: Vec<String> = list("notFound").iter().map(word).collect();
+    if !missing.is_empty() {
+        let missing = missing.join(", ");
+        line(text, &format!("  not found, so not configured: {missing}"));
+    }
+    problems(text, result);
+    for client in list("clients") {
+        let (name, action) = (word(&client["client"]), word(&client["action"]));
+        line(
+            text,
+            &format!("{name}  {action}  {}", word(&client["command"])),
+        );
+    }
+    line(text, &format!("next: {}", word(&result["next"])));
 }
 
 fn installed(text: &mut String, result: &Value) {

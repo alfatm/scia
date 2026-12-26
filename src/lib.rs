@@ -28,6 +28,7 @@ mod projects;
 pub mod resolve;
 mod rust_text;
 pub mod schema;
+pub mod setup;
 pub mod skill;
 pub mod symbols;
 pub mod text;

@@ -472,33 +472,52 @@ fn run(executable: &Path, line: &Line) -> Result<Option<Output>, String> {
     Ok(child.wait_with_output().ok())
 }
 
+/// What came of asking a client to add `scia mcp`.
+pub struct Registration {
+    /// The client's own command.
+    pub line: String,
+    /// Whether the client did it, and what it said; an error when it could not be run.
+    pub outcome: std::io::Result<(bool, String)>,
+}
+
 /// Lets the client itself write its configuration, whose place and form are its own.
+pub fn register(client: Client, user: bool, directory: &Path) -> Registration {
+    let scope: &[&str] = match (client, user) {
+        (Client::Claude, false) => &["--scope", "project"],
+        (Client::Claude, true) => &["--scope", "user"],
+        (Client::Opencode, false) => &[],
+        (Client::Opencode, true) => &["--global"],
+    };
+    let arguments = [&["mcp", "add"], scope, &["scia", "--", "scia", "mcp"]].concat();
+    let output = Command::new(client.name())
+        .args(&arguments)
+        .current_dir(directory)
+        .stdin(Stdio::null())
+        .output();
+    Registration {
+        line: format!("{} {}", client.name(), arguments.join(" ")),
+        outcome: output.map(|output| {
+            let said = [output.stdout, output.stderr].concat();
+            let said = String::from_utf8_lossy(&said).trim().to_owned();
+            (output.status.success(), said)
+        }),
+    }
+}
+
 pub fn install(
     options: &GlobalOptions,
     client: Client,
     user: bool,
     workspace: &mut Option<String>,
 ) -> Result<(Value, Meta), Failure> {
-    let (target, program, scope, next): (_, _, &[&str], _) = match (client, user) {
-        (Client::Claude, false) => (
-            "claude",
-            "claude",
-            &["--scope", "project"],
-            "commit .mcp.json, or another worktree does not have it (`--user` needs no commit); start a new session and let it use the server, for which Claude Code asks once",
-        ),
-        (Client::Claude, true) => (
-            "claude",
-            "claude",
-            &["--scope", "user"],
-            "start a new session",
-        ),
-        (Client::Opencode, false) => (
-            "opencode",
-            "opencode",
-            &[],
-            "commit the file it names, or another worktree does not have it (`--user` needs no commit); start a new session",
-        ),
-        (Client::Opencode, true) => ("opencode", "opencode", &["--global"], "start a new session"),
+    let next = match (client, user) {
+        (Client::Claude, false) => {
+            "commit .mcp.json, or another worktree does not have it (`--user` needs no commit); start a new session and let it use the server, for which Claude Code asks once"
+        }
+        (Client::Opencode, false) => {
+            "commit the file it names, or another worktree does not have it (`--user` needs no commit); start a new session"
+        }
+        (_, true) => "start a new session",
     };
     let directory: PathBuf = if user {
         std::env::temp_dir()
@@ -507,22 +526,14 @@ pub fn install(
         *workspace = Some(text_of(&root)?.to_owned());
         root
     };
-    let arguments = [&["mcp", "add"], scope, &["scia", "--", "scia", "mcp"]].concat();
-    let line = format!("{program} {}", arguments.join(" "));
+    let Registration { line, outcome } = register(client, user, &directory);
     let failure = |message: String| Failure::new("client_refused", Exit::Unavailable, message);
-    let output = Command::new(program)
-        .args(&arguments)
-        .current_dir(directory)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| failure(format!("cannot run `{line}`: {error}")))?;
-    let said = String::from_utf8_lossy(&[output.stdout, output.stderr].concat())
-        .trim()
-        .to_owned();
-    if !output.status.success() {
+    let (succeeded, said) =
+        outcome.map_err(|error| failure(format!("cannot run `{line}`: {error}")))?;
+    if !succeeded {
         return Err(failure(format!("`{line}` failed: {said}")));
     }
-    let result = json!({"target": target, "command": line, "said": said, "next": next});
+    let result = json!({"target": client.name(), "command": line, "said": said, "next": next});
     Ok((result, Meta::without_server()))
 }
 

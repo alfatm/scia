@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`scia setup` makes scia ready in one step, for all projects**: it installs the language servers of Rust, TypeScript and
+  Svelte, writes their configuration unless there is one, and connects Claude Code and OpenCode to `scia mcp`.
+
 ## 1.0.0
 
 The first release.

@@ -98,7 +98,7 @@ SCIA — высокоуровневый, agent-first headless IDE engine. Аге
 | SYS-03 | Reuse / caching | Прогретые LSP, reuse промежуточных snapshots/line index/symbol results; bounded memory, согласованность после внешних правок |
 | SYS-04 | Concurrent workload | Ограниченные read-only запросы, независимые серверы/worktrees, безопасные barriers для мутаций, queue deadline и cancel |
 | SYS-05 | Host lifecycle | List/status/logs/stop/restart/warmup и наблюдаемость через существующий backend, без отдельной системы сессий SCIA |
-| SYS-06 | Setup / capability discovery | `doctor`, существующая конфигурация backend, LSP readiness и capabilities; отдельный init/wizard только при необходимости |
+| SYS-06 | Setup / capability discovery | `setup` одной командой; `doctor`, конфигурация backend, LSP readiness и capabilities |
 | SYS-07 | Agent integration | Skills для Claude Code/OpenCode/Pi, репозиторные настройки, T3 Code worktree hooks при необходимости, общий mise/devkit |
 | SYS-08 | MCP / Serena compatibility | Opt-in stdio, общий semantic core, классические tool schemas и миграция без Python (подробности §3) |
 | SYS-09 | Programmable integration | Нативная Rust library для SCIA core; JSON contracts; возможность строить собственный workflow из shell или внешнего runtime |
@@ -246,7 +246,7 @@ cargo check --workspace
 | `scia edit file PATH --stdin`, `scia edit files --stdin` | Одиночный/групповой patch, preview и apply; regex/lines по заявленному контракту |
 | `scia workspace status`, `scia workspace select PATH`, `scia workspace remove PATH` | Идентификация, явный выбор worktree, снятие регистрации без удаления файлов |
 | `scia project list`, `scia project query NAME --stdin` | Read-only доступ к явно разрешённым workspace |
-| `scia doctor`; `scia init/onboard` только если нужна отдельная функция после MVP | Health, существующая config и инструкции; MVP doctor + skill |
+| `scia setup`, `scia doctor` | Готовность одной командой; health и следующий шаг для каждой проблемы |
 | `scia notes list/read/write/edit/rename/delete`, `scia notes import PATH` | Opt-in совместимость заметок/памяти, без обязательной БД |
 | `scia backend session …` (делегирование, если нужна CLI-совместимость) | Наблюдаемость и lifecycle существующих LSP sessions |
 | `scia doctor`, `scia version`, `scia help/schema`, `scia skill` | Discovery из capabilities lspctl, schema on demand из реальных типов; без отдельного capability registry |
@@ -271,19 +271,26 @@ Typed DAG, промежуточные outputs, map/filter/projection из SYS-01
 Целевой интерфейс:
 
 ```bash
-cargo install scia --locked
-# Только scia и выбранные language servers через общий devkit
-scia version
-scia doctor
-scia skill install --target claude
-scia skill install --target opencode
+cargo install scia --locked && scia setup
 ```
 
-Release — один `scia` на платформу, без внешнего lspctl, распаковки helper или скачивания backend. Ставится `cargo install scia --locked`; форк на crates.io — отдельный крейт `scia-lspctl`. `version` показывает SCIA, публичный schema version и встроенный fork revision. `doctor` проверяет workspace, LSP executables, trust, routing, capability/session health; не запускает неизвестные executables. Прогрев явный; MVP не генерирует project config автоматически.
+Решение владельца от 2026-12-26: пользователь ставит scia одной командой и сразу получает все преимущества, во всех своих
+проектах. Поэтому `scia setup` не задаёт вопросов: ставит language servers, пишет конфигурацию backend и подключает MCP в
+найденных агентах их собственной командой. Цена и границы:
+
+| Решение | Почему |
+|---|---|
+| серверы TypeScript и Svelte ставятся в каталог scia из lock-файла, по которому идут тесты, и предпочитаются найденным в `PATH` | вместе с плагином Svelte это проверенный набор; без плагина использования в компонентах пропадают из ответов. Цена — 60 МБ и npm |
+| rust-analyzer — компонент rustup, вместе с `rust-src` | он соответствует toolchain пользователя. Путь ведёт в этот toolchain: после его удаления файл надо создать заново |
+| существующая конфигурация не меняется | она пользователя; обновить — удалить файл и повторить `setup` |
+| без единого сервера агент не подключается | иначе он получит инструменты, которые не могут ответить |
+| trust проекта не выдаётся | это решает только пользователь |
+
+Release — один `scia` на платформу, без внешнего lspctl, распаковки helper или скачивания backend. Ставится `cargo install scia --locked`; форк на crates.io — отдельный крейт `scia-lspctl`. `version` показывает SCIA, публичный schema version и встроенный fork revision. `doctor` проверяет workspace, LSP executables, trust, routing, capability/session health; не запускает неизвестные executables. Прогрев явный; конфигурация проекта не создаётся.
 
 ### 6.2. Конфигурация
 
-MVP использует существующую конфигурацию lspctl для server routing/trust, SCIA CLI flags и встроенные defaults. Не создавать `.scia.toml`, config wizard или собственный config registry. Executable path/trust только из явно авторизованной конфигурации backend; никакого auto-trust. Не предполагать непроверенные config paths, использовать существующее library discovery. При доказанной необходимости собственные настройки SCIA — отдельная P1 задача, не дублировать routing.
+MVP использует существующую конфигурацию lspctl для server routing/trust, SCIA CLI flags и встроенные defaults. Не создавать `.scia.toml` или собственный config registry. Executable path/trust только из конфигурации backend, которую пишет пользователь или `scia setup`; никакого auto-trust. Не предполагать непроверенные config paths, использовать существующее library discovery. При доказанной необходимости собственные настройки SCIA — отдельная P1 задача, не дублировать routing.
 
 ### 6.3. Skills для Claude Code, OpenCode, Pi
 

@@ -43,10 +43,10 @@ pub struct GlobalOptions {
     /// Language server to ask, by its name in the backend's configuration
     #[arg(long, global = true, value_name = "NAME")]
     pub server: Option<String>,
-    /// Time limit of the whole command, except of `apply`: 500ms, 30s, 2m
+    /// Time limit of the whole command, except of `apply` and `setup`: 500ms, 30s, 2m
     #[arg(long, global = true, value_name = "DURATION", default_value = "30s", value_parser = parse_duration)]
     pub timeout: Duration,
-    /// One JSON object, or lines for reading
+    /// One JSON object, or lines for reading, which `setup` gives unless told otherwise
     #[arg(long, global = true, value_enum, default_value = "json")]
     pub format: Format,
     /// Largest output, at least 1024 [default: 1048576 for json, 16384 for compact]
@@ -58,10 +58,11 @@ pub struct GlobalOptions {
 }
 
 impl Cli {
-    /// `None` for the one command that may be writing source files when the time runs out.
+    /// `None` for `apply`, which may be writing source files when the time runs out, and for `setup`, which may be
+    /// downloading a language server.
     pub fn time_limit(&self) -> Option<Duration> {
-        let writes = matches!(self.command, Command::Apply { .. });
-        (!writes).then_some(self.options.timeout)
+        let unlimited = matches!(self.command, Command::Apply { .. } | Command::Setup);
+        (!unlimited).then_some(self.options.timeout)
     }
 }
 
@@ -389,6 +390,9 @@ pub enum Command {
         #[arg(long)]
         start: bool,
     },
+    /// Make scia ready for all your projects: install and configure the language servers, unless there is a configuration
+    /// already, and connect Claude Code and OpenCode to `scia mcp`
+    Setup,
     /// Describe the arguments and the answer of a command; without COMMAND list the commands
     Schema {
         /// A command, such as `find` or `preview show`
@@ -516,6 +520,16 @@ pub enum Client {
     Opencode,
 }
 
+impl Client {
+    /// As `--target` takes it, which is also the name of its program.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Opencode => "opencode",
+        }
+    }
+}
+
 impl Command {
     pub fn name(&self) -> &'static str {
         match self {
@@ -547,6 +561,7 @@ impl Command {
             Self::Receipt { .. } => "receipt show",
             Self::Recovery { .. } => "recovery status",
             Self::Doctor { .. } => "doctor",
+            Self::Setup => "setup",
             Self::Schema { .. } => "schema",
             Self::Skill { .. } => "skill install",
             Self::Mcp { .. } => "mcp install",
@@ -569,7 +584,13 @@ pub fn parse(arguments: &[OsString]) -> Parsed {
         })
     });
     let error = match parsed {
-        Ok(cli) => return Parsed::Run(Box::new(cli)),
+        Ok(mut cli) => {
+            if matches!(cli.command, Command::Setup) && !names_format(arguments) {
+                // A person runs it, by hand.
+                cli.options.format = Format::Compact;
+            }
+            return Parsed::Run(Box::new(cli));
+        }
         Err(error) => error,
     };
     let text = error.render().to_string();
@@ -631,6 +652,13 @@ fn complaint(text: &str) -> String {
 }
 
 /// The format the caller asked for on a command line clap has refused.
+fn names_format(arguments: &[OsString]) -> bool {
+    arguments.iter().any(|argument| {
+        let bytes = argument.as_encoded_bytes();
+        bytes == b"--format" || bytes.starts_with(b"--format=")
+    })
+}
+
 fn requested_format(arguments: &[OsString]) -> Format {
     let compact = arguments
         .iter()

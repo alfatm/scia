@@ -23,6 +23,6 @@ test *args:
 # with the TypeScript and Svelte servers, which it installs under target/; needs npm
 test-languages:
     mkdir -p target/language-servers
-    cp tests/fixtures/language-servers/*.json target/language-servers/
+    cp assets/language-servers/*.json target/language-servers/
     npm ci --silent --ignore-scripts --prefix target/language-servers
     cargo test --locked --test languages -- --ignored
