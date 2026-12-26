@@ -6,7 +6,13 @@
 //! ```
 //!
 //! `--lspctl` is a release build of the lspctl command at the commit `Cargo.toml` pins, so that both programs talk to
-//! one Owner. `--clone` is a git repository with a larger Rust workspace; it is cloned, never touched. The workspaces,
+//! one Owner. Memory alone is measured in minutes, needs no lspctl, and depends little on what else the machine does:
+//!
+//! ```console
+//! $ cargo run --release --locked --example measure -- memory REPOSITORY SYMBOL [REPOSITORY SYMBOL]… > memory.json
+//! ```
+//!
+//! `--clone` is a git repository with a larger Rust workspace; it is cloned, never touched. The workspaces,
 //! the configuration and the state are temporary, and every Owner that was started is stopped at the end.
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
@@ -25,11 +31,12 @@ mod linux {
     use std::collections::BTreeSet;
     use std::ffi::{OsStr, OsString, c_int, c_long};
     use std::hint::black_box;
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::path::{Path, PathBuf};
-    use std::process::{Command, Stdio};
+    use std::process::{Child, Command, Stdio};
     use std::rc::Rc;
     use std::sync::Barrier;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use lspctl::{Evidence, SourcePosition};
     use scia::backend::{Session, SourceFile};
@@ -50,6 +57,10 @@ mod linux {
     const PEAK: &str = "peak-memory-of";
     /// The word that makes this program a client of the Owner, in the environment that Owner belongs to.
     const REFERENCES: &str = "build-references";
+    /// The word for the memory of every process behind an agent, and nothing else.
+    const MEMORY: &str = "memory";
+    /// How many agents work in one workspace, each with a `scia mcp` of its own.
+    const AGENTS: usize = 8;
 
     pub fn main() {
         let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -68,6 +79,21 @@ mod linux {
         if cfg!(debug_assertions) {
             panic!("measure a release build: cargo run --release --example measure");
         }
+        if arguments.first().is_some_and(|word| word == MEMORY) {
+            let bench = Bench::new(None);
+            let mut document = bench.versions();
+            let (pairs, rest) = arguments[1..].as_chunks::<2>();
+            assert!(rest.is_empty() && !pairs.is_empty(), "REPOSITORY SYMBOL");
+            document["workspaces"] = pairs
+                .iter()
+                .map(|[repository, symbol]| {
+                    let symbol = symbol.to_str().unwrap();
+                    progress(symbol, || of_agents(&bench, repository.as_ref(), symbol))
+                })
+                .collect();
+            println!("{document}");
+            return;
+        }
         let option = |name: &str| {
             let at = arguments.iter().position(|word| word == name);
             let value = at.and_then(|at| arguments.get(at + 1));
@@ -75,7 +101,7 @@ mod linux {
         };
         let (lspctl, repository) = (option("--lspctl"), option("--clone"));
 
-        let bench = Bench::new(lspctl);
+        let bench = Bench::new(Some(&lspctl));
         let load_before = load();
         let mut document = bench.versions();
         document["loadBefore"] = load_before;
@@ -116,7 +142,8 @@ mod linux {
     }
 
     impl Bench {
-        fn new(lspctl: PathBuf) -> Self {
+        /// Without lspctl only for what does not compare with it.
+        fn new(lspctl: Option<&Path>) -> Self {
             let own = std::env::current_exe().unwrap();
             let release = own.parent().and_then(Path::parent).unwrap();
             let scia = release.join("scia");
@@ -138,9 +165,14 @@ mod linux {
             let bench = Self {
                 directory,
                 scia,
-                lspctl: lspctl.canonicalize().expect("--lspctl"),
+                lspctl: lspctl
+                    .map(|path| path.canonicalize().expect("--lspctl"))
+                    .unwrap_or_default(),
                 toolchain: Path::new(&server).parent().unwrap().to_owned(),
             };
+            if lspctl.is_none() {
+                return bench;
+            }
             let commit = |answer: Value, at: &str| answer.pointer(at).cloned().unwrap();
             let ours = json(
                 &bench
@@ -371,16 +403,16 @@ mod linux {
             let [server] = servers[..] else {
                 panic!("not one language server: {servers:?}");
             };
-            let of = |pid: u32| {
-                let status = format!("/proc/{pid}/status");
-                json!({"now": field(&status, "VmRSS"), "peak": field(&status, "VmHWM")})
-            };
             let helpers: Vec<Value> = processes()
                 .into_iter()
                 .filter(|(_, parent)| *parent == server)
-                .map(|(pid, _)| of(pid))
+                .map(|(pid, _)| resident(pid))
                 .collect();
-            json!({"owner": of(*owner), "languageServer": of(server), "serverChildren": helpers})
+            json!({
+                "owner": resident(*owner),
+                "languageServer": resident(server),
+                "serverChildren": helpers,
+            })
         }
 
         /// The processor time that the one Owner and its language server with its helpers have used, in milliseconds.
@@ -828,8 +860,8 @@ mod linux {
         })
     }
 
-    fn clone(bench: &Bench, repository: &Path) -> Value {
-        let place = bench.place("clone");
+    /// Its commit.
+    fn make_clone(place: &Place, repository: &Path) -> String {
         let git = |arguments: &[&OsStr]| text(Command::new("git").args(arguments));
         git(&[
             "clone".as_ref(),
@@ -837,12 +869,156 @@ mod linux {
             repository.as_os_str(),
             place.root.as_os_str(),
         ]);
-        let commit = git(&[
+        git(&[
             "-C".as_ref(),
             place.root.as_os_str(),
             "rev-parse".as_ref(),
             "HEAD".as_ref(),
-        ]);
+        ])
+    }
+
+    /// The memory of each process while several agents work in one workspace over MCP.
+    fn of_agents(bench: &Bench, repository: &Path, symbol: &str) -> Value {
+        let place = bench.place(symbol);
+        let commit = make_clone(&place, repository);
+        let sources = Command::new("sh")
+            .args(["-c", "git ls-files -z '*.rs' | xargs -0 cat | wc -l"])
+            .current_dir(&place.root)
+            .output()
+            .unwrap();
+        let lines: u64 = String::from_utf8(sources.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let alone = alone(bench, &place.root);
+        // The answer comes when the index is complete.
+        place.scia(&["find", symbol, "--timeout", "10m"]);
+        let agents: Vec<Child> = (0..AGENTS)
+            .map(|_| {
+                let mut command = bench.command(&bench.scia, &["mcp"]);
+                command.current_dir(&place.root);
+                let piped = command.stdin(Stdio::piped()).stdout(Stdio::piped());
+                piped.spawn().unwrap()
+            })
+            .collect();
+        let mut agents: Vec<_> = agents
+            .into_iter()
+            .map(|mut agent| {
+                let answers = BufReader::new(agent.stdout.take().unwrap()).lines();
+                (agent, answers)
+            })
+            .collect();
+        for tool in ["refs", "inspect"] {
+            // All ask before the first is answered.
+            for (agent, _) in &mut agents {
+                let mut arguments = json!({"symbol": symbol});
+                if tool == "inspect" {
+                    arguments = json!({"symbol": symbol, "source": true, "refs": 50});
+                }
+                let request = json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments},
+                });
+                writeln!(agent.stdin.as_mut().unwrap(), "{request}").unwrap();
+            }
+            for (_, answers) in &mut agents {
+                let answer = json(answers.next().unwrap().unwrap().as_bytes());
+                assert_eq!(answer["result"]["isError"], false, "{answer}");
+            }
+        }
+        let servers: Vec<Value> = agents
+            .iter()
+            .map(|(agent, _)| resident(agent.id()))
+            .collect();
+        let shared = place.memory();
+        for (mut agent, _) in agents {
+            // It ends with its input.
+            drop(agent.stdin.take());
+            assert!(agent.wait().unwrap().success());
+        }
+        json!({
+            "commit": commit,
+            "symbol": symbol,
+            "rustLines": lines,
+            "commands": [
+                place.peak(&["find", symbol]),
+                place.peak(&["refs", symbol]),
+                place.peak(&["inspect", symbol, "--source", "--refs", "50"]),
+            ],
+            "mcpOfEachAgent": servers,
+            "shared": shared,
+            "languageServerWithoutScia": alone,
+        })
+    }
+
+    /// The memory of the language server when it has loaded the workspace for a client that is not scia and asks nothing.
+    fn alone(bench: &Bench, root: &Path) -> Value {
+        let program = bench.toolchain.join("rust-analyzer");
+        let mut command = bench.command(&program, &[]);
+        command.current_dir(root).stderr(Stdio::null());
+        let piped = command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut server = piped.spawn().unwrap();
+        let mut requests = server.stdin.take().unwrap();
+        let mut answers = BufReader::new(server.stdout.take().unwrap());
+        let mut send = |message: Value| {
+            let text = message.to_string();
+            write!(requests, "Content-Length: {}\r\n\r\n{text}", text.len()).unwrap();
+        };
+        // Up to the first message that fits.
+        let mut receive = |fits: &dyn Fn(&Value) -> bool| {
+            let mut message = Value::Null;
+            while !fits(&message) {
+                let headers = answers.by_ref().lines().map(Result::unwrap);
+                let length = headers
+                    .take_while(|line| !line.is_empty())
+                    .find_map(|line| line.strip_prefix("Content-Length: ")?.parse().ok());
+                let mut body = vec![0; length.unwrap()];
+                // The empty line behind the header that was found.
+                answers.read_line(&mut String::new()).unwrap();
+                answers.read_exact(&mut body).unwrap();
+                message = json(&body);
+            }
+        };
+        let uri = format!("file://{}", root.display());
+        send(
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "processId": std::process::id(),
+                "rootUri": uri,
+                "workspaceFolders": [{"uri": uri, "name": "measured"}],
+                "capabilities": {"experimental": {"serverStatusNotification": true}},
+            }}),
+        );
+        receive(&|message| message["id"] == 1);
+        send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+        receive(&|message| {
+            message["method"] == "experimental/serverStatus"
+                && message["params"]["quiescent"] == true
+        });
+        // It goes on to fill its caches, and says so to nobody who did not ask for progress.
+        let mut before = -1.0;
+        let mut now = cpu_milliseconds(server.id());
+        while now > before {
+            std::thread::sleep(Duration::from_secs(3));
+            before = now;
+            now = cpu_milliseconds(server.id());
+        }
+        let memory = resident(server.id());
+        send(json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown"}));
+        receive(&|message| message["id"] == 2);
+        send(json!({"jsonrpc": "2.0", "method": "exit"}));
+        assert!(server.wait().unwrap().success());
+        memory
+    }
+
+    fn resident(pid: u32) -> Value {
+        let status = format!("/proc/{pid}/status");
+        json!({"now": field(&status, "VmRSS"), "peak": field(&status, "VmHWM")})
+    }
+
+    fn clone(bench: &Bench, repository: &Path) -> Value {
+        let place = bench.place("clone");
+        let commit = make_clone(&place, repository);
         let symbol = "ContractFailure";
         let cold = place.cold(&["find", symbol]);
         let refs = ["refs", symbol];
