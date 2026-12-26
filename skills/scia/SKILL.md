@@ -47,7 +47,8 @@ A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level 
 - Begin with the command that answers the question, not with `find`: `scia refs Type/method`, `scia rename Type/method …`.
 - One `inspect` answers what `find`, `read` and `refs` do. The lines come with the uses: no need to open files or count.
 - `only the first N listed`: the answer reached its size limit; `--max-output-bytes 60000` gives more.
-- Look at the preview you were given and apply it; `scia preview show` only repeats it, for a rename with the lines around.
+- Look at the preview you were given and apply it. When a rename lists lines under `still_mentioned`, it leaves them as they
+  are: look at each, then `scia apply ID --mentions-checked`, and change the uses among them by hand.
 - After an `apply` run the project's formatter and build once, and after a rename `rg -w OLD_NAME` in the same command.
 
 ## What a list may lack
@@ -69,7 +70,7 @@ A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level 
 | 2 | wrong input | correct the command; `scia schema COMMAND` tells its arguments |
 | 3 | no such symbol, or several | take a candidate from the answer, add `--file` or the type |
 | 4 | the server cannot answer, or not yet | retry when `error.retry` is `safe`, else `scia doctor --start --format compact` |
-| 5 | refused: a file changed, or the change is not safe | read the symbol again and make a new preview |
+| 5 | refused: a file changed, or the change is not safe | do what the message says, or make a new preview |
 | 6 | files may have been written | never repeat; `scia receipt show ID`, then `scia recovery status` |
 | 8 | scia or the server failed | go on without scia; when stderr says `the answer was lost about ID`, first `scia receipt show ID` |
 
@@ -80,7 +81,6 @@ show it to the user and let them decide. Without a working server go on with `rg
 
 - `partial`: something is missing, and the warnings say what. `server_indexing`: ask again, or raise `--timeout`; do not
   conclude that nothing exists. `project_not_loaded`: repair what the message names. `stale`: ask again.
-- Never repeat an `apply` whose outcome is unknown.
 - Keep the environment as it is: with another exported variable scia starts another server, with an index of its own.
 - Work in the current git worktree. Do not pass another one with `--workspace`, and do not reuse its locators or previews.
 

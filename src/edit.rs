@@ -28,6 +28,10 @@ use crate::unresolved::Unresolved;
 
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 
+/// Ends the ID of a preview that leaves lines as they are which may be uses. So `apply` knows of them without a record,
+/// and asks whether the caller has looked: a warning beside a ready preview is easy to pass over.
+pub const UNCHECKED: &str = "-unchecked";
+
 /// The backend's own largest page.
 pub const MAX_REFERENCES: usize = 1000;
 
@@ -69,19 +73,29 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
         Command::Preview {
             command: PreviewCommand::Show { id },
         } => {
-            let preview = session.once(|backend| backend.preview_show(id));
-            show(session, &preview.map_err(advised)?)?
+            let preview = session.once(|backend| backend.preview_show(own_id(id)));
+            let mut shown = show(session, &preview.map_err(advised)?)?;
+            shown["previewId"] = json!(id);
+            shown
         }
         Command::Preview {
             command: PreviewCommand::Discard { id },
         } => {
-            let discarded = session.once(|backend| backend.preview_discard(id));
+            let discarded = session.once(|backend| backend.preview_discard(own_id(id)));
             json!({
                 "previewId": text(&discarded.map_err(advised)?, "previewId")?,
                 "discarded": true,
             })
         }
-        Command::Apply { id, diagnostics } => {
+        Command::Apply {
+            id: given,
+            mentions_checked,
+            diagnostics,
+        } => {
+            let id = own_id(given);
+            if given != id && !mentions_checked {
+                return Err(unchecked(given));
+            }
             let before = diagnostics.then(|| {
                 let files = previewed_files(session, id);
                 Before::take(session, files)
@@ -110,7 +124,7 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
         Command::Receipt {
             command: ReceiptCommand::Show { id },
         } => {
-            let receipt = session.once(|backend| backend.receipt_show(id));
+            let receipt = session.once(|backend| backend.receipt_show(own_id(id)));
             receipt_answer(session, &receipt.map_err(advised)?)?
         }
         Command::Recovery { .. } => {
@@ -125,6 +139,18 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
     let mut meta = session.meta(completeness);
     meta.warnings.extend(warnings);
     Ok((result, meta))
+}
+
+/// The ID as the backend knows it.
+fn own_id(id: &str) -> &str {
+    id.strip_suffix(UNCHECKED).unwrap_or(id)
+}
+
+fn unchecked(id: &str) -> Failure {
+    let message = format!(
+        "nothing was written: the rename leaves lines as they are that hold the old name, and its answer lists them under `still_mentioned`; look at each, then run `scia apply {id} --mentions-checked`, and change those that are uses by hand"
+    );
+    Failure::new("still_mentioned", Exit::Conflict, message)
 }
 
 /// What is reported for a command that gave no answer: of an apply whose thread died nobody knows whether it has
@@ -361,7 +387,7 @@ fn rename_scope(target: &Target) -> Warning {
     }
 }
 
-/// `checked` is the caller's word that it has looked at the files that the server does not look into.
+/// `checked` is the caller's word that it has looked at the lines that the rename leaves as they are.
 fn rename(
     session: &mut Session,
     target: &Target,
@@ -407,11 +433,12 @@ fn rename(
         complete(implementations)?;
     }
 
-    if checked {
+    let left = if checked {
         unresolved.warn(session, occurrence.name());
+        false
     } else {
-        not_mentioned(session, target, &others, &unresolved)?;
-    }
+        warn_of_mentions(session, target, &others, &unresolved)?
+    };
 
     let mut files = BTreeSet::from([source.file.clone()]);
     let answers = [Some(&references), implementations.as_ref()];
@@ -449,17 +476,21 @@ fn rename(
             advised(failure)
         }
     })?;
-    created(session, preview.as_ref())
+    let mut answer = created(session, preview.as_ref())?;
+    if let Some(id) = answer["previewId"].as_str().filter(|_| left) {
+        answer["previewId"] = json!(format!("{id}{UNCHECKED}"));
+    }
+    Ok(answer)
 }
 
-/// Refuses when the name stands where the server does not look, or does not know what it means: the rename would leave a
-/// use there as it is.
-fn not_mentioned(
+/// Warns of the lines where the server does not look, or does not know what the name means: the rename leaves a use there
+/// as it is. Whether there are any.
+fn warn_of_mentions(
     session: &mut Session,
     target: &Target,
     others: &[String],
     unresolved: &Unresolved,
-) -> Result<(), Failure> {
+) -> Result<bool, Failure> {
     let mut mentions = Mentions::default();
     for line in &unresolved.lines {
         mentions.add_line(&line.file, line.number as usize, &line.text);
@@ -477,10 +508,10 @@ fn not_mentioned(
         };
         // What the server was not asked about is told, and stops nothing.
         unresolved.warn(session, target.symbol.name());
-        return unresolved.cut.as_ref().map_or(Ok(()), unsearched);
+        return unresolved.cut.as_ref().map_or(Ok(false), unsearched);
     }
     let mut message = format!(
-        "{} stands on {} lines that the server does not know or leaves out, and the rename would leave them as they are; look at each, run the same command again with --mentions-checked, and after the apply change those that are uses by hand",
+        "{} stands on {} lines that the server does not know or leaves out, and the rename leaves them as they are; look at each, apply with --mentions-checked, and then change those that are uses by hand",
         target.symbol.name(),
         mentions.total
     );
@@ -493,7 +524,10 @@ fn not_mentioned(
             ". With typescript-svelte-plugin the server finds the uses in Svelte components itself: `scia doctor` tells what is missing",
         );
     }
-    Err(mentions.refusal(message))
+    message.push(':');
+    message.push_str(&mentions.listed(target.symbol.name()));
+    session.warn("still_mentioned", message);
+    Ok(true)
 }
 
 /// Asks the server whether the symbol can be renamed, when it can say so.
@@ -1186,6 +1220,7 @@ mod tests {
         let apply = interrupted(
             &Command::Apply {
                 id: id.clone(),
+                mentions_checked: false,
                 diagnostics: false,
             },
             died(),

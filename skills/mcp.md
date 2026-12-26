@@ -6,7 +6,8 @@ text, and an ordinary edit for a few characters.
   `symbol, limit: 1000`: every use; `group_by: "symbol"` adds the function around each, and `count: true` gives only how many
   per file. `calls` with `symbol`: who calls it.
 - `rename` with `symbol, new_name`, and `replace`, `insert`, `delete` and `act` only preview. `apply` with `id`, which is the
-  `previewId` of the preview, writes exactly that.
+  `previewId` of the preview, writes exactly that. When a rename lists lines under `still_mentioned`, it leaves them as they
+  are: look at each, then `apply` with `mentions_checked: true`, and change the uses among them by hand.
 - `symbol` is `name`, `Type/method`, `Trait/method` or `/name` for the top level of a file. You need not know its file. When
   you do, pass it as `file`: the file of the definition, not one to look for uses in. When several fit, the answer lists
   them; take one with `file`, `kind` or a longer path.

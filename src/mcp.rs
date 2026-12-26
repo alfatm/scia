@@ -616,6 +616,7 @@ mod tests {
             "name",
             "cfg",
             "checked",
+            "still_mentioned",
             "backend_unavailable",
             "backend_blocked",
             "trust_required",

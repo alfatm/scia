@@ -44,9 +44,9 @@ method and not one implementation.
   files that were not searched, this rename cannot be done by scia: change the uses there by hand. When it names
   `--mentions-checked`, look with `rg -w` first and run it again with that.
 - `still_mentioned`: the name stands where the server does not know what it is, for example behind an inactive `cfg`, in a
-  macro body, or in a Svelte component without the plugin. Nothing was written. Look at each line under `mentions`, then run
-  the same command with `--mentions-checked`: the rename leaves those lines as they are, so change the ones that are uses
-  yourself after the apply. Do not rename with `sed` instead.
+  macro body, or in a Svelte component without the plugin. The preview is ready, and leaves those lines as they are. Look at
+  each, then run `scia apply ID --mentions-checked`, and change the ones that are uses yourself. An apply without that is
+  refused and writes nothing. Do not rename with `sed` instead.
 - `external_references`: the symbol is also used or declared outside the workspace.
 - `rename_refused`: the message says why, for example that the new name is not valid, or that an impl block has no name.
 - Renaming a file, or a module that has its own file, is not supported.

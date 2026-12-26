@@ -111,7 +111,7 @@ $ scia apply prv_…
 | Command | What it does |
 |---|---|
 | `replace`, `insert --before`, `insert --after` | take the definition as it stands now. With `--locator` from `scia read`, or with `--file` and `--expected-digest`, they are refused when the file is no longer the one that was read |
-| `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server knows, not doc links or strings, and says so (`rename_scope`). Refused too when the name stands where the server does not know what it is, as in macro bodies, behind an inactive `cfg` or in files it does not look into (`still_mentioned` lists the lines; `--mentions-checked` goes on after you have looked) |
+| `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server knows, not doc links or strings, and says so (`rename_scope`). When the name also stands where the server does not know what it is, as in macro bodies, behind an inactive `cfg` or in files it does not look into, the answer lists those lines (`still_mentioned`), and `apply` writes only with `--mentions-checked`: after you have looked |
 | `actions --file FILE (--text CODE \| --position L:C [--end L:C]) [--kind KIND]` | lists the fixes and refactorings the server offers for that code, such as an import, an extraction or an inlining |
 | `act TITLE`, with the same place | previews one of them. Refused when it changes other files or only runs a command of the server's (`action_refused`) |
 | `delete SYMBOL` | refused when the server knows a use (`still_used` lists them), when the name stands anywhere else in the Rust files (`still_mentioned`; `--mentions-checked` goes on after you have looked), and for what may be used out of its sight: what is `pub`, implements a trait, or has an attribute such as `#[test]` or `#[no_mangle]` (`delete_refused`). Rust only |
@@ -178,7 +178,7 @@ args = ["--stdio"]
 
 | Choice | What it means |
 |---|---|
-| `typescript-svelte-plugin` | without it, uses in components are missing from every answer about a `.ts` file, scia warns of it (`other_languages`), and a rename stops at them (`still_mentioned`). It works only in a project with `svelte` in its `node_modules`. `scia doctor` tells when either is missing |
+| `typescript-svelte-plugin` | without it, uses in components are missing from every answer about a `.ts` file, scia warns of it (`other_languages`), and a rename leaves them as they are and asks you to look (`still_mentioned`). It works only in a project with `svelte` in its `node_modules`. `scia doctor` tells when either is missing |
 | TypeScript 7 instead: `executable = "/path/to/tsc"`, `args = ["--lsp", "--stdio"]` | faster, with diagnostics that are certain, but it takes no plugin: for projects without components |
 | `default_server` | only decides who is asked first; a name is looked for with every server whose files hold it. In a project without a file of the default one, the server with the most files takes its place |
 

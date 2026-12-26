@@ -687,9 +687,14 @@ fn counted() -> usize { count!(a b) }
         expected.sort_unstable();
         assert_eq!(lines, expected, "{command:?}");
     }
-    let refused = fixture.scia(&["rename", "UserService/create", "enrol"]);
-    let error = refused.refused(5, "still_mentioned");
-    assert_eq!(error["data"]["total"], expected.len());
+    let renamed = fixture
+        .scia(&["rename", "UserService/create", "enrol"])
+        .ok();
+    let mut lines = left_as_they_are(&renamed);
+    lines.sort_unstable();
+    let mut expected = expected.to_vec();
+    expected.sort_unstable();
+    assert_eq!(lines, expected);
 
     // The same method for another platform.
     let pipe = ["refs", "--file", "src/crlf.rs", "--position", "34:8"];
@@ -708,11 +713,20 @@ fn counted() -> usize { count!(a b) }
 
     // In its own definition.
     let count = ["rename", "count", "cnt", "--file", "src/crlf.rs"];
-    fixture.scia(&count).refused(5, "still_mentioned");
+    left_as_they_are(&fixture.scia(&count).ok());
 
     // Whatever it knows is no doubt.
     let known = fixture.scia(&["refs", "Repository/load"]).ok();
     assert_eq!(known["meta"]["warnings"], json!([]));
+}
+
+/// The lines that a rename says it leaves, each as `FILE:LINE  TEXT`. Its preview then asks at the apply.
+fn left_as_they_are(renamed: &Value) -> Vec<String> {
+    assert!(id(renamed).ends_with("-unchecked"), "{renamed}");
+    let warnings = renamed["meta"]["warnings"].as_array().unwrap();
+    let told = warnings.iter().find(|one| one["code"] == "still_mentioned");
+    let told = told.unwrap()["message"].as_str().unwrap();
+    told.lines().skip(1).map(str::to_owned).collect()
 }
 
 /// `self.size()` in a method that takes `&self` reaches the trait's method, and looks like a forgotten use of the other.
@@ -811,7 +825,49 @@ fn uses_that_the_server_leaves_out_are_named() {
         assert!(lines.iter().any(|line| line.starts_with(file)), "{lines:?}");
     }
     let rename = ["rename", "helper", "aid", "--file", "tests/common/mod.rs"];
-    fixture.scia(&rename).refused(5, "still_mentioned");
+    left_as_they_are(&fixture.scia(&rename).ok());
+}
+
+/// The preview is there at once, and is not written before the caller says that it has looked at the lines.
+#[test]
+fn a_rename_that_leaves_lines_is_confirmed_at_the_apply() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let text = "pub fn count() -> u8 {\n    1\n}\nmacro_rules! twice {\n    () => { count() * 2 };\n}\n";
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+    });
+    let read = || std::fs::read_to_string(fixture.workspace().join("src/crlf.rs")).unwrap();
+    let before = read();
+    let rename = ["rename", "count", "number", "--file", "src/crlf.rs"];
+    let preview = fixture.scia(&rename).ok();
+    assert_eq!(
+        left_as_they_are(&preview),
+        ["src/crlf.rs:5  () => { count() * 2 };"]
+    );
+
+    // Whoever comes back to the preview is asked too.
+    let shown = fixture.scia(&["preview", "show", id(&preview)]).ok();
+    assert_eq!(id(&shown), id(&preview));
+
+    let error = fixture.scia(&["apply", id(&preview)]);
+    let error = error.refused(5, "still_mentioned");
+    let command = format!("scia apply {} --mentions-checked", id(&preview));
+    assert!(error["message"].as_str().unwrap().contains(&command));
+    assert_eq!(read(), before);
+
+    let applied = ["apply", id(&preview), "--mentions-checked"];
+    fixture.scia(&applied).ok();
+    let after = before.replacen("count", "number", 1);
+    assert_eq!(read(), after);
+    // The ID that the caller holds finds the receipt.
+    fixture.scia(&["receipt", "show", id(&preview)]).ok();
+
+    // Who has looked before is not asked again.
+    let back = ["rename", "number", "count", "--file", "src/crlf.rs"];
+    let sure = fixture
+        .scia(&[&back[..], &["--mentions-checked"]].concat())
+        .ok();
+    fixture.scia(&["apply", id(&sure)]).ok();
+    assert_eq!(read(), before);
 }
 
 /// What was not searched may hold a use, so the list proves less, and a rename would guess.

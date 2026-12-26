@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::navigation::MAX_LINE_CHARACTERS;
 use crate::output::{Exit, Failure};
 
-/// How many uses or mentions a refusal lists.
+/// How many uses or mentions an answer lists.
 pub const SHOWN: usize = 20;
 
 #[derive(Default)]
@@ -31,6 +31,22 @@ impl Mentions {
             self.shown
                 .push(json!({"file": file, "line": line, "text": text}));
         }
+    }
+
+    /// A line for each, for a warning.
+    pub fn listed(&self, name: &str) -> String {
+        let field =
+            |mention: &Value, name: &str| mention[name].as_str().unwrap_or_default().to_owned();
+        let line = |mention: &Value| {
+            let (file, text) = (field(mention, "file"), field(mention, "text"));
+            format!("\n{file}:{}  {text}", mention["line"])
+        };
+        let mut listed: String = self.shown.iter().map(line).collect();
+        let more = self.total - self.shown.len();
+        if more > 0 {
+            listed.push_str(&format!("\nand {more} more: `rg -w {name}`"));
+        }
+        listed
     }
 
     pub fn refusal(self, message: String) -> Failure {

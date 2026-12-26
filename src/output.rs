@@ -6,6 +6,8 @@ use clap::ValueEnum;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::edit::UNCHECKED;
+
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The largest `data` of a backend failure that is passed on: some of them carry the server's whole answer.
@@ -665,7 +667,14 @@ fn changes(text: &mut String, result: &Value, files: &[Value], short: bool) {
     // Agents read a long preview through `tail`, and then its ID was lost.
     let id = result["previewId"].as_str().filter(|_| !diff.is_empty());
     if let Some(id) = id {
-        line(text, &format!("write it with: scia apply {id}"));
+        let next = if id.ends_with(UNCHECKED) {
+            format!(
+                "look at each line of still_mentioned above, then write it with: scia apply {id} --mentions-checked"
+            )
+        } else {
+            format!("write it with: scia apply {id}")
+        };
+        line(text, &next);
     }
 }
 

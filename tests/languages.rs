@@ -648,29 +648,19 @@ fn a_constructor_is_used_by_the_name_of_its_class() {
 
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]
-fn a_rename_stops_at_components_the_server_does_not_read() {
+fn a_rename_names_the_components_the_server_does_not_read() {
     let fixture = Fixture::new(TypeScript::Six { plugin: false });
     // A longer word is no mention.
     fixture.write("packages/ui/src/Other.svelte", "<p>createUser</p>\n");
     let rename = ["rename", "UserService/create", "make", "--file", SERVICE];
 
-    let refused = fixture.run(&rename);
-    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
-    let error = &refused["error"];
-    assert_eq!(error["code"], "still_mentioned", "{refused}");
-    let lines: Vec<(&str, u64)> = error["data"]["mentions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|mention| {
-            (
-                mention["file"].as_str().unwrap(),
-                mention["line"].as_u64().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(lines, [(APP, 4), (APP, 6)]);
-    let message = error["message"].as_str().unwrap();
+    let asking = fixture.scia(&rename);
+    let told = asking["meta"]["warnings"].as_array().unwrap();
+    let told = told.iter().find(|one| one["code"] == "still_mentioned");
+    let message = told.unwrap()["message"].as_str().unwrap();
+    let places = message.lines().skip(1);
+    let places: Vec<&str> = places.filter_map(|line| line.split("  ").next()).collect();
+    assert_eq!(places, [format!("{APP}:4"), format!("{APP}:6")]);
     assert!(message.contains("typescript-svelte-plugin"), "{message}");
 
     // What the caller has looked at stays, and is named again.

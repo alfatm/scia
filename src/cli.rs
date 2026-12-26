@@ -348,8 +348,7 @@ pub enum Command {
         /// A locator from an earlier answer, instead of SYMBOL
         #[arg(long, value_name = "JSON", value_parser = parse_locator, conflicts_with_all = ["file", "kind"])]
         locator: Option<SourceLocator>,
-        /// Go on although the name stands in files the server does not look into, after a look at the lines that
-        /// `still_mentioned` lists; they stay as they are
+        /// You have looked at what the server does not know; `apply` asks nothing
         #[arg(long)]
         mentions_checked: bool,
     },
@@ -373,6 +372,9 @@ pub enum Command {
     Apply {
         /// The `previewId` of a preview
         id: String,
+        /// You have looked at the lines under `still_mentioned`
+        #[arg(long)]
+        mentions_checked: bool,
         /// Tell which diagnostics the change added to and removed from the files it wrote; when --timeout is over, no further file is asked about
         #[arg(long)]
         diagnostics: bool,
