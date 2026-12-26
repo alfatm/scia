@@ -191,6 +191,11 @@ impl Unresolved {
             }
             session.warn("unresolved_uses", message);
         }
+        self.warn_of_unasked(session);
+    }
+
+    /// Tells of the places that the server was not asked about.
+    pub fn warn_of_unasked(&self, session: &mut Session) {
         if let Some(cut) = &self.cut {
             session.warn("uses_not_searched", cut.clone());
         } else if self.plain > 0 {

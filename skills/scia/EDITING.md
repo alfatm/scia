@@ -102,7 +102,8 @@ around them too. With `diffTruncated` the warning gives the command that shows a
 the edit changes nothing, and there is no preview.
 
 `apply` writes exactly the preview. It is refused (exit code 5) when a file changed since, or the language server was
-restarted: read the symbol again and make a new preview. Never force an old one by hand.
+restarted: read the symbol again and make a new preview. Never force an old one by hand. That of a rename is also refused
+with `still_mentioned`, when it leaves lines that you have to look at first: see "Rename".
 
 With `--diagnostics` the answer has what the change added (`new`) and removed (`gone`) in the files it wrote. Fix the
 `new` ones first; one on a line you edited is under both. An empty `new` is no build: these are the server's own checks,

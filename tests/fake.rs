@@ -1463,46 +1463,64 @@ fn a_project_the_server_could_not_load_is_not_an_empty_one() {
 #[test]
 #[cfg(unix)]
 fn a_toolchain_beside_that_of_rustc_is_told() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     let fake = used(1);
-    std::fs::create_dir(fake.path("bin")).unwrap();
-    let rustc = fake.path("bin/rustc");
-    let sysroot = "/toolchains/nightly-2026-12-05-x86_64-unknown-linux-gnu";
-    std::fs::write(&rustc, format!("#!/bin/sh\necho {sysroot}\n")).unwrap();
-    std::fs::set_permissions(&rustc, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let doctor = |toolchain: &str, options: &[&str]| {
-        let ran = Command::new(env!("CARGO_BIN_EXE_scia"))
-            .arg("doctor")
-            .args(options)
+    for directory in ["path", "cargo/bin", "september", "december"] {
+        std::fs::create_dir_all(fake.path(directory)).unwrap();
+    }
+    symlink(fake.path("december"), fake.path("linked")).unwrap();
+    let rustc = |file: &str, script: String| {
+        let file = fake.path(file);
+        std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let toolchains = fake.directory.path().canonicalize().unwrap();
+    let toolchains = toolchains.display();
+    rustc("path/rustc", format!("echo {toolchains}/december"));
+    // As the proxy of rustup does it.
+    let proxy = format!("echo {toolchains}/${{RUSTUP_TOOLCHAIN:-december}}");
+    rustc("cargo/bin/rustc", proxy);
+
+    let run = |toolchain: Option<&str>, arguments: &[&str]| {
+        let mut scia = Command::new(env!("CARGO_BIN_EXE_scia"));
+        scia.args(arguments)
             .current_dir(fake.path("workspace"))
             .env("XDG_CONFIG_HOME", fake.path("config"))
             .env("XDG_STATE_HOME", fake.path("state"))
+            .env("CARGO_HOME", fake.path("cargo"))
             .env(
                 "PATH",
-                format!("{}:/usr/bin:/bin", fake.path("bin").display()),
+                format!("{}:/usr/bin:/bin", fake.path("path").display()),
             )
-            .env("RUSTUP_TOOLCHAIN", toolchain)
-            .output();
+            .env_remove("RUSTUP_TOOLCHAIN")
+            .envs(toolchain.map(|name| ("RUSTUP_TOOLCHAIN", name)));
         Ran {
-            output: ran.unwrap(),
+            output: scia.output().unwrap(),
         }
-        .ok()["result"]
-            .take()
     };
-    let result = doctor("nightly-2026-09-26", &["--start"]);
-    assert_eq!(result["ready"], true);
-    let problem = &result["problems"][0];
-    assert_eq!(problem["code"], "toolchains_differ", "{result}");
-    let message = problem["message"].as_str().unwrap();
-    assert!(message.contains("nightly-2026-09-26") && message.contains("nightly-2026-12-05"));
+    let problems = |toolchain: Option<&str>, options: &[&str]| {
+        let result = run(toolchain, &[&["doctor"], options].concat()).ok()["result"].take();
+        // The environment is a part of the session, so `Drop` finds none of these.
+        run(
+            toolchain,
+            &["backend", "session", "stop", "--workspace", "."],
+        );
+        assert_eq!(result["ready"], true);
+        result["problems"].clone()
+    };
+    let told = problems(Some("september"), &["--start"]);
+    assert_eq!(told[0]["code"], "toolchains_differ", "{told}");
+    let message = told[0]["message"].as_str().unwrap();
+    assert!(message.contains("/september, and `rustc` in PATH is of"));
 
-    assert_eq!(
-        doctor("nightly-2026-12-05", &["--start"])["problems"],
-        json!([])
-    );
+    for same in [None, Some(""), Some("december"), Some("linked")] {
+        assert_eq!(problems(same, &["--start"]), json!([]), "{same:?}");
+    }
+    // No toolchain of that name: the server says itself that cargo fails.
+    assert_eq!(problems(Some("missing"), &["--start"]), json!([]));
     // Without the server nothing is run.
-    assert_eq!(doctor("nightly-2026-09-26", &[])["problems"], json!([]));
+    assert_eq!(problems(Some("september"), &[]), json!([]));
 }
 
 #[test]

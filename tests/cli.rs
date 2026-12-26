@@ -844,6 +844,20 @@ fn a_rename_that_leaves_lines_is_confirmed_at_the_apply() {
         ["src/crlf.rs:5  () => { count() * 2 };"]
     );
 
+    let compact = fixture.scia(&[&rename[..], &["--format", "compact"]].concat());
+    let last = compact
+        .stdout()
+        .trim_end()
+        .lines()
+        .last()
+        .unwrap()
+        .to_owned();
+    let (_, command) = last.split_once("write it with: scia ").unwrap();
+    let unused = command.split(' ').nth(1).unwrap();
+    assert_eq!(command, format!("apply {unused} --mentions-checked"));
+    assert!(unused.ends_with("-unchecked"));
+    fixture.scia(&["preview", "discard", unused]).ok();
+
     // Whoever comes back to the preview is asked too.
     let shown = fixture.scia(&["preview", "show", id(&preview)]).ok();
     assert_eq!(id(&shown), id(&preview));

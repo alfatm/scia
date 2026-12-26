@@ -102,4 +102,19 @@ mod tests {
         assert_eq!(numbers(Some(&definition)), [1, 5, 6]);
         assert_eq!(numbers(None), [1, 2, 5, 6]);
     }
+
+    #[test]
+    fn a_warning_tells_how_many_lines_it_leaves_out() {
+        let listed = |count: usize| {
+            let mut mentions = Mentions::default();
+            for number in 1..=count {
+                mentions.add_line("a.rs", number, "f()");
+            }
+            mentions.listed("f")
+        };
+        assert_eq!(listed(1), "\na.rs:1  f()");
+        assert!(listed(SHOWN).ends_with(&format!("\na.rs:{SHOWN}  f()")));
+        let all = listed(SHOWN + 2);
+        assert!(all.ends_with(&format!("\na.rs:{SHOWN}  f()\nand 2 more: `rg -w f`")));
+    }
 }

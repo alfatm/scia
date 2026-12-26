@@ -669,7 +669,7 @@ fn changes(text: &mut String, result: &Value, files: &[Value], short: bool) {
     if let Some(id) = id {
         let next = if id.ends_with(UNCHECKED) {
             format!(
-                "look at each line of still_mentioned above, then write it with: scia apply {id} --mentions-checked"
+                "look at each line that the rename listed under still_mentioned, then write it with: scia apply {id} --mentions-checked"
             )
         } else {
             format!("write it with: scia apply {id}")

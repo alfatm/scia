@@ -515,9 +515,6 @@ fn warn_of_mentions(
         target.symbol.name(),
         mentions.total
     );
-    if let Some(cut) = &unresolved.cut {
-        message.push_str(&format!(". That may not be all: {cut}"));
-    }
     let components = others.iter().any(|file| has_extension(file, &COMPONENTS));
     if components && has_extension(&target.file.file, &SCRIPTS) {
         message.push_str(
@@ -527,6 +524,7 @@ fn warn_of_mentions(
     message.push(':');
     message.push_str(&mentions.listed(target.symbol.name()));
     session.warn("still_mentioned", message);
+    unresolved.warn_of_unasked(session);
     Ok(true)
 }
 
