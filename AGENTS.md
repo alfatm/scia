@@ -4,6 +4,7 @@ SCIA — локальный Rust CLI для coding agents: меньше вызо
 
 ## Документация
 
+- [Где ошибаются агенты](docs/scia-agent-errors-todo.md) — список ошибок и лишних шагов, с которыми сейчас работаем.
 - [MVP](docs/scia-mvp-plan.md) — scope, порядок задач и acceptance; [ТЗ](docs/scia-spec.md) — требования и контракты.
 - [User stories](docs/scia-user-story.md) — мотивация. [Исследования](docs/) — только релевантные задаче части lspctl/Leta/Serena, не обязательное чтение целиком.
 

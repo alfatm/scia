@@ -1,0 +1,22 @@
+diff --git a/crates/ide-diagnostics/src/handlers/cannot_index_into.rs b/crates/ide-diagnostics/src/handlers/cannot_index_into.rs
+index 1e42313b4..d28897c2f 100644
+--- a/crates/ide-diagnostics/src/handlers/cannot_index_into.rs
++++ b/crates/ide-diagnostics/src/handlers/cannot_index_into.rs
+@@ -14,7 +14,7 @@ pub(crate) fn cannot_index_into(
+         ctx,
+         DiagnosticCode::RustcHardError("E0608"),
+         format!(
+-            "cannot index into a value of type `{}`",
++            "type `{}` cannot be indexed",
+             d.found.display(ctx.sema.db, ctx.display_target)
+         ),
+         d.expr.map(Into::into),
+@@ -34,7 +34,7 @@ mod tests {
+ fn f() {
+     let x = 1i32;
+     let _ = x[0];
+-          //^^^^ error: cannot index into a value of type `i32`
++          //^^^^ error: type `i32` cannot be indexed
+ }
+ "#,
+         );

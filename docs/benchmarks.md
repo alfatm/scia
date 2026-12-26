@@ -98,11 +98,35 @@ in the project's CLAUDE.md, against the same agent without scia. Measured on 202
 
 The list and the rename of 28 uses are tasks that scia was improved on.
 
+### Through MCP
+
+The same tasks with `scia mcp` in the settings that `scia setup` makes, and no other word about scia. "Before" is 1.1.2, "after"
+has shorter tools and instructions, which name the parameters as they are. Measured on 2026-12-26 with
+[agents.py](benchmarks/agents.py): Haiku 5.5 with 45 and 25 runs, Opus 5.5 with 15 and 15. Medians.
+
+| Task | Haiku before: right, input tokens | Haiku after | Opus before | Opus after |
+|---|---|---|---|---|
+| list all 147 uses of a method | 8 of 10, 346,000 | 3 of 5, 369,000 | 3 of 3, 64,000 | 3 of 3, 44,000 |
+| who calls a method, no file named | 10 of 10, 160,000 | 5 of 5, 199,000 | 3 of 3, 60,000 | 3 of 3, 61,000 |
+| which of eight methods are unused | 10 of 10, 202,000 | 5 of 5, 190,000 | 3 of 3, 86,000 | 3 of 3, 107,000 |
+| rename a method of a trait, no file named | 10 of 10, 218,000 | 5 of 5, 190,000 | 3 of 3, 119,000 | 3 of 3, 119,000 |
+| change a text, no work for scia | 5 of 5, 62,000 | 5 of 5, 62,000 | 3 of 3, 75,000 | 3 of 3, 74,000 |
+| all | 43 of 45 | 23 of 25 | 15 of 15 | 15 of 15 |
+| calls refused for a parameter that does not exist | 27 | 1 | 0 | 0 |
+
+- **The shorter texts save no tokens that these runs could show.** Claude Code loads the description of a tool only when it needs
+  it. What they changed is the refused calls.
+- **The runs are too few to call the two equal.** They would have shown a plain loss, not one of a few percent.
+- Every wrong list has the same cause: the agent finds a line by text, and takes it for a use that the server missed. All cases are in
+  [the list of agents' errors](scia-agent-errors-todo.md).
+- Opus ran with the texts just before a review corrected three sentences; Haiku "after" is the final text.
+- These figures do not compare with the table above: the client ran here without the user's settings and with fewer tools.
+
 ## Not measured
 
 | What | Why |
 |---|---|
-| agents that use scia through MCP | needs paid runs. `scia setup` connects this way, so it is the first to do |
+| agents without scia beside those with MCP | needs paid runs; the table of 2026-12-25 is of scia as a command |
 | other tools on the same tasks | needs paid runs |
 | times on an idle machine | the machine has not been idle |
 | memory of the TypeScript and Svelte servers | the benchmark is for Rust only |
@@ -111,6 +135,7 @@ The list and the rename of 28 uses are tasks that scia was improved on.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-26 | 1.1.2 and four later texts | agents through MCP, Haiku 5.5 and Opus 5.5, $5.77 | 195 in all | 9 to 72 | [mcp-agents](benchmarks/2026-12-26-mcp-agents.json) |
 | 2026-12-26 | 1.1.1, `d2b1b12` | memory of eight agents in three workspaces | 3 | 19 to 65 | [memory](benchmarks/2026-12-26-memory.json) |
 | 2026-12-26 | 1.1.1, `d2b1b12` | everything else that `examples/measure.rs` measures | 3 | 17 to 45 | [full](benchmarks/2026-12-26-full.json) |
 | 2026-12-25 | 0.0.1, several commits | agents with scia and without, and with lspctl and Serena | [in performance.md](performance.md#agents-with-scia-lspctl-and-serena) | 20 to 350 | [agent-comparison.json](agent-comparison.json) |
@@ -125,4 +150,6 @@ cargo build --release --locked
 cargo run --release --locked --example measure -- memory REPOSITORY SYMBOL [REPOSITORY SYMBOL]… > memory.json
 # the rest: a release build of lspctl at the commit Cargo.toml pins, and a clone of lspctl at 931b30c
 cargo run --release --locked --example measure -- --lspctl PATH --clone REPOSITORY > full.json
+# agents, paid for: the tasks and the judge are in the script
+docs/benchmarks/agents.py --help
 ```

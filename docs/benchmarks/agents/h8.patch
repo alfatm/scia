@@ -1,0 +1,186 @@
+diff --git a/crates/hir/src/lib.rs b/crates/hir/src/lib.rs
+index c12bf2442..894bfd7b7 100644
+--- a/crates/hir/src/lib.rs
++++ b/crates/hir/src/lib.rs
+@@ -6272,17 +6272,17 @@ impl<'db> HasCrate for AnonConst<'db> {
+ }
+ 
+ pub trait HasContainer {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer;
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer;
+ }
+ 
+ impl HasContainer for ExternCrateDecl {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         container_id_to_hir(self.id.lookup(db).container.into())
+     }
+ }
+ 
+ impl HasContainer for Module {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         // FIXME: handle block expressions as modules (their parent is in a different DefMap)
+         let def_map = self.id.def_map(db);
+         match def_map[self.id].parent {
+@@ -6293,7 +6293,7 @@ impl HasContainer for Module {
+ }
+ 
+ impl HasContainer for Function {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         match self.id {
+             AnyFunctionId::FunctionId(id) => container_id_to_hir(id.lookup(db).container),
+             AnyFunctionId::BuiltinDeriveImplMethod { impl_, .. } => {
+@@ -6304,49 +6304,49 @@ impl HasContainer for Function {
+ }
+ 
+ impl HasContainer for Struct {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         ItemContainer::Module(Module { id: self.id.lookup(db).container })
+     }
+ }
+ 
+ impl HasContainer for Union {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         ItemContainer::Module(Module { id: self.id.lookup(db).container })
+     }
+ }
+ 
+ impl HasContainer for Enum {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         ItemContainer::Module(Module { id: self.id.lookup(db).container })
+     }
+ }
+ 
+ impl HasContainer for TypeAlias {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         container_id_to_hir(self.id.lookup(db).container)
+     }
+ }
+ 
+ impl HasContainer for Const {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         container_id_to_hir(self.id.lookup(db).container)
+     }
+ }
+ 
+ impl HasContainer for Static {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         container_id_to_hir(self.id.lookup(db).container)
+     }
+ }
+ 
+ impl HasContainer for Trait {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         ItemContainer::Module(Module { id: self.id.lookup(db).container })
+     }
+ }
+ 
+ impl HasContainer for ExternBlock {
+-    fn container(&self, db: &dyn HirDatabase) -> ItemContainer {
++    fn item_container(&self, db: &dyn HirDatabase) -> ItemContainer {
+         ItemContainer::Module(Module { id: self.id.lookup(db).container })
+     }
+ }
+diff --git a/crates/ide-completion/src/completions/dot.rs b/crates/ide-completion/src/completions/dot.rs
+index fb6a747a6..2903470fd 100644
+--- a/crates/ide-completion/src/completions/dot.rs
++++ b/crates/ide-completion/src/completions/dot.rs
+@@ -277,7 +277,7 @@ fn complete_methods(
+         fn on_trait_method(&mut self, func: hir::Function) -> ControlFlow<()> {
+             // This needs to come before the `seen_methods` test, so that if we see the same method twice,
+             // once as inherent and once not, we will include it.
+-            if let ItemContainer::Trait(trait_) = func.container(self.ctx.db)
++            if let ItemContainer::Trait(trait_) = func.item_container(self.ctx.db)
+                 && (self.ctx.exclude_traits.contains(&trait_)
+                     || trait_.complete(self.ctx.db) == Complete::IgnoreMethods)
+             {
+diff --git a/crates/ide-completion/src/completions/record.rs b/crates/ide-completion/src/completions/record.rs
+index 598e6763c..cccd751a2 100644
+--- a/crates/ide-completion/src/completions/record.rs
++++ b/crates/ide-completion/src/completions/record.rs
+@@ -101,7 +101,7 @@ pub(crate) fn add_default_update(
+         .is_some_and(|(default_trait, ty)| ty.original.impls_trait(ctx.db, default_trait, &[]));
+     let in_own_default_impl =
+         ty.zip(ctx.containing_function).is_some_and(|(ty, f)| ty.original == f.ret_type(ctx.db)
+-            && matches!(f.container(ctx.db), ItemContainer::Impl(impl_) if impl_.trait_(ctx.db) == default_trait));
++            && matches!(f.item_container(ctx.db), ItemContainer::Impl(impl_) if impl_.trait_(ctx.db) == default_trait));
+     let ends_of_record_list =
+         next_non_trivia_token(ctx.token.clone()).is_none_or(|it| it.kind() == T!['}']);
+ 
+diff --git a/crates/ide-db/src/defs.rs b/crates/ide-db/src/defs.rs
+index c1fd002b3..1b40b753c 100644
+--- a/crates/ide-db/src/defs.rs
++++ b/crates/ide-db/src/defs.rs
+@@ -118,18 +118,18 @@ impl<'db> Definition<'db> {
+             Definition::Module(it) => it.parent(db).map(Definition::Module),
+             Definition::Crate(_) => None,
+             Definition::Field(it) => Some(it.parent_def(db).into()),
+-            Definition::Function(it) => container_to_definition(it.container(db)),
++            Definition::Function(it) => container_to_definition(it.item_container(db)),
+             Definition::Adt(it) => Some(it.module(db).into()),
+-            Definition::Const(it) => container_to_definition(it.container(db)),
+-            Definition::Static(it) => container_to_definition(it.container(db)),
+-            Definition::Trait(it) => container_to_definition(it.container(db)),
+-            Definition::TypeAlias(it) => container_to_definition(it.container(db)),
++            Definition::Const(it) => container_to_definition(it.item_container(db)),
++            Definition::Static(it) => container_to_definition(it.item_container(db)),
++            Definition::Trait(it) => container_to_definition(it.item_container(db)),
++            Definition::TypeAlias(it) => container_to_definition(it.item_container(db)),
+             Definition::EnumVariant(it) => Some(Adt::Enum(it.parent_enum(db)).into()),
+             Definition::SelfType(it) => Some(it.module(db).into()),
+             Definition::Local(it) => it.parent(db).try_into().ok(),
+             Definition::GenericParam(it) => Some(it.parent().into()),
+             Definition::Label(it) => it.parent(db).try_into().ok(),
+-            Definition::ExternCrateDecl(it) => container_to_definition(it.container(db)),
++            Definition::ExternCrateDecl(it) => container_to_definition(it.item_container(db)),
+             Definition::DeriveHelper(it) => Some(it.derive().module(db).into()),
+             Definition::InlineAsmOperand(it) => it.parent(db).try_into().ok(),
+             Definition::BuiltinAttr(_)
+diff --git a/crates/ide-db/src/search.rs b/crates/ide-db/src/search.rs
+index c2cc9d717..512888b21 100644
+--- a/crates/ide-db/src/search.rs
++++ b/crates/ide-db/src/search.rs
+@@ -617,7 +617,7 @@ impl<'a, 'db> FindUsages<'a, 'db> {
+             if function.has_self_param(self.sema.db) {
+                 return None;
+             }
+-            match function.container(self.sema.db) {
++            match function.item_container(self.sema.db) {
+                 // Only freestanding `impl`s qualify; methods from trait
+                 // can be called from within subtraits and bounds.
+                 ItemContainer::Impl(impl_) => {
+diff --git a/crates/ide/src/navigation_target.rs b/crates/ide/src/navigation_target.rs
+index c3d620a35..cae7c9728 100644
+--- a/crates/ide/src/navigation_target.rs
++++ b/crates/ide/src/navigation_target.rs
+@@ -360,7 +360,7 @@ pub(crate) trait ToNavFromAst: Sized {
+ }
+ 
+ fn container_name(db: &RootDatabase, t: impl HasContainer) -> Option<Symbol> {
+-    match t.container(db) {
++    match t.item_container(db) {
+         hir::ItemContainer::Trait(it) => Some(it.name(db).symbol().clone()),
+         // FIXME: Handle owners of blocks correctly here
+         hir::ItemContainer::Module(it) => it.name(db).map(|name| name.symbol().clone()),
+diff --git a/crates/ide/src/rename.rs b/crates/ide/src/rename.rs
+index 4a2cc5f55..2c16b7e53 100644
+--- a/crates/ide/src/rename.rs
++++ b/crates/ide/src/rename.rs
+@@ -674,7 +674,7 @@ fn transform_method_call_into_assoc_fn(
+                 continue;
+             };
+ 
+-            let fn_container_path = match f.container(sema.db) {
++            let fn_container_path = match f.item_container(sema.db) {
+                 hir::ItemContainer::Trait(trait_) => {
+                     // FIXME: We always put it as `Trait::function`. Is it better to use `Type::function` (but
+                     // that could conflict with an inherent method)? Or maybe `<Type as Trait>::function`?
