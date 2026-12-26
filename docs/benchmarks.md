@@ -203,6 +203,33 @@ has shorter tools and instructions, which name the parameters as they are. Measu
 - Opus ran with the texts just before a review corrected three sentences; Haiku "after" is the final text.
 - These figures do not compare with the table above: the client ran here without the user's settings and with fewer tools.
 
+### Long lists in pages
+
+A list of uses came whole, up to the size limit; now it comes in pages of 100, and the first page tells which files the rest is in.
+Haiku 5.5 through MCP on 2026-12-26 and 27, right answers and the median of input tokens. The two tasks in bold were written for this,
+about a method with 293 uses; the lists of the others fit one page, or nearly.
+
+| Task | Runs each | Before | In pages |
+|---|---|---|---|
+| **which of 293 uses pass a fixed edition** | 12 | 12, 454,000 | 12, 347,000 |
+| **which functions of one crate call it** | 12 | 12, 306,000 | 12, 252,000 |
+| list all 147 uses of a method | 12 | 10, 193,000 | 10, 101,000 |
+| which of eight methods are unused | 28 | 27, 155,000 | 28, 223,000 |
+| who calls a method, no file named | 12 | 11, 114,000 | 12, 139,000 |
+| list 41 uses in helix | 28 | 27, 321,000 | 28, 308,000 |
+| uses of a getter in Svelte | 12 | 12, 172,000 | 12, 157,000 |
+| change a text, no work for scia | 12 | 12, 61,000 | 12, 62,000 |
+| all | 128 | 123 | 126 |
+
+- **On the long lists 23 % fewer input tokens and 20 % less money** (95 % intervals: 1 to 39 and 7 to 31), with every answer right in
+  both. On the other tasks no difference shows: 9 % fewer tokens, between 21 fewer and 6 more.
+- **No agent asked for a second page.** They took the overview by file and then `in`, or `count`. So what helps is a short first page
+  that says where the rest is; `offset` is there so that nothing is out of reach, and no run has tried it.
+- One task went the other way: the eight unused methods cost 33 % more tokens (8 to 62) and 14 % more money (0 to 30). What scia
+  answered there is the same in both; the agents searched the text more often. Of eight tasks one may do so by chance, and the
+  instruction may also have made them more careful.
+- A shorter instruction on pages did no better: 31 of 32 right against 32 of 32, and no fewer tokens where the lists are short. It was dropped.
+
 ## Not measured
 
 | What | Why |
@@ -216,6 +243,7 @@ has shorter tools and instructions, which name the parameters as they are. Measu
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-27 | after 1.1.2, `69d150d` and `04a4ea5` | long lists in pages, before and after, through MCP, Haiku 5.5, $3.93 | 312 in all | 12 to 591 | [pages](benchmarks/2026-12-27-pages.json) |
 | 2026-12-26 | after 1.1.2, `8a28c7c` | six new tasks in three projects, without scia and through MCP, Haiku 5.5, $1.42 | 144 in all | 14 to 589 | [unseen](benchmarks/2026-12-26-unseen.json) |
 | 2026-12-26 | after 1.1.2: a preview of a rename at once | agents without scia and through MCP, Haiku 5.5, $2.45 | 101 in all | 18 to 312 | [haiku-with-and-without](benchmarks/2026-12-26-haiku-with-and-without.json) |
 | 2026-12-26 | after 1.1.2: what the other places are | agents through MCP, Haiku 5.5, $1.57 | 175 in all | 11 to 252 | [haiku-errors](benchmarks/2026-12-26-haiku-errors.json) |
