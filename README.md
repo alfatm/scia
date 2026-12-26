@@ -9,10 +9,15 @@ tested, on Linux x86_64; what else was tried is in [docs/compatibility.md](https
 
 ## Install
 
-| System | How |
-|---|---|
-| Ubuntu 24.04 or newer, Arch, anything with glibc 2.39 or newer | take the archive and `SHA256SUMS` from the [releases](https://github.com/alfatm/scia/releases), then the commands below |
-| any other, with Rust 1.89 or newer | `cargo install scia --locked` |
+| With | Command | What you get |
+|---|---|---|
+| [mise](https://mise.jdx.dev) | `mise use --global github:alfatm/scia` | the built binary, for Linux x86_64 with glibc 2.39 or newer: Ubuntu 24.04, Arch |
+| mise and Rust 1.89 or newer | `mise use --global cargo:scia` | built here, for any other Linux |
+| Rust alone | `cargo install scia --locked` | the same |
+| neither | the archive and `SHA256SUMS` from the [releases](https://github.com/alfatm/scia/releases), then the commands below | the built binary |
+
+Over an older version, stop its background servers first (`scia backend session list`, then `… stop`): the new one refuses
+to talk to them. They also end by themselves when idle.
 
 ```console
 $ sha256sum --check SHA256SUMS
@@ -20,9 +25,6 @@ $ tar --extract --gzip --file scia-*.tar.gz
 $ install -D scia-*/scia ~/.local/bin/scia    # any directory in PATH
 $ scia doctor                                 # what is missing, such as the language server: see Setup
 ```
-
-Stop the background servers of an older version with that version first (`scia backend session list`, then `… stop`): a
-new one refuses to talk to them. They also end by themselves when idle.
 
 ## Use
 

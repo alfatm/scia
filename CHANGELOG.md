@@ -10,8 +10,8 @@ The first release. `0.0.1` on crates.io only held the name.
 - `replace`, `insert`, `rename`, `delete`, `actions` and `act`, each a preview first, which `apply` writes exactly;
 - a skill for Claude Code and OpenCode: `scia skill install`.
 
-An ambiguous name, a file that changed since it was read, or a use the server does not know ends in a refusal, not in a
-guess.
+An edit is refused, not guessed, when its target is ambiguous, when a file changed since it was read, and when a rename or
+a deletion would leave a line behind that the server does not know.
 
 **What it was tried with.** Rust, TypeScript and Svelte, on Linux x86_64. The archive runs on Ubuntu 24.04 and Arch, and on
 what has glibc 2.39 or newer; elsewhere build it with `cargo install scia --locked`. macOS and Windows are not tried.

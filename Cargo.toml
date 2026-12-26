@@ -15,7 +15,7 @@ exclude = ["/.github", "/AGENTS.md", "/docs/scia-*", "/justfile", "/scripts"]
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 hex = "0.4"
 # The commit is what is built here. crates.io takes the version alone; `just publish` proves that it is that commit.
-lspctl = { package = "scia-lspctl", version = "=0.2.0", git = "https://github.com/alfatm/lspctl", rev = "2e61e12fc8af3e368c66b22b6dc3371695053a1d" }
+lspctl = { package = "scia-lspctl", version = "=0.2.0", git = "https://github.com/alfatm/lspctl", rev = "3858ca605647e88b5b9c43e659fa7e03477f3853" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

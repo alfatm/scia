@@ -32,11 +32,12 @@ test-languages:
 msrv:
     cargo +$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml) check --locked --target-dir target/msrv
 
-# the archive for GitHub, into dist/
+# the archive for GitHub, into dist/, with the commit it is of
 package:
     rm -rf dist
     cargo fetch --locked
     scripts/release.sh dist
+    git describe --always --dirty --abbrev=40 --exclude '*' > dist/COMMIT
 
 # the packed binary alone, on a clean Ubuntu and a clean Arch; needs docker
 smoke: package
