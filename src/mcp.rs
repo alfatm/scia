@@ -267,6 +267,7 @@ fn parameters(command: &str, argument: &clap::Arg) -> Vec<Parameter> {
             format!("[default: {}]", default_bytes(Format::Compact, command))
         }
         "limit" => "Items on a page".to_owned(),
+        "all" if command != "diagnostics" => "Everything at once, not in pages".to_owned(),
         "offset" => "For the next page, exactly as the answer gave it".to_owned(),
         // What follows is about `--timeout`, which `apply` does not have here.
         "diagnostics" => {
@@ -603,7 +604,7 @@ mod tests {
             listed.to_string().len()
         });
         let size: usize = listed.sum();
-        assert!(size < 17_500, "{size} bytes");
+        assert!(size < 17_900, "{size} bytes");
     }
 
     /// An agent often calls a tool by what the instructions say, before it has seen the parameters.

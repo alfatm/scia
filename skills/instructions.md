@@ -22,7 +22,8 @@ scia apply prv_…                                               # writes the pr
   `scia doctor --start --format compact` and do what it says.
 - A long list comes in pages. `NOT COMPLETE` on the first line: you have only a part. Before you count, conclude or change
   every use, run the command that line names with the `--offset` it gives, page after page until it says `the last page`.
-  When only one place matters, `--in PATH`; when only the number, `--count`.
+  When only one place matters, `--in PATH`; when only the number, `--count`. `--all` gives the whole list at once: only when
+  you need every line and can use hundreds of them.
 - The first lines, those with `!`, show what a list or count lacks, such as the lines where the server does not know what the
   name is: inactive `cfg` and features, macro bodies, `quote!`, doctests. Read each: it may be a use.
 - `checked:` under the count: the server was asked about every other place that looks like a use, and each is another symbol.

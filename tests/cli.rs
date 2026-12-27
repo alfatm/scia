@@ -1354,6 +1354,12 @@ fn the_pages_of_a_long_answer_add_up_to_all_of_it() {
     assert_eq!(parts.len(), 2);
     assert_eq!(json!(joined(&parts)), whole["items"]);
 
+    // Who can use a long answer gets it in one step, and from an offset on all the rest.
+    let all = fixture.scia(&[&refs[..], &["--all", "--limit", "5"]].concat());
+    assert_eq!(all.ok()["result"], whole);
+    let rest = fixture.scia(&[&refs[..], &["--all", "--offset", "5"]].concat());
+    assert_eq!(rest.ok()["result"]["items"].as_array().unwrap().len(), 158);
+
     // The first page tells where the rest is, and one place can be asked for alone.
     let first = fixture.scia(&refs).ok()["result"].take();
     let left =
@@ -1422,6 +1428,8 @@ fn the_pages_of_a_long_answer_add_up_to_all_of_it() {
     let whole = fixture.scia(&read).ok();
     assert_eq!(whole["result"]["page"]["next"], Value::Null);
     let whole = whole["result"]["source"].clone();
+    let all = [&read[..], &["--all"]].concat();
+    assert_eq!(fixture.scia(&all).ok()["result"]["source"], whole);
     assert_eq!(whole.as_str().unwrap().lines().count(), 202);
     let small = [&read[..], &["--max-output-bytes", "1024"]].concat();
     let parts = pages(&fixture, &small, "source");
@@ -1446,6 +1454,18 @@ fn the_pages_of_a_long_answer_add_up_to_all_of_it() {
         }
         assert_eq!(paths, expected);
     }
+    let all = fixture.scia(&["find", "use_0", "--all"]).ok();
+    assert_eq!(all["result"]["items"].as_array().unwrap().len(), 101);
+    let two = [
+        "find",
+        "use_0",
+        "--all",
+        "--workspace",
+        ".",
+        "--workspace",
+        "src/..",
+    ];
+    assert_eq!(fixture.scia(&two).exit(), 0);
     // The method is no function, so there is no page behind the last function.
     let functions = ["find", "use_0", "--kind", "function", "--limit", "100"];
     let functions = fixture.scia(&functions).ok();

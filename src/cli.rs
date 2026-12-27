@@ -70,7 +70,13 @@ impl Cli {
     }
 
     pub fn max_bytes(&self) -> usize {
-        let default = default_bytes(self.options.format, self.command.name());
+        // JSON has room for whole lists anyway.
+        let format = if self.command.wants_all() {
+            Format::Json
+        } else {
+            self.options.format
+        };
+        let default = default_bytes(format, self.command.name());
         self.options.max_output_bytes.unwrap_or(default)
     }
 }
@@ -118,14 +124,14 @@ pub struct PageArgs {
     /// Where the next page begins, as the answer before gave it, such as 100/315-3fa9c1
     #[arg(long, value_name = "OFFSET")]
     pub offset: Option<Offset>,
+    /// Everything at once instead of pages, whatever --limit says; the output may then be 1048576 bytes long
+    #[arg(long)]
+    pub all: bool,
 }
 
 impl PageArgs {
     pub fn page(self) -> Page {
-        Page {
-            offset: self.offset.unwrap_or_default(),
-            limit: usize::from(self.limit),
-        }
+        Page::asked(self.offset, self.limit, self.all)
     }
 }
 
@@ -227,6 +233,9 @@ pub enum Command {
         /// Where the next symbols begin, as the answer before gave it
         #[arg(long, value_name = "OFFSET")]
         offset: Option<Offset>,
+        /// Everything at once instead of the best, whatever --limit says; the output may then be 1048576 bytes long
+        #[arg(long)]
+        all: bool,
     },
     /// List the symbols of one file
     Outline {
@@ -249,6 +258,9 @@ pub enum Command {
         /// Lines to skip, as the answer before gave it when it was too long
         #[arg(long, value_name = "OFFSET")]
         offset: Option<Offset>,
+        /// The whole definition at once, up to 1048576 bytes
+        #[arg(long)]
+        all: bool,
     },
     /// List the uses of a symbol that the language server knows
     #[command(group = one_place())]
@@ -579,6 +591,16 @@ impl Client {
 }
 
 impl Command {
+    fn wants_all(&self) -> bool {
+        match self {
+            Self::Find { all, .. } | Self::Read { all, .. } => *all,
+            Self::Outline { page, .. } | Self::Refs { page, .. } | Self::Calls { page, .. } => {
+                page.all
+            }
+            _ => false,
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::Find { .. } => "find",
@@ -891,6 +913,22 @@ mod tests {
         // After `--` it is the pattern, not the option.
         let pattern = ["scia", "find", "--workspace=a", "--", "--workspace"];
         assert!(matches!(parsed(&pattern), Parsed::Run(_)));
+    }
+
+    #[test]
+    fn who_wants_all_gets_it_without_a_smaller_limit_of_its_own() {
+        let largest = |words: &[&str]| match parsed(words) {
+            Parsed::Run(cli) => cli.max_bytes(),
+            Parsed::Exit(refused) => panic!("{}", refused.text),
+        };
+        for command in ["find", "outline", "read", "refs", "calls"] {
+            let words = ["scia", command, "x", "--format", "compact"];
+            assert!(largest(&words) < 32 * 1024, "{command}");
+            let all = [&words[..], &["--all"]].concat();
+            assert_eq!(largest(&all), 1024 * 1024, "{command}");
+            let limited = [&all[..], &["--max-output-bytes", "2000"]].concat();
+            assert_eq!(largest(&limited), 2000, "{command}");
+        }
     }
 
     #[test]

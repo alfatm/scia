@@ -11,7 +11,8 @@ text, and an ordinary edit for a few characters.
   `count: true` only how many per file. `calls` with `symbol`: who calls it.
 - A long list comes in pages. `NOT COMPLETE` on the first line: you have only a part. Before you count, conclude or change
   every use, make the call that line names, with the `offset` it gives, page after page until it says `the last page`. No
-  step more when `count` or `in` answers the question.
+  step more when `count` or `in` answers the question. `all: true` gives the whole list at once: only when you need every
+  line and can use hundreds of them.
 - `rename` with `symbol, new_name`, and `replace`, `insert`, `delete` and `act` only preview. `apply` with `id`, which is the
   `previewId` of the preview, writes exactly that. When a rename lists lines under `still_mentioned`, it leaves them as they
   are: look at each, then `apply` with `mentions_checked: true`, and change the uses among them by hand.

@@ -84,6 +84,9 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word. F
 - The next page is the same command with the `--offset` that the answer names, in JSON `page.next`. `100/315-3fa9c1` means: go
   on after 100 of 315, and the end stands for which 315. When the list has changed, the page is refused with `list_changed`:
   begin again without it. The warnings and `checked:` stand only on the first page.
+- `--all` gives everything at once, for `refs`, `calls`, `outline`, `find` and `read`, or with `--offset` all that is left. Take
+  it when you need every line and can use hundreds of them. It lifts the limit of the output to 1048576 bytes too, but not the
+  limits of the server, such as 1000 uses: `NOT COMPLETE` then still says so.
 - `--max-output-bytes N` cuts an answer to N bytes: at least 1024, by default 16384 for compact, 24576 for a list there, and
   1048576 for JSON. A cut answer says `truncated`, and `--offset` goes on from there, in `read` too, where it counts lines.
 - `refs` gives the line of each use in the compact form, and in JSON only with `--include-source`.

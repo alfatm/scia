@@ -95,6 +95,14 @@ impl Page {
         }
     }
 
+    /// `all` takes everything from the offset on.
+    pub fn asked(offset: Option<Offset>, limit: u16, all: bool) -> Self {
+        Self {
+            offset: offset.unwrap_or_default(),
+            limit: if all { usize::MAX } else { usize::from(limit) },
+        }
+    }
+
     pub fn is_first(self) -> bool {
         self.offset.skipped == 0
     }
@@ -117,7 +125,10 @@ impl Page {
     /// Where the longest page that can be given ends.
     fn furthest(self) -> usize {
         let tail = if self.limit >= PAGE { TAIL } else { 0 };
-        self.offset.skipped + self.limit + tail
+        self.offset
+            .skipped
+            .saturating_add(self.limit)
+            .saturating_add(tail)
     }
 
     /// Refuses a page of a list that does not begin any more with the items the page before knew of. New ones behind them
@@ -142,7 +153,11 @@ impl Page {
             return Err(Failure::new("offset_past_end", Exit::Input, message));
         }
         let whole = !more && count <= self.furthest();
-        let end = if whole { count } else { skipped + self.limit };
+        let end = if whole {
+            count
+        } else {
+            skipped.saturating_add(self.limit)
+        };
         Ok(skipped..end.min(count))
     }
 
@@ -209,6 +224,12 @@ mod tests {
                 offset = told["next"].as_str().unwrap_or_default().to_owned();
             }
             assert_eq!(end, count);
+        }
+        // All of it, and all from there on.
+        for skipped in ["0", "100"] {
+            let page = page(skipped, usize::MAX);
+            assert_eq!(page.range(1000, false).unwrap(), page.skipped()..1000);
+            assert_eq!(page.range(1000, true).unwrap(), page.skipped()..1000);
         }
         // Who asks for few gets no more.
         assert_eq!(page("0", 2).range(3, false).unwrap(), 0..2);

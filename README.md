@@ -103,7 +103,8 @@ what a command cost.
 
 A long list comes in pages of 100. The first line of the compact form then says `NOT COMPLETE` and names the `--offset` of
 the next page, and `refs` tells which files the other uses are in. If the list has changed since, the next page is refused
-instead of leaving a use out.
+instead of leaving a use out. `--all` gives everything at once instead, for `refs`, `calls`, `outline`, `find` and `read`: for a
+model that can use hundreds of lines, or for a script.
 
 FILE is taken from the current directory or from the root of the project, as answers name it. One that fits a different file
 in each is refused (`ambiguous_file`): begin it with `./` for the current directory, or write the whole path.

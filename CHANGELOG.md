@@ -6,6 +6,7 @@
   `calls` gave 50 before, and `outline` everything. The first line says `NOT COMPLETE` and names the `--offset` of the next
   page, for `find` and a long `read` too. A page of a list that has changed is refused (`list_changed`). In JSON `page`
   tells which part the answer has, and `page.next` is the next offset.
+- `--all` gives everything at once instead of pages, for `refs`, `calls`, `outline`, `find` and `read`; in MCP `all: true`.
 - `refs` tells which files the uses on the next pages are in, and `--in PATH` gives those of one file or directory.
 - `outline` shows a Rust `mod tests` as one line with how much is in it; `--tests` lists that too.
 - **Far fewer false alarms about Svelte components and large TypeScript projects.** `refs` and `calls` sent the agent to

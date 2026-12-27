@@ -57,8 +57,14 @@ pub fn run(cli: &Cli) -> Report {
             max_bytes = usize::MAX;
             mcp::install(options, *target, *user, &mut workspace)
         }
-        Command::Find { pattern, limit, .. } if options.workspace.len() > 1 => {
-            parse_selector(pattern).and_then(|_| workspaces::find(cli, usize::from(*limit)))
+        Command::Find {
+            pattern,
+            limit,
+            all,
+            ..
+        } if options.workspace.len() > 1 => {
+            let page = Page::asked(None, *limit, *all);
+            parse_selector(pattern).and_then(|_| workspaces::find(cli, page.limit))
         }
         _ => in_one_workspace(cli, &mut workspace),
     };
@@ -117,6 +123,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             kind,
             limit,
             offset,
+            all,
         } => {
             parse_selector(pattern)?;
             let scope = scope
@@ -127,10 +134,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
                 pattern,
                 scope,
                 kind: *kind,
-                page: Page {
-                    offset: offset.unwrap_or_default(),
-                    limit: usize::from(*limit),
-                },
+                page: Page::asked(*offset, *limit, *all),
             };
             find.run(session, file.as_deref())
         }
@@ -140,7 +144,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             tests,
             page,
         } => outline(session, file, *depth, *tests, page.page()),
-        Command::Read { target, offset } => read(session, target, offset.unwrap_or_default()),
+        Command::Read { target, offset, .. } => read(session, target, offset.unwrap_or_default()),
         Command::Refs {
             target,
             page,
