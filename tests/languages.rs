@@ -573,6 +573,57 @@ fn a_member_is_not_looked_for_where_its_class_is_not_named() {
     assert_eq!(found["result"]["target"]["file"], SERVICE, "{found}");
 }
 
+/// The server calls the namespace itself `Outer.Inner`.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_name_with_a_dot_is_a_path_or_the_name_of_a_namespace() {
+    let file = "packages/api/src/names.ts";
+    for version in [TypeScript::Six { plugin: false }, TypeScript::Seven] {
+        let fixture = Fixture::new(version);
+        fixture.write(
+            file,
+            "export namespace Outer.Inner {\n  export function made() {}\n}\n",
+        );
+        // Text that seems to define the name keeps the search away from the files that do not.
+        fixture.write(
+            "packages/api/src/box.ts",
+            "export class InnerBox {}\nexport class Inner {}\n",
+        );
+        for place in [&[][..], &["--file", file]] {
+            for (names, path, line) in [
+                (&["Outer.Inner", "Outer/Inner"][..], "Outer.Inner", 1),
+                (
+                    &["Outer.Inner/made", "Outer.Inner.made"],
+                    "Outer.Inner/made",
+                    2,
+                ),
+            ] {
+                for name in names {
+                    let read = fixture.scia(&[&["read", name], place].concat());
+                    assert_eq!(read["result"]["path"], path, "{name} {read}");
+                    let found = fixture.places(&[&["find", name], place].concat());
+                    assert_eq!(found, [format!("{file}:{line}")], "{name}");
+                }
+            }
+        }
+        let own = fixture.scia(&["read", "Inner"]);
+        assert_eq!(own["result"]["path"], "Inner", "{own}");
+
+        let by_slash = fixture.places(&["refs", "UserService/create"]);
+        assert_eq!(fixture.places(&["refs", "UserService.create"]), by_slash);
+        assert!(!by_slash.is_empty());
+
+        // Two symbols have this name now.
+        fixture.write(
+            file,
+            "export namespace Outer {\n  export function Inner() {}\n}\nexport namespace Outer.Inner {\n  export const made = 1;\n}\n",
+        );
+        let both = fixture.run(&["read", "Outer.Inner"]);
+        let both: Value = serde_json::from_slice(&both.stdout).unwrap();
+        assert_eq!(both["error"]["code"], "ambiguous_symbol", "{both}");
+    }
+}
+
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]
 fn a_name_defined_in_two_projects_is_found_in_both() {

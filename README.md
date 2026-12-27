@@ -97,9 +97,9 @@ $ scia refs UserService/create --format compact
 | `calls SYMBOL [--outgoing] [--depth N] [--limit N]` | who calls a function, or what it calls, up to 10 calls away |
 | `inspect SYMBOL [--source] [--refs N [--group-by symbol]] [--diagnostics]` | all of it in one answer, each part with its own status |
 
-SYMBOL is `name`, `Type/method`, or `/name` for the top level of a file, narrowed by `--file` and `--kind`; or
-`--locator JSON` from an earlier answer. `refs`, `calls`, `hover` and the four that give places also take
-`--file FILE --position LINE:COLUMN`. Lines and columns start at 1, and a column counts characters. `--timings` adds
+SYMBOL is `name`, `Type/method`, also as `Type::method` or `Type.method`, or `/name` for the top level of a file, narrowed
+by `--file` and `--kind`; or `--locator JSON` from an earlier answer. `refs`, `calls`, `hover` and the four that give places
+also take `--file FILE --position LINE:COLUMN`. Lines and columns start at 1, and a column counts characters. `--timings` adds
 what a command cost.
 
 A long list comes in pages of 100. The first line of the compact form then says `NOT COMPLETE` and names the `--offset` of

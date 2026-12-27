@@ -18,7 +18,7 @@ use crate::projects::{
 use crate::rust_text;
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
-    from_workspace_symbols, impl_of_trait, resolve,
+    from_workspace_symbols, impl_of_trait, last_part, resolve,
 };
 use crate::text::{LspRange, PositionEncoding};
 
@@ -302,7 +302,7 @@ impl Asked<'_> {
         let encoding = PositionEncoding::Utf8;
         let wanted = file.symbols.iter().filter(|symbol| {
             let fits = if self.exact {
-                bare(symbol.name()) == bare(self.name)
+                bare(last_part(symbol.name())) == bare(self.name)
             } else {
                 symbol.name().to_lowercase().contains(&name)
             };
@@ -526,7 +526,7 @@ fn files_naming(
 ) -> BTreeSet<String> {
     let named = candidates
         .into_iter()
-        .filter(|(_, candidate)| bare(&candidate.name) == bare(selector.name()));
+        .filter(|(_, candidate)| bare(last_part(&candidate.name)) == bare(selector.name()));
     let files: BTreeSet<String> = named.map(|(file, _)| file).collect();
     let files = files.into_iter();
     files

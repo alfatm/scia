@@ -288,7 +288,7 @@ pub fn may_define(text: &str, name: &str, exact: bool) -> bool {
             .trim_end_matches(in_word)
             .len()..];
         let word = word.trim_end_matches('*').trim_end();
-        if DEFINING.contains(&word) || head.ends_with("$:") {
+        if DEFINING.contains(&word) || head.ends_with("$:") || is_in_namespace(head) {
             return true;
         }
         let first_in_line = before[head.len()..].contains('\n') || head.is_empty();
@@ -300,6 +300,14 @@ pub fn may_define(text: &str, name: &str, exact: bool) -> bool {
         let listed = next.starts_with([',', '}']);
         begins && (goes_on || first_in_line && last_in_line) && (!listed || declares(head))
     })
+}
+
+/// Whether the name after `head` is one of `namespace Outer.Inner`.
+fn is_in_namespace(head: &str) -> bool {
+    let line = head.rsplit('\n').next().unwrap_or_default();
+    let mut words = line.split_whitespace().rev();
+    let outer = words.next().unwrap_or_default();
+    outer.ends_with('.') && matches!(words.next(), Some("namespace" | "module"))
 }
 
 /// Whether the list that `head` ends in declares its names: `let a,`, `const {` and `enum E {`, and not `return {`.

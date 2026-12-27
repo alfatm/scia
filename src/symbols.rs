@@ -462,7 +462,8 @@ fn lsp_range(item: &Value, at: &str, key: &str) -> Result<LspRange, SymbolError>
     })
 }
 
-/// `create`, `UserService/create`, or `/create` anchored at the file's top level.
+/// `create`, `UserService/create`, or `/create` anchored at the file's top level. `UserService::create` and
+/// `UserService.create` are the same path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selector {
     anchored: bool,
@@ -479,6 +480,7 @@ impl Selector {
         let segments: Vec<String> = relative
             .unwrap_or(text)
             .split('/')
+            .flat_map(parts)
             .map(str::to_owned)
             .collect();
         if segments.iter().any(String::is_empty) {
@@ -500,6 +502,19 @@ impl Selector {
         self.segments.iter().rev().skip(1).map(String::as_str)
     }
 
+    /// The same place with another name in it.
+    pub fn with_name(&self, name: &str) -> Self {
+        let mut other = self.clone();
+        other.segments.pop();
+        other.segments.push(name.to_owned());
+        other
+    }
+
+    /// Whether it is more than a name.
+    pub fn is_path(&self) -> bool {
+        self.anchored || self.has_container()
+    }
+
     /// Whether it says what the symbol stands in, such as its type.
     pub fn has_container(&self) -> bool {
         self.segments.len() > 1
@@ -507,18 +522,56 @@ impl Selector {
 
     /// An unanchored selector matches the end of the symbol's path, an anchored one the whole path. A segment matches
     /// an equal name; one before the last also matches a Rust impl block of the type it names. The last does not, or
-    /// `Foo` would name both the type and every impl block of it.
+    /// `Foo` would name both the type and every impl block of it. A match begins with a whole name of the path: `Inner`
+    /// alone is not the namespace that TypeScript calls `Outer.Inner`.
     pub fn matches(&self, symbol: &Symbol) -> bool {
-        let Some(skipped) = symbol.path.len().checked_sub(self.segments.len()) else {
+        if last_part(symbol.name()) != self.name() {
             return false;
-        };
-        let mut ancestors = self.segments.iter().zip(&symbol.path[skipped..]);
-        let last = ancestors.next_back();
-        (skipped == 0 || !self.anchored)
-            && last.is_some_and(|(segment, name)| segment == name)
-            && ancestors
+        }
+        let mut names: Vec<&str> = Vec::new();
+        let mut skipped = symbol.path.len();
+        for name in symbol.path.iter().rev() {
+            if names.len() >= self.segments.len() {
+                break;
+            }
+            names.splice(..0, parts(name));
+            skipped -= 1;
+        }
+        names.len() == self.segments.len()
+            && (skipped == 0 || !self.anchored)
+            && self
+                .segments
+                .iter()
+                .zip(&names)
+                .rev()
+                .skip(1)
                 .all(|(segment, name)| segment == name || impl_target(name) == Some(segment))
     }
+}
+
+/// `Type` and `method` of `Type::method` and `Type.method`, and `Outer` and `Inner` of the name that TypeScript gives to
+/// `namespace Outer.Inner`. Any other text is one part, such as the name of an impl block, whose `::` belongs to it.
+fn parts(name: &str) -> Vec<&str> {
+    let parts: Vec<&str> = name.split("::").flat_map(|part| part.split('.')).collect();
+    if parts.len() > 1 && parts.iter().all(|part| is_name(part)) {
+        parts
+    } else {
+        vec![name]
+    }
+}
+
+/// What a selector calls the symbol of this name.
+pub fn last_part(name: &str) -> &str {
+    if name.contains(['.', ':']) {
+        parts(name).pop().unwrap_or(name)
+    } else {
+        name
+    }
+}
+
+/// An identifier of Rust or of a script, such as `r#type`, `$state` and `#private`.
+fn is_name(text: &str) -> bool {
+    is_identifier(&text.strip_prefix('#').unwrap_or(text).replace('$', "_"))
 }
 
 /// The type of a Rust impl block that implements no trait, by the block's name.
@@ -1019,6 +1072,59 @@ mod tests {
             assert_eq!(Selector::parse(text), Err(InvalidSelector), "{text:?}");
         }
         assert_eq!(Selector::parse("/A/b").unwrap().name(), "b");
+    }
+
+    #[test]
+    fn the_notation_of_a_language_is_a_path_only_between_plain_names() {
+        for (text, path) in [
+            ("Module::parent", "Module/parent"),
+            ("Store.refresh", "Store/refresh"),
+            ("/a::B.c", "/a/B/c"),
+            ("Outer.Inner/made", "Outer/Inner/made"),
+            ("Module::r#type", "Module/r#type"),
+            ("Store.#left", "Store/#left"),
+            ("Store.$state", "Store/$state"),
+        ] {
+            assert_eq!(Selector::parse(text), Selector::parse(path), "{text:?}");
+        }
+        for text in [
+            "A::",
+            "::A",
+            "a..b",
+            "v1.2",
+            "impl fmt::Display for a::Foo",
+            "impl a::Foo",
+            "\"x.y\"",
+        ] {
+            let selector = Selector::parse(text).unwrap();
+            assert_eq!((selector.name(), selector.is_path()), (text, false));
+        }
+    }
+
+    #[test]
+    fn a_namespace_in_another_one_has_two_names_in_one() {
+        let symbols = [
+            symbol(&["Outer.Inner"], 0),
+            symbol(&["Outer.Inner", "made"], 10),
+            symbol(&["Other", "Inner"], 20),
+        ];
+        for name in ["Outer.Inner", "Outer/Inner", "/Outer.Inner"] {
+            assert_eq!(starts(&symbols, name, None), [0], "{name}");
+        }
+        for name in [
+            "Outer.Inner/made",
+            "Outer.Inner.made",
+            "/Outer/Inner/made",
+            "made",
+        ] {
+            assert_eq!(starts(&symbols, name, None), [10], "{name}");
+        }
+        assert_eq!(starts(&symbols, "Inner", None), [20]);
+        assert_eq!(starts(&symbols, "Inner/made", None), NOTHING);
+
+        // One name for two symbols takes neither.
+        let merged = [symbol(&["Outer.Inner"], 0), symbol(&["Outer", "Inner"], 30)];
+        assert_eq!(starts(&merged, "Outer.Inner", None), [0, 30]);
     }
 
     #[test]
