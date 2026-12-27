@@ -355,6 +355,9 @@ The tasks were written before any run, and the answers come from the compiler. Q
 - **All four tasks again with that version**: 34 of 35 right, 63% fewer input tokens than without scia (42 to 78%), and 33% more time,
   which may be chance (27% less to 70% more). One run of `b1` left out a function. scia had listed it, and the agent lost it on the
   way to its answer: the name differs from that of its neighbour only by an ending.
+- **Opus 5.5 in Claude Code had `b1` right in 5 of 5** with the same version. scia gave it the same 41 lines; it took them as they
+  were, with one or two looks at the code, where Qwen made about 30 calls to check them. So the list is enough for a right answer.
+  Five runs do not tell how often either model slips.
 - **Tokens** in the table are 44% fewer (95% range by bootstrap: 2 to 67%). **Time** is 40% more, which may be chance (16% less to 78% more); a cold
   start of about eight seconds is part of each run with scia.
 - **The first version of one answer was wrong, and not scia.** The compiler had kept silent about one call of `b2`, which both arms
@@ -433,6 +436,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-27 | `d269c8e` | `b1` in bevy through MCP, Opus 5.5, $0.66 | 5 | 9 to 17 | [bevy](benchmarks/2026-12-27-bevy.json), `claude-opus-5-5` |
 | 2026-12-27 | `7272075` and after: whose method a call calls | the four tasks in bevy through MCP, Qwen 4 35B in OpenCode, free | 35 | 10 to 184 | [bevy](benchmarks/2026-12-27-bevy.json), `whose` |
 | 2026-12-27 | up to `d2b5f73`: questions that are asked again | four tasks in bevy, without scia and through MCP, Qwen 4 35B in OpenCode, free; speed in bevy | 40, and 1 of the speed | 8 to 142; speed 9 to 74 | [bevy](benchmarks/2026-12-27-bevy.json) |
 | 2026-12-27 | `4839905` and `1403a37`: two tools at once | `n5`, `n6`, `h9` and `h6` through MCP, Haiku 5.5, $0.51 | 80 in all | 9 to 213 | [hot](benchmarks/2026-12-27-hot.json) |
