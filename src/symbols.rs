@@ -463,10 +463,11 @@ fn lsp_range(item: &Value, at: &str, key: &str) -> Result<LspRange, SymbolError>
 }
 
 /// `create`, `UserService/create`, or `/create` anchored at the file's top level. `UserService::create` and
-/// `UserService.create` are the same path.
+/// `UserService.create` are the same path. `create(` is not the field of that name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selector {
     anchored: bool,
+    called: bool,
     segments: Vec<String>,
 }
 
@@ -476,6 +477,8 @@ pub struct InvalidSelector;
 
 impl Selector {
     pub fn parse(text: &str) -> Result<Self, InvalidSelector> {
+        let call = text.strip_suffix("()").or(text.strip_suffix('('));
+        let (text, called) = (call.unwrap_or(text), call.is_some());
         let relative = text.strip_prefix('/');
         let segments: Vec<String> = relative
             .unwrap_or(text)
@@ -488,6 +491,7 @@ impl Selector {
         }
         Ok(Self {
             anchored: relative.is_some(),
+            called,
             segments,
         })
     }
@@ -525,7 +529,8 @@ impl Selector {
     /// `Foo` would name both the type and every impl block of it. A match begins with a whole name of the path: `Inner`
     /// alone is not the namespace that TypeScript calls `Outer.Inner`.
     pub fn matches(&self, symbol: &Symbol) -> bool {
-        if last_part(symbol.name()) != self.name() {
+        let not_called = self.called && symbol.kind == SymbolKind::Field;
+        if last_part(symbol.name()) != self.name() || not_called {
             return false;
         }
         let mut names: Vec<&str> = Vec::new();

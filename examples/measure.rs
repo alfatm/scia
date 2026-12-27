@@ -1219,6 +1219,7 @@ mod linux {
             group,
             source: group,
             declaration: false,
+            unresolved: 20,
         };
         let backend = lspctl::Backend::open(Path::new(session.workspace()), None, None).unwrap();
         let at = SourcePosition { line: 0, column: 7 };

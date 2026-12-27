@@ -1,0 +1,73 @@
+{
+  "about": "Questions as in the brief of a real piece of work: symbols, documentation and texts in one. The calls are those that the compiler reports when the methods are marked `#[deprecated]`.",
+  "tasks": {
+    "m1": {
+      "repo": "helix",
+      "prompt": "Preparation of a change to the registers of this editor. Read only: change no file. Tell me three things.\n\n1. Of the methods `Registers::write`, `Registers::push`, `Registers::first` and `Registers::remove`, defined in helix-view/src/register.rs: which files call each, and how many calls each file has. Only code in the `src` directories of the crates counts, not tests in `tests`. Calls of a method with the same name on another type do not count.\n2. Which files under book/src hold the word `registers`, in lower case.\n3. In which files under the `src` directories of the crates does the text `does not support writing` stand.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it. The calls are written as \"FILE COUNT\":\n```json\n{\"write\": [\"crate/src/file.rs 2\"], \"push\": [], \"first\": [], \"remove\": [], \"docs\": [\"book/src/file.md\"], \"text\": [\"crate/src/file.rs\"]}\n```\n",
+      "expected": {
+        "write": [
+          "helix-term/src/commands.rs 6",
+          "helix-term/src/commands/typed.rs 2"
+        ],
+        "push": [
+          "helix-term/src/commands.rs 2",
+          "helix-term/src/ui/picker.rs 1",
+          "helix-term/src/ui/prompt.rs 1"
+        ],
+        "first": [
+          "helix-term/src/commands.rs 2",
+          "helix-term/src/ui/prompt.rs 2"
+        ],
+        "remove": [
+          "helix-term/src/commands/typed.rs 1"
+        ],
+        "docs": [
+          "book/src/SUMMARY.md",
+          "book/src/from-vim.md",
+          "book/src/generated/static-cmd.md",
+          "book/src/generated/typable-cmd.md",
+          "book/src/pickers.md",
+          "book/src/registers.md"
+        ],
+        "text": [
+          "helix-view/src/register.rs"
+        ]
+      }
+    },
+    "m2": {
+      "repo": "helix",
+      "prompt": "I want to change how layers and views are opened and closed in this editor, and need an overview first. Read only: change no file.\n\n- `Compositor::push` and `Compositor::remove`, defined in helix-term/src/compositor.rs, and `Editor::close` and `Editor::focus`, defined in helix-view/src/editor.rs: list the files with calls of each, with the number of calls in each file. Count the `src` directories of the crates only, and no method of that name of another type.\n- Which Markdown files in docs/ and book/ mention the `compositor` (this word, in lower case)?\n- Which files under helix-term/src hold the text `buffer-close`?\n\nEnd your answer with one fenced JSON block, and no other fenced block after it. The calls are written as \"FILE COUNT\":\n```json\n{\"push\": [\"crate/src/file.rs 2\"], \"remove\": [], \"close\": [], \"focus\": [], \"docs\": [\"docs/file.md\"], \"text\": [\"crate/src/file.rs\"]}\n```\n",
+      "expected": {
+        "push": [
+          "helix-term/src/application.rs 2",
+          "helix-term/src/commands.rs 4",
+          "helix-term/src/commands/dap.rs 5",
+          "helix-term/src/commands/lsp.rs 3",
+          "helix-term/src/commands/typed.rs 2",
+          "helix-term/src/compositor.rs 1",
+          "helix-term/src/ui/mod.rs 1"
+        ],
+        "remove": [
+          "helix-term/src/handlers/completion.rs 1",
+          "helix-term/src/handlers/signature_help.rs 2",
+          "helix-term/src/ui/popup.rs 2"
+        ],
+        "close": [
+          "helix-term/src/commands.rs 2",
+          "helix-term/src/commands/typed.rs 3",
+          "helix-view/src/editor.rs 1"
+        ],
+        "focus": [
+          "helix-term/src/ui/editor.rs 1",
+          "helix-view/src/editor.rs 3"
+        ],
+        "docs": [
+          "docs/architecture.md"
+        ],
+        "text": [
+          "helix-term/src/commands/typed.rs"
+        ]
+      }
+    }
+  }
+}

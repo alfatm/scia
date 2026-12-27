@@ -15,7 +15,7 @@ use crate::cli::PlaceArgs;
 use crate::output::{Completeness, Exit, Failure, Meta};
 use crate::pages::{Known, Page, is_in};
 use crate::projects::{self, PROJECTS_NOT_SEARCHED, is_rust};
-use crate::resolve::{MAX_FILES, Namesake, Target, inside, resolve_to_read};
+use crate::resolve::{MAX_FILES, Namesake, Target, inside, place_in_index, resolve_to_read};
 use crate::rust_text::Used;
 use crate::symbols::{Precision, Symbol, SymbolKind, impl_of_trait, own_type};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
@@ -38,13 +38,24 @@ pub struct Occurrence {
     /// It may be a member of a trait or of an implementation of one, as whatever stands at a position: a call through the
     /// trait may reach it, and the server names only the trait's then.
     of_trait: bool,
+    /// Its definition stands at the place, and is written in a macro.
+    in_macro: bool,
 }
 
 impl Occurrence {
     pub fn named(session: &mut Session, place: &PlaceArgs) -> Result<Self, Failure> {
         let Some(at) = place.position else {
-            let target = resolve_to_read(session, &place.symbol)?;
-            return Self::of(&target);
+            let failure = match resolve_to_read(session, &place.symbol) {
+                Ok(target) => return Self::of(&target),
+                Err(failure) => failure,
+            };
+            let unlisted = failure.code == "symbol_not_found";
+            let indexed = unlisted.then(|| place_in_index(session, &place.symbol));
+            let (file, at) = indexed.flatten().ok_or(failure)?;
+            return Ok(Self {
+                in_macro: true,
+                ..Self::at(file, at)?
+            });
         };
         let file = session.argument(place.symbol.file.as_deref().unwrap_or_default())?;
         Self::at(session.file(&file)?, at)
@@ -64,6 +75,7 @@ impl Occurrence {
             own_type: None,
             left_out: Vec::new(),
             of_trait: true,
+            in_macro: false,
         })
     }
 
@@ -102,7 +114,15 @@ impl Occurrence {
             own_type: container.and_then(|name| own_type(name)).map(str::to_owned),
             left_out: target.left_out.clone(),
             of_trait: of_trait(target),
+            in_macro: false,
         })
+    }
+
+    fn is_at(&self, spot: &Spot, encoding: PositionEncoding) -> bool {
+        let snapshot = &self.file.snapshot;
+        let range = snapshot.byte_range(spot.name, encoding);
+        let start = range.and_then(|range| snapshot.scalar_position(range.start));
+        spot.file == self.file.file && start == Some((self.at.line, self.at.column))
     }
 
     /// Asks for places in all projects that may use the name: shows the server files that hold it first, and more of them
@@ -772,6 +792,8 @@ pub struct Refs {
     /// Add the line.
     pub source: bool,
     pub declaration: bool,
+    /// How many of the lines that the server does not know are shown, unless all are asked for.
+    pub unresolved: usize,
 }
 
 pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result<Part, Failure> {
@@ -795,6 +817,11 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         scripts: _,
         components: _,
     } = everywhere;
+    if place.in_macro && !options.declaration {
+        // The server takes what goes into the macro for a use.
+        let encoding = answer.result.evidence.position_encoding;
+        spots.retain(|spot| spot.external || !place.is_at(spot, encoding));
+    }
     let total = spots.len();
     let unknown = total == 0 && place.is_unknown(session)?;
     if unknown {
@@ -805,7 +832,8 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         session.warn("definition_unknown", message);
     }
     let all = options.page.limit == usize::MAX;
-    unresolved.warn_with(session, place.name(), all);
+    let shown = if all { usize::MAX } else { options.unresolved };
+    unresolved.warn_with(session, place.name(), shown);
     let known = !unknown && whole_page && unsearched.is_none() && answer.gap.is_none();
     let searched = searched.filter(|_| first && !unknown);
     let known = known.then_some(total);

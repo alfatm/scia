@@ -18,7 +18,7 @@ use crate::rust_text::{Candidate, Used, candidates};
 use crate::untyped::Untyped;
 
 /// How many lines a warning shows.
-const SHOWN: usize = 20;
+pub const SHOWN: usize = 20;
 const SHOWN_NAMESAKES: usize = 5;
 
 #[derive(Default)]
@@ -202,7 +202,7 @@ impl Unresolved {
     }
 
     pub fn warn(&self, session: &mut Session, name: &str) {
-        self.warn_with(session, name, false);
+        self.warn_with(session, name, SHOWN);
     }
 
     /// Leaves the other lines to their count.
@@ -212,11 +212,10 @@ impl Unresolved {
         self.outside = all - self.lines.len();
     }
 
-    /// With all of the lines, or the first; those in the examples of the documentation come last.
-    pub fn warn_with(&self, session: &mut Session, name: &str, all: bool) {
-        let count = self.lines.len();
-        if count + self.outside > 0 {
-            let message = self.message(name, if all { count } else { SHOWN });
+    /// With the first `shown` of the lines; those in the examples of the documentation come last.
+    pub fn warn_with(&self, session: &mut Session, name: &str, shown: usize) {
+        if self.lines.len() + self.outside > 0 {
+            let message = self.message(name, shown);
             session.warn("unresolved_uses", message);
         }
         self.warn_of_unasked(session);

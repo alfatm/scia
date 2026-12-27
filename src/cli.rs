@@ -118,7 +118,7 @@ pub struct PlaceArgs {
     pub position: Option<SourcePosition>,
 }
 
-/// The symbols of `a|b`; `None` for a single one. An agent has them from a text search: `a\|b` and `a(|b(`.
+/// The symbols of `a|b`; `None` for a single one. An agent has them from a text search: `a\|b` and `a\(|b(`.
 pub fn names_in(symbol: &str) -> Option<Vec<String>> {
     if !symbol.contains('|') {
         return None;
@@ -126,8 +126,12 @@ pub fn names_in(symbol: &str) -> Option<Vec<String>> {
     let mut names: Vec<String> = Vec::new();
     for part in symbol.split('|') {
         let name = part.trim().trim_end_matches(['\\', '(']).trim_end();
-        if !name.is_empty() && !names.iter().any(|known| known == name) {
-            names.push(name.to_owned());
+        let called = if part.contains('(') { "(" } else { "" };
+        let known = names
+            .iter()
+            .any(|known| known.trim_end_matches('(') == name);
+        if !name.is_empty() && !known {
+            names.push(format!("{name}{called}"));
         }
     }
     Some(names)
@@ -302,6 +306,9 @@ pub enum Command {
         /// List the symbol's own definition too
         #[arg(long)]
         include_declaration: bool,
+        /// How many symbols one question is about: their warnings share the lines that they show.
+        #[arg(skip = 1_usize)]
+        among: usize,
     },
     /// List the uses that a change has forgotten: of what it removed, moved or gave another signature or type
     Changes {

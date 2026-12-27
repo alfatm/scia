@@ -6,12 +6,12 @@ run is paid for.
         --model claude-haiku-5-5 --tasks h1,h7,h9 --runs 1-5 --stop-at 2 --out runs.jsonl
 
 The prompts and the answers of the tasks `h…` are in ../agent-comparison.json, those of `n…` in unseen-tasks.json, those of
-`p…` in paged-tasks.json, those of `b…` in bevy-tasks.json, the right changes in agents/. A clone must hold the commit of its
+`p…` in paged-tasks.json, those of `b…` in bevy-tasks.json, those of `m…` in mixed-tasks.json, the right changes in agents/. A clone must hold the commit of its
 repository in REPOS. Each run has a copy of the sources, a cold language server and a state directory of its own; the user's
 settings, memory and other MCP servers are left out. `--scia none=` is the same agent without scia. `RUSTUP_TOOLCHAIN` must be the toolchain that
 `rustc` in PATH belongs to, or unset: rust-analyzer cannot load the proc macros that another one has built, and then knows
 less. The variants run in a random order, `--jobs` at a time. After `--minutes` no run is started; the same command goes on with
-what `--out` does not hold yet.
+what `--out` does not hold yet. `--hint NAME` gives the variant of that name the hook that `scia setup` installs.
 A model with a slash, `--model PROVIDER/MODEL`, is run by OpenCode, which takes from the user's configuration its provider and
 nothing else.
 """
@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 CHANGES = ("h6", "h8", "n4", "n6")  # Judged by the sources and not by the answer.
 RULES = "\nDo not build or run the programs of this workspace, only check them. Work only in the current directory. Do not commit."
 SCIA = "mcp__scia__"
+HINT = "A text search cannot tell "
 # What would reach outside of the task, or needs a person.
 CLOSED = ("webfetch", "websearch", "subagent", "skill", "question", "automation", "generate_image", "generate_video")
 
@@ -31,7 +32,9 @@ unseen = json.loads((HERE / "unseen-tasks.json").read_text())
 TASKS = {**recorded["large"]["scenarios"], **recorded["largeSecondCycle"]["scenarios"]}
 TASKS = {name: {**TASKS[name], "repo": "rust-analyzer"} for name in ("h1", "h4", "h6", "h7", "h8", "h9")} | unseen["tasks"]
 bevy = json.loads((HERE / "bevy-tasks.json").read_text())
-TASKS |= json.loads((HERE / "paged-tasks.json").read_text())["tasks"] | bevy["tasks"]
+for name in ("paged", "mixed"):
+    TASKS |= json.loads((HERE / f"{name}-tasks.json").read_text())["tasks"]
+TASKS |= bevy["tasks"]
 CHECK = ["cargo", "check", "--workspace", "--tests"]
 REPOS = {"rust-analyzer": {"commit": "d62a2bf7df6be6a5af200f49a30055429cce1989", "prepare": [CHECK]}, **unseen["repos"], **bevy["repos"]}
 
@@ -211,9 +214,15 @@ class Bench:
             "--strict-mcp-config", "--mcp-config", json.dumps(servers), "--max-budget-usd", str(given.run_budget),
             "--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,Grep,Glob,ToolSearch,mcp__scia",
             "--disallowedTools", "Agent,Task,Workflow,WebFetch,WebSearch,Skill"]
+        if arm in given.hint:
+            command += ["--plugin-dir", str(HERE.parent.parent / "assets/claude-hint")]
         reader = read
         if "/" in given.model:
             reader, command = read_opencode, self.opencode(task, scia and wrapper, directory, state, env)
+            if arm in given.hint:
+                plugin = state / "opencode/config/opencode/plugins/scia-hint"
+                plugin.mkdir(parents=True)
+                shutil.copy(HERE / "opencode-hint.js", plugin / "server.js")
         load, began = os.getloadavg()[0], time.time()
         log = self.logs / f"{name}.jsonl"
         with open(log, "w") as output:
@@ -232,7 +241,7 @@ class Bench:
         row = {"model": given.model, "scenario": task, "arm": arm, "run": number, "ok": ok, "why": why,
             "end": end.get("subtype", "timeout"), "seconds": seconds, "load": round(load), "cost": end.get("total_cost_usd") or 0,
             "inputTokens": sum(usage.get(key) or 0 for key in read_from), "outputTokens": usage.get("output_tokens"),
-            "toolCalls": len(calls), "tools": tools, "sciaCalls": scia_calls(calls), "refusals": refusals(calls, results)}
+            "toolCalls": len(calls), "hints": log.read_text().count(HINT), "tools": tools, "sciaCalls": scia_calls(calls), "refusals": refusals(calls, results)}
         self.clean(directory, wrapper, env)
         with self.lock:
             self.spent += row["cost"]
@@ -276,6 +285,7 @@ def main():
     parser.add_argument("--work", type=lambda path: Path(path).resolve(), required=True)
     parser.add_argument("--repo", action="append", required=True, metavar="NAME=CLONE")
     parser.add_argument("--scia", action="append", required=True, metavar="NAME=PATH")
+    parser.add_argument("--hint", action="append", default=[], metavar="NAME")
     parser.add_argument("--model", required=True)
     parser.add_argument("--tasks", default=",".join(TASKS))
     parser.add_argument("--runs", default="1-5")

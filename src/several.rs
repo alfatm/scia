@@ -87,8 +87,9 @@ pub fn refs(cli: &Cli, names: &[String], workspace: &mut Option<String>) -> Answ
     *workspace = Some(text_of(&root)?.to_owned());
     let questions = names.iter().map(|name| {
         let mut alone = cli.clone();
-        if let Command::Refs { target, .. } = &mut alone.command {
+        if let Command::Refs { target, among, .. } = &mut alone.command {
             target.symbol.symbol = Some(name.clone());
+            *among = names.len();
         }
         (name.clone(), Ok(alone))
     });
@@ -179,6 +180,7 @@ fn sum_up(meta: &mut Meta, groups: &[Value]) {
 }
 
 /// Takes the warnings that all answers have out of them: they are about the workspace, not about one of the symbols.
+/// Not how many places of a name were left out, which may only be the same number.
 fn take_common(asked: &mut [Asked]) -> Vec<Warning> {
     let answers = asked.iter_mut().filter_map(|one| one.answer.as_mut());
     let mut metas: Vec<&mut Meta> = answers
@@ -192,7 +194,11 @@ fn take_common(asked: &mut [Asked]) -> Vec<Warning> {
         return Vec::new();
     }
     let in_all = |warning: &&Warning| rest.iter().all(|meta| meta.warnings.contains(warning));
-    let common: Vec<Warning> = first.warnings.iter().filter(in_all).cloned().collect();
+    let common = first.warnings.iter().filter(in_all);
+    let common: Vec<Warning> = common
+        .filter(|warning| warning.code != "uses_not_searched")
+        .cloned()
+        .collect();
     for meta in &mut metas {
         meta.warnings.retain(|warning| !common.contains(warning));
     }
@@ -338,6 +344,37 @@ mod tests {
             mixed
                 .message
                 .contains("/w: trust_required: why; /w: timeout: why")
+        );
+    }
+
+    #[test]
+    fn only_what_is_said_of_the_workspace_is_said_once() {
+        let answered = |codes: &[&'static str]| {
+            let mut meta = Meta::without_server();
+            meta.warnings = codes
+                .iter()
+                .map(|code| Warning {
+                    code,
+                    message: "of 3".to_owned(),
+                })
+                .collect();
+            Asked {
+                name: "a".to_owned(),
+                answer: Some(Ok((Value::Null, meta))),
+            }
+        };
+        let mut asked = [
+            answered(&["loading", "uses_not_searched", "one"]),
+            answered(&["loading", "uses_not_searched"]),
+        ];
+        let codes = |warnings: &[Warning]| -> Vec<&str> {
+            warnings.iter().map(|warning| warning.code).collect()
+        };
+        assert_eq!(codes(&take_common(&mut asked)), ["loading"]);
+        let left = asked.map(|one| codes(&one.answer.unwrap().unwrap().1.warnings));
+        assert_eq!(
+            left,
+            [&["uses_not_searched", "one"][..], &["uses_not_searched"]]
         );
     }
 }

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 
+use lspctl::SourcePosition;
 use serde_json::{Value, json};
 
 use crate::backend::{Gap, Session, SourceFile, malformed};
@@ -438,6 +439,21 @@ fn named(session: &mut Session, target: &SymbolArgs, own_first: bool) -> Result<
     resolve_locator(session, locator)
 }
 
+/// The place of a symbol that a macro writes, such as a flag of `bitflags!`: the server lists it by name, but not among
+/// what its file defines. `None` unless it is the only one of the name.
+pub fn place_in_index(
+    session: &mut Session,
+    target: &SymbolArgs,
+) -> Option<(Rc<SourceFile>, SourcePosition)> {
+    let named = target.file.is_none() && target.kind.is_none();
+    let selector = target.symbol.as_deref().filter(|_| named)?;
+    let selector = parse_selector(selector).ok()?;
+    let search = search_workspace(session, selector.name(), Some(&selector)).ok()?;
+    let complete = search.cut.is_none() && search.gap.is_none();
+    let (file, found) = indexed_as(&search.candidates, &selector).filter(|_| complete)?;
+    place_of(session, &file, &found)
+}
+
 pub fn resolve_target(
     session: &mut Session,
     selector: &str,
@@ -459,11 +475,13 @@ fn resolve_by(
     let mut cut = None;
     let mut gap = None;
     let mut not_served = None;
+    let mut indexed = None;
     if let Some(file) = file {
         names.insert(session.argument(file)?);
     } else {
         let search = search_workspace(session, parsed.name(), Some(&parsed))?;
         not_served = search.not_served(|file| may_hold(session, file, &parsed));
+        indexed = indexed_as(&search.candidates, &parsed);
         names = files_naming(session, search.candidates, &parsed);
         let too_many = names.len() > MAX_FILES;
         cut = search.cut.or_else(|| {
@@ -508,6 +526,13 @@ fn resolve_by(
             if let Some(not_served) = not_served {
                 failure.message.push_str(&format!("; {not_served}"));
             }
+            let place = indexed.and_then(|(file, found)| place_of(session, &file, &found));
+            if let Some((file, at)) = place {
+                let (file, line, column) = (quoted(&file.file), at.line + 1, at.column + 1);
+                failure.message = format!(
+                    "{selector:?} is written in a macro, and only its place is known: {file}, line {line}, column {column}; `refs`, `calls` and `definition` take it"
+                );
+            }
             Err(failure)
         }
         1 if cut.is_none() => {
@@ -516,6 +541,32 @@ fn resolve_by(
         }
         _ => Err(ambiguous(selector, &matches, cut.as_ref())),
     }
+}
+
+/// The one candidate that has the very name and stands in the type of the selector.
+fn indexed_as(
+    candidates: &[(String, WorkspaceCandidate)],
+    selector: &Selector,
+) -> Option<(String, WorkspaceCandidate)> {
+    let container = selector.containers().next();
+    let mut fitting = candidates.iter().filter(|(_, candidate)| {
+        bare(last_part(&candidate.name)) == bare(selector.name())
+            && container.is_none_or(|name| candidate.container.as_deref() == Some(name))
+    });
+    let only = fitting.next().cloned();
+    only.filter(|_| fitting.next().is_none())
+}
+
+/// Where the name of a candidate stands.
+fn place_of(
+    session: &mut Session,
+    file: &str,
+    found: &WorkspaceCandidate,
+) -> Option<(Rc<SourceFile>, SourcePosition)> {
+    let source = session.file_if_readable(file)?;
+    let range = source.snapshot.byte_range(found.range?, found.encoding)?;
+    let (line, column) = source.snapshot.scalar_position(range.start)?;
+    Some((source, SourcePosition { line, column }))
 }
 
 /// The files of the candidates that have the very name, but those that cannot hold the symbol.
@@ -529,9 +580,17 @@ fn files_naming(
         .filter(|(_, candidate)| bare(last_part(&candidate.name)) == bare(selector.name()));
     let files: BTreeSet<String> = named.map(|(file, _)| file).collect();
     let files = files.into_iter();
-    files
+    let mut files: BTreeSet<String> = files
         .filter(|file| may_hold(session, file, selector))
-        .collect()
+        .collect();
+    if files.len() > MAX_FILES && selector.has_container() {
+        // Many types have a `new`, and few files name the one that is asked for.
+        let defining = rust_text::files_defining(session, selector);
+        if let Some(defining) = defining {
+            files.retain(|file| !file.ends_with(".rs") || defining.contains(file));
+        }
+    }
+    files
 }
 
 fn matches_in(

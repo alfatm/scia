@@ -354,7 +354,7 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
     if whole.len() <= max_bytes {
         return Ok(whole);
     }
-    let shorter = without_extras(&success);
+    let shorter = without_extras(&success).or_else(|| without_lines(&success));
     success.meta.truncate("max_output_bytes");
     let kept = if success.result.get("target").is_some() {
         let parts = [
@@ -438,6 +438,27 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
             format!("the answer does not fit {max_bytes} bytes; raise --max-output-bytes"),
         )
     })
+}
+
+/// The answer about several symbols without the lines that its warnings show; `None` when they show none.
+fn without_lines(success: &Success) -> Option<Success> {
+    let mut shorter = success.clone();
+    let groups = shorter.result["symbols"].as_array_mut()?;
+    let warnings = groups
+        .iter_mut()
+        .filter_map(|group| group["meta"]["warnings"].as_array_mut())
+        .flatten();
+    let mut cut = false;
+    for warning in warnings {
+        let message = warning["message"].as_str().unwrap_or_default();
+        let Some((first, _)) = message.split_once('\n') else {
+            continue;
+        };
+        let told = format!("{first} call `refs` with this symbol alone to see them");
+        warning["message"] = json!(told);
+        cut = true;
+    }
+    cut.then_some(shorter)
 }
 
 /// The answer without what it says of places that are no uses, and of the files the rest is in; `None` when it says

@@ -104,6 +104,7 @@ fn still_used(session: &mut Session, target: &Target, place: &Occurrence, total:
         group: true,
         source: false,
         declaration: false,
+        unresolved: SHOWN,
     };
     let own = target.file.snapshot.display_lines(&target.symbol.range);
     let inside = |item: &Value| {

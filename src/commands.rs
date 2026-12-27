@@ -21,6 +21,7 @@ use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     last_part, rank,
 };
+use crate::unresolved::SHOWN;
 use crate::{actions, doctor, edit, gain, mcp, schema, setup, several, skill};
 
 /// The `result` and the `meta`.
@@ -162,6 +163,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             include_source,
             count,
             include_declaration,
+            among,
         } => {
             let within = within.as_deref().map(|path| session.argument(path));
             let options = Refs {
@@ -172,6 +174,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
                 // Who reads the places reads their lines next, one step later.
                 source: *include_source || format == Format::Compact,
                 declaration: *include_declaration,
+                unresolved: (SHOWN / among).max(3),
             };
             let occurrence = Occurrence::named(session, target)?;
             Ok(navigation::refs(session, &occurrence, &options)?.answer(session))
@@ -232,6 +235,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
                 group: group_by.is_some(),
                 source: true,
                 declaration: false,
+                unresolved: SHOWN,
             });
             Ok(inspect(session, target, *source, refs, *diagnostics))
         }

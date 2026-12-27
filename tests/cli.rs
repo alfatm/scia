@@ -3656,11 +3656,58 @@ fn a_symlink_out_of_the_project_is_not_followed() {
 }
 
 #[test]
+fn a_flag_that_a_macro_writes_and_a_getter_are_asked_about_by_name() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let text = "\
+macro_rules! same {
+    ($($all:tt)*) => { $($all)* };
+}
+pub struct Flag(pub u8);
+same! {
+impl Flag {
+    pub const MADE: Flag = Flag(1);
+}
+}
+pub struct Both {
+    width: u8,
+}
+impl Both {
+    pub fn width(&self) -> u8 {
+        self.width
+    }
+}
+pub fn uses(both: &Both) -> u8 {
+    Flag::MADE.0 + both.width()
+}
+";
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+    });
+    let lines = |arguments: &[&str]| -> Vec<u64> {
+        let answer = fixture.scia(&[&["refs"], arguments].concat()).ok();
+        let items = answer["result"]["items"].as_array().unwrap().iter();
+        items.map(|item| item["line"].as_u64().unwrap()).collect()
+    };
+    assert_eq!(lines(&["Flag/MADE"]), [19]);
+    assert_eq!(lines(&["Both::width("]), [19]);
+    assert_eq!(lines(&["Both/width()"]), [19]);
+    let either = fixture.scia(&["refs", "Both/width"]);
+    either.refused(3, "ambiguous_symbol");
+    // The text of the definition is not known.
+    let read = fixture.scia(&["read", "Flag/MADE"]);
+    let read = read.refused(3, "symbol_not_found");
+    let message = read["message"].as_str().unwrap();
+    assert!(
+        message.contains("src/crlf.rs, line 7, column 15"),
+        "{message}"
+    );
+}
+
+#[test]
 fn several_symbols_are_answered_as_each_alone() {
     let fixture = Fixture::shared();
     let names = [
         "UserService/create",
-        "OrderService",
+        "OrderService(",
         "NoSuchThing",
         "create",
     ];

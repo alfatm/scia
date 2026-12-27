@@ -859,6 +859,81 @@ fn many_references_in_one_file_cost_no_more_than_one() {
 }
 
 #[test]
+fn the_warnings_of_several_symbols_leave_room_for_an_answer() {
+    let text = "fn target() {}\nfn other() {}\n";
+    let calls = "    target(); other();\n".repeat(30);
+    let calls = format!("fn caller() {{\n{calls}}}\n");
+    let mut fake = Fake::new(&[(LIB, text), ("src/calls.rs", &calls)]);
+    fake.capabilities["definitionProvider"] = json!(true);
+    let defined = |name: &str| {
+        let line = format!("fn {name}() {{}}");
+        symbol(text, name, FUNCTION, &line, json!([]))
+    };
+    fake.answers(&json!({
+        fake.symbols_of(LIB): {"result": [defined("target"), defined("other")]},
+        REFERENCES: {"result": []},
+        "textDocument/definition": {"result": []},
+    }));
+    let warned = |more: &[&str]| -> Vec<usize> {
+        let refs = [&["refs", "target|other", "--file", LIB], more].concat();
+        let answer = fake.scia(&refs).ok();
+        let groups = answer["result"]["symbols"].as_array().unwrap().iter();
+        let lines = groups.map(|group| {
+            let mut warnings = group["meta"]["warnings"].as_array().unwrap().iter();
+            let told = warnings.find(|one| one["code"] == "unresolved_uses");
+            let told = told.unwrap_or_else(|| panic!("{group}"));
+            told["message"].as_str().unwrap().lines().count()
+        });
+        lines.collect()
+    };
+    // The head, an even part of 20 lines, and how many more there are.
+    assert_eq!(warned(&[]), [12, 12]);
+    assert_eq!(warned(&["--all"]), [31, 31]);
+    assert_eq!(warned(&["--max-output-bytes", "1800"]), [1, 1]);
+}
+
+#[test]
+fn a_type_leads_to_its_file_among_many_that_define_the_name() {
+    let files: Vec<(String, String)> = (0..30)
+        .map(|number| {
+            let text = format!("struct T{number};\nimpl T{number} {{\n    fn new() {{}}\n}}\n");
+            (format!("src/t{number}.rs"), text)
+        })
+        .collect();
+    let given: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(file, text)| (&**file, &**text))
+        .collect();
+    let fake = Fake::new(&given);
+    let (mut answers, mut hints) = (json!({}), Vec::new());
+    for (number, (file, text)) in files.iter().enumerate() {
+        let new = symbol(text, "new", FUNCTION, "fn new() {}", json!([]));
+        let name = format!("impl T{number}");
+        hints.push(json!({
+            "name": "new",
+            "kind": FUNCTION,
+            "location": {"uri": fake.uri(file), "range": new["selectionRange"]},
+        }));
+        let whole = text[text.find("impl").unwrap()..].trim_end();
+        let block = symbol(
+            text,
+            &name,
+            OBJECT,
+            whole.lines().next().unwrap(),
+            json!([new]),
+        );
+        answers[fake.symbols_of(file)] = json!({"result": [block]});
+    }
+    answers[WORKSPACE_SYMBOLS] = json!({"result": hints});
+    fake.answers(&answers);
+    // The last of the files by name.
+    let read = fake.scia(&["read", "T9/new"]).ok();
+    assert_eq!(read["result"]["file"], "src/t9.rs");
+    let any = fake.scia(&["read", "new"]);
+    any.refused(3, "ambiguous_symbol");
+}
+
+#[test]
 fn several_symbols_share_the_output_and_each_tells_how_to_go_on() {
     let text = "fn target() {}\nfn other() {}\n";
     let uses = "target(); other();\n".repeat(150);

@@ -35,11 +35,11 @@ const FILES: [File; 3] = [
 const HINT: [File; 2] = [
     (
         ".claude-plugin/plugin.json",
-        include_str!("../assets/claude-hint/plugin.json"),
+        include_str!("../assets/claude-hint/.claude-plugin/plugin.json"),
     ),
     (
         "hooks/hooks.json",
-        include_str!("../assets/claude-hint/hooks.json"),
+        include_str!("../assets/claude-hint/hooks/hooks.json"),
     ),
 ];
 
