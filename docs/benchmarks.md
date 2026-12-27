@@ -292,6 +292,46 @@ about a method with 293 uses; the lists of the others fit one page, or nearly.
   instruction may also have made them more careful.
 - A shorter instruction on pages did no better: 31 of 32 right against 32 of 32, and no fewer tokens where the lists are short. It was dropped.
 
+### A local model: Qwen 4 through OpenCode
+
+`swift-qwen4-35b-a3b`, an open model of 35 billion parameters on a server of one's own, in OpenCode 2.4.1, on 2026-12-27: all
+fourteen tasks above with scia 1.2.0 through MCP and without scia, five runs of each, in one random order. Medians.
+
+| Task | Right, without and with | Tokens without | With | | Seconds without | With |
+|---|---|---|---|---|---|---|
+| rust-analyzer, Rust, 587,000 lines: list all 147 uses of a method (`h1`) | **0** and **5** of 5 | 6,083,000 | 1,032,000 | −83% | 280 | 121 |
+| who calls a method, its file named (`h4`) | 5 and 5 | 1,455,000 | 266,000 | −82% | 78 | 36 |
+| which of eight methods are unused (`h7`) | 5 and 5 | 2,085,000 | 353,000 | −83% | 82 | 42 |
+| rename a method of a trait (`h8`) | 5 and 5 | 589,000 | 382,000 | −35% | 49 | 49 |
+| who calls a method, no file named (`h9`) | 5 and 5 | 722,000 | 342,000 | −53% | 56 | 39 |
+| a long list, by function (`p1`) | 5 and 5 | 2,007,000 | 981,000 | −51% | 79 | 60 |
+| a long list, by file (`p2`) | 5 and 5 | 681,000 | 207,000 | −70% | 42 | 38 |
+| helix, Rust (`n1`) | 5 and 5 | 773,000 | 452,000 | −42% | 46 | 66 |
+| the same (`n2`) | 4 and 5 | 332,000 | 301,000 | −9% | 38 | 57 |
+| typeorm, TypeScript (`n3`) | 5 and 5 | 313,000 | 229,000 | −27% | 59 | 42 |
+| the same (`n4`) | 5 and 5 | 466,000 | 280,000 | −40% | 57 | 76 |
+| chat-ui, Svelte (`n5`) | 5 and 5 | 251,000 | 241,000 | −4% | 28 | 39 |
+| the same (`n6`) | 5 and 5 | 237,000 | 260,000 | +9% | 32 | 41 |
+| change a text, no work for scia (`h6`) | 5 and 5 | 64,000 | 69,000 | +9% | 24 | 20 |
+| **all of them** | **64 and 70 of 70** | | | **−66%** of the sum | | **−24%** of the sum |
+
+- **With scia every answer was right.** Without it `h1` was wrong in all five runs, each time with the use that Haiku trips over too:
+  `self.krate(f.db)` in `display.rs`, which calls a trait's method. The sixth wrong answer, in `n2`, has the right content and leaves out
+  the fence that the task asks for.
+- **Apart from `h1` there is no difference in what is right**: 65 of 65 with scia and 64 of 65 without.
+- **What it saves is in the large workspace.** Over all tasks it is 66% of the input tokens (95% range by bootstrap: 59 to 78%), and 56%
+  without `h1` (44 to 71%). In the three smaller projects it is 26%, and with five runs that may be chance (50% less to 9% more).
+- **Time** is 24% less over all tasks (7 to 39%), most of it from `h1`. In the smaller projects the runs with scia took 24% longer at the
+  median, which may be chance too (8% less to 53% more); a cold language server is part of each.
+- **The model does use it**, in 62 of the 65 runs where there is work for it, although OpenCode shows it the tools only when it looks
+  for them: they are called from a script, and it has to search for their names first.
+- The tokens are not those of the tables above: OpenCode has other tools and instructions than Claude Code.
+
+**A name as the language writes it.** In 23 of the 70 runs the model wrote `Module::parent` or `RelationMetadata.getEntityValue`, and scia 1.2.0
+said that there is no such symbol: 21 of its 39 refusals. Now it takes this for `Module/parent`. In twelve more runs of `h9`, `n3` and
+`n4` such names stood in five, and none was refused; before, it was eleven refusals in fifteen runs. All twelve answers are right. What
+that does to tokens and time is not known: other work had the machine then.
+
 ## Not measured
 
 | What | Why |
@@ -305,6 +345,7 @@ about a method with 293 uses; the lists of the others fit one page, or nearly.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-27 | 1.2.0, and `4839905`: `Type::method` | all fourteen tasks, without scia and through MCP, Qwen 4 35B in OpenCode, free | 152 in all | 15 to 732 | [qwen4](benchmarks/2026-12-27-qwen4.json) |
 | 2026-12-27 | `8a28c7c`, `6cbd419` and one not kept | `n3` and `n5` through MCP, and `n3` without scia, Haiku 5.5, $0.44 | 64 in all | 26 to 121 | [trust](benchmarks/2026-12-27-trust.json) |
 | 2026-12-27 | `6b61c8e` and two after: what was read, as `checked:` | `n5` through MCP, Haiku 5.5, $0.32 | 40 in all | 22 to 101 | [checked](benchmarks/2026-12-27-checked.json) |
 | 2026-12-27 | after 1.1.2, `69d150d` and `04a4ea5` | long lists in pages, before and after, through MCP, Haiku 5.5, $3.93 | 312 in all | 12 to 591 | [pages](benchmarks/2026-12-27-pages.json) |
@@ -327,6 +368,6 @@ cargo build --release --locked
 cargo run --release --locked --example measure -- memory REPOSITORY SYMBOL [REPOSITORY SYMBOL]… > memory.json
 # the rest: a release build of lspctl at the commit Cargo.toml pins, and a clone of lspctl at 931b30c
 cargo run --release --locked --example measure -- --lspctl PATH --clone REPOSITORY > full.json
-# agents, paid for: the tasks and the judge are in the script
+# agents, paid for with Claude Code: the tasks and the judge are in the script
 docs/benchmarks/agents.py --help
 ```
