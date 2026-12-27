@@ -3679,6 +3679,17 @@ impl Both {
 pub fn uses(both: &Both) -> u8 {
     Flag::MADE.0 + both.width()
 }
+macro_rules! maker {
+    ($name:ident) => {
+        impl $name {
+            pub fn made_up() {}
+        }
+    };
+}
+maker!(Both);
+pub fn more() {
+    Both::made_up()
+}
 ";
         std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
     });
@@ -3692,6 +3703,14 @@ pub fn uses(both: &Both) -> u8 {
     assert_eq!(lines(&["Both/width()"]), [19]);
     let either = fixture.scia(&["refs", "Both/width"]);
     either.refused(3, "ambiguous_symbol");
+    // The server has only the place of the macro's call for it, and knows nothing of what a longer path names.
+    for unknown in ["Both/made_up", "Wrong/Flag/MADE", "/MADE", "/uses/MADE"] {
+        let refused = fixture.scia(&["refs", unknown]);
+        refused.refused(3, "symbol_not_found");
+    }
+    let other = fixture.scia(&["read", "uses", "--kind", "struct"]);
+    let other = other.refused(3, "symbol_not_found");
+    assert!(!other["message"].as_str().unwrap().contains("macro"));
     // The text of the definition is not known.
     let read = fixture.scia(&["read", "Flag/MADE"]);
     let read = read.refused(3, "symbol_not_found");
@@ -3712,7 +3731,7 @@ fn several_symbols_are_answered_as_each_alone() {
         "create",
     ];
     // As in a text search, and one of them twice.
-    let asked = "UserService/create\\|OrderService(|NoSuchThing|create||OrderService";
+    let asked = "UserService/create\\|OrderService\\(|NoSuchThing|create||OrderService()";
     for more in [
         &[][..],
         &["--count"],

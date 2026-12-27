@@ -9,6 +9,7 @@
 //! Read on 2026-12-27: a hook also runs in subagents, with an `agent_id`, and `additionalContext` stands beside the result
 //! (<https://code.claude.com/docs/en/hooks>).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -63,23 +64,27 @@ const IN_SCRIPTS: [&str; 7] = [
     "const",
 ];
 
-/// Before such a keyword, and before a method in a script, which has none.
-const MODIFIERS: [&str; 15] = [
-    "pub",
-    "unsafe",
-    "extern",
-    "const",
+/// Before such a keyword.
+const BEFORE_KEYWORD: [&str; 9] = [
+    "pub", "unsafe", "extern", "const", "async", "export", "default", "declare", "abstract",
+];
+
+/// Before a method in a script, which has no keyword.
+const BEFORE_METHOD: [&str; 9] = [
     "async",
     "static",
+    "abstract",
     "get",
     "set",
     "public",
     "private",
     "protected",
     "override",
-    "export",
-    "default",
-    "declare",
+];
+
+/// Before a command in the shell.
+const IN_SHELL: [&str; 10] = [
+    "{", "!", "time", "if", "then", "elif", "else", "while", "until", "do",
 ];
 
 /// The options of `grep`, and of `rg`, that take a value.
@@ -126,12 +131,26 @@ struct Name {
     called: bool,
 }
 
-/// A line that defines something, and the type whose block it stands in.
-struct Definition<'a> {
+/// A line that may define something, and the type whose block it stands in.
+struct Line<'a> {
     file: &'a str,
-    line: &'a str,
+    text: &'a str,
     within: Option<&'a str>,
-    in_enum: bool,
+    block: &'a str,
+}
+
+/// The definitions of one name.
+#[derive(Default)]
+struct Definitions<'a> {
+    count: usize,
+    /// All of them are such as the server lists by name.
+    listed: bool,
+    /// A field, or a variant of an enum, has the name too.
+    shared: bool,
+    /// One of them stands at the top level.
+    at_top: bool,
+    /// By type, whether the server lists its member of the name; `None` when it has several.
+    within: BTreeMap<&'a str, Option<bool>>,
 }
 
 /// Reads the input of the hook from standard input and gives what it answers, if anything.
@@ -216,7 +235,7 @@ fn hint(input: &Value, project: &Path, deadline: Instant) -> Result<Option<Strin
     let symbol = json!(names.join("|"));
     let quoted: Vec<String> = names
         .iter()
-        .map(|name| format!("`{}`", name.trim_end_matches('(')))
+        .map(|name| format!("`{}`", name.trim_matches(['/', '('])))
         .collect();
     let quoted = quoted.join(", ");
     let (are, their) = match names.len() {
@@ -263,12 +282,15 @@ fn searches(input: &Value) -> Vec<Search> {
 }
 
 /// The searches of a shell command, but not those that only filter what another one prints.
-fn searches_of(command: &str, mut directory: PathBuf) -> Vec<Search> {
+fn searches_of(command: &str, directory: PathBuf) -> Vec<Search> {
+    // `None` after a change that is not understood: nothing is said of what is searched then.
+    let mut directory = Some(directory);
     let mut searches = Vec::new();
     let mut outside = Vec::new();
     for (words, piped) in simple_commands(command) {
         let words = words.iter().map(String::as_str);
-        let words: Vec<&str> = words.skip_while(|word| word.contains('=')).collect();
+        let words = words.skip_while(|word| word.contains('=') || IN_SHELL.contains(word));
+        let words: Vec<&str> = words.collect();
         let (arguments, valued) = match words.as_slice() {
             ["("] => {
                 outside.push(directory.clone());
@@ -279,8 +301,13 @@ fn searches_of(command: &str, mut directory: PathBuf) -> Vec<Search> {
                 directory = outside.pop().unwrap_or(directory);
                 continue;
             }
-            ["cd", to, ..] => {
-                directory = entered(directory, to);
+            ["cd" | "pushd", to] => {
+                let to = Some(to).filter(|to| !to.starts_with(['-', '+']));
+                directory = directory.zip(to).map(|(from, to)| entered(from, to));
+                continue;
+            }
+            ["cd" | "pushd" | "popd", ..] => {
+                directory = None;
                 continue;
             }
             ["git", "grep", arguments @ ..] => (arguments, OF_GREP),
@@ -291,9 +318,8 @@ fn searches_of(command: &str, mut directory: PathBuf) -> Vec<Search> {
             },
             [] => continue,
         };
-        if !piped {
-            searches.push(search_of(arguments, valued, directory.clone()));
-        }
+        let directory = directory.clone().filter(|_| !piped);
+        searches.extend(directory.map(|directory| search_of(arguments, valued, directory)));
     }
     searches
 }
@@ -670,6 +696,9 @@ fn defined(root: &Path, names: &[Name], time: Duration) -> Result<Vec<String>, S
     if !variants.is_empty() {
         patterns.push(format!("^[[:space:]]+({variants})[[:space:]]*([,({{=]|$)"));
     }
+    patterns.push(format!(
+        "^[[:space:]]+(pub(\\([a-z]+\\))?[[:space:]]+)?({all}):[[:space:]]"
+    ));
     let mut git = Command::new("git");
     git.args(["-c", "core.fsmonitor=false"]);
     // Above what it finds in a block it shows the line that opens the block: the last that is not indented, also where the
@@ -691,70 +720,104 @@ fn defined(root: &Path, names: &[Name], time: Duration) -> Result<Vec<String>, S
     let found = String::from_utf8_lossy(&found);
     let mut block = ("", "");
     let lines = found.lines().filter_map(|line| line.split_once('\0'));
-    let lines: Vec<Definition> = lines
-        .filter_map(|(file, line)| {
-            if !line.starts_with([' ', '\t']) {
-                block = (file, line);
+    let lines: Vec<Line> = lines
+        .map(|(file, text)| {
+            if !text.starts_with([' ', '\t']) {
+                block = (file, text);
             }
             let opens = (block.0 == file).then_some(block.1);
-            let found = Definition {
+            Line {
                 file,
-                line,
+                text,
                 within: opens.and_then(type_of),
-                in_enum: opens.is_some_and(|opens| opens.contains("enum ")),
-            };
-            is_listed(file, line, opens.unwrap_or_default()).then_some(found)
+                block: opens.unwrap_or_default(),
+            }
         })
         .collect();
 
-    let definitions = |name: &str| -> Vec<&Definition> {
-        let of_name = |found: &&Definition| defines(found.file, found.line, name);
-        lines.iter().filter(of_name).collect()
-    };
-    let only_in = |types: &str, member: &str| {
-        let is_member = |found: &&Definition| {
-            let variant = found.in_enum && starts_with_word(found.line.trim_start(), member);
-            found.within == Some(types) && (variant || defines(found.file, found.line, member))
-        };
-        definitions(types).len() < 2 && lines.iter().filter(is_member).count() == 1
-    };
-    // The types of a method that several have.
-    let owners: Vec<Vec<&str>> = names
+    let found: Vec<Definitions> = names
         .iter()
-        .map(|name| {
-            let found = definitions(&name.path);
-            let all = found.len() > 1 && name.called;
-            let mut types: Vec<&str> = found.iter().filter_map(|found| found.within).collect();
-            types.retain(|types| all && only_in(types, &name.path));
-            types
-        })
+        .map(|name| Definitions::of(last(&name.path), &lines))
         .collect();
-    let shared: Vec<&Vec<&str>> = owners.iter().filter(|types| !types.is_empty()).collect();
-    let in_all = |types: &&str| shared.iter().all(|other| other.contains(types));
-    let common: Vec<&str> = match shared.as_slice() {
-        [first, _, ..] => first.iter().copied().filter(in_all).collect(),
+    // The types that have all methods of which there are several.
+    let several = names.iter().zip(&found);
+    let several = several.filter(|(name, found)| found.count > 1 && name.called);
+    let owners: Vec<BTreeSet<&str>> = several.map(|(_, found)| found.owners().collect()).collect();
+    let common: Vec<&str> = match owners.as_slice() {
+        [first, _, ..] => {
+            let in_all = |types: &&str| owners.iter().all(|other| other.contains(types));
+            first.iter().copied().filter(in_all).collect()
+        }
         _ => Vec::new(),
     };
-    let known = names.iter().zip(&owners).filter_map(|(name, types)| {
-        // Else a field of the same name would fit as well.
+    let only = <[&str; 1]>::try_from(common.as_slice()).ok();
+    let known = names.iter().zip(&found).filter_map(|(name, found)| {
         let call = if name.called { "(" } else { "" };
-        if let Some((types, member)) = name.path.rsplit_once("::") {
-            return only_in(types, member).then(|| format!("{}{call}", name.path));
+        let path = &name.path;
+        if let Some((types, _)) = path.rsplit_once("::") {
+            let one = found.within.get(types) == Some(&Some(true));
+            return one.then(|| format!("{path}{call}"));
         }
-        if definitions(&name.path).len() == 1 {
-            return Some(format!("{}{call}", name.path));
+        if found.count == 1 && !found.listed {
+            return None;
         }
-        let is_receiver = |types: &&&str| {
-            let receiver = name.receiver.replace('_', "");
-            receiver.eq_ignore_ascii_case(types)
-        };
-        let told = types.iter().find(is_receiver).copied();
-        let only = <[&str; 1]>::try_from(common.as_slice()).ok();
-        let only = only.map(|[only]| only).filter(|_| !types.is_empty());
-        told.or(only)
-            .map(|types| format!("{types}::{}{call}", name.path))
+        if found.count == 1 {
+            // Of a struct and a variant with its name, and of a method and its field.
+            return Some(match (found.shared, starts_upper(path)) {
+                (false, _) => format!("{path}{call}"),
+                (true, true) if found.at_top => format!("/{path}"),
+                (true, true) => return None,
+                (true, false) => format!("{path}("),
+            });
+        }
+        let receiver = name.receiver.replace('_', "");
+        let mut types = found.owners().filter(|_| name.called);
+        let told = types.find(|types| receiver.eq_ignore_ascii_case(types));
+        told.or(only.map(|[only]| only).filter(|_| name.called))
+            .map(|types| format!("{types}::{path}{call}"))
     });
     Ok(known.collect())
+}
+
+impl<'a> Definitions<'a> {
+    fn of(name: &str, lines: &[Line<'a>]) -> Self {
+        let mut found = Self {
+            listed: true,
+            ..Self::default()
+        };
+        for line in lines {
+            let start = line.text.trim_start();
+            let holds = line.block.contains("struct ") || line.block.contains("enum ");
+            let start = match start.strip_prefix("pub") {
+                Some(rest) if rest.starts_with([' ', '(']) => {
+                    rest.split_once(' ').map_or("", |(_, rest)| rest)
+                }
+                _ => start,
+            };
+            let indented = line.text.starts_with([' ', '\t']);
+            let member = indented && holds && starts_with_word(start, name);
+            let defines = defines(line.file, line.text, name);
+            found.shared |= member;
+            let listed = is_listed(line.file, line.text, line.block);
+            if defines {
+                found.count += 1;
+                found.listed &= listed;
+                found.at_top |= !indented;
+            }
+            let variant = member && line.block.contains("enum ") && starts_upper(name);
+            if let Some(types) = line.within.filter(|_| defines || variant) {
+                let member = found.within.entry(types);
+                member.and_modify(|one| *one = None).or_insert(Some(listed));
+            }
+        }
+        found
+    }
+
+    /// The types that have one member of the name, which the server lists.
+    fn owners(&self) -> impl Iterator<Item = &'a str> {
+        let single = self.within.iter().filter(|(_, one)| **one == Some(true));
+        single.map(|(types, _)| *types)
+    }
 }
 
 /// Whether the server lists by name what the line defines. Not what stands in a function, and maybe not what stands in
@@ -828,7 +891,6 @@ fn defines(file: &str, line: &str, name: &str) -> bool {
     if start.starts_with(['*', '/']) || start.starts_with("import ") {
         return false;
     }
-    let is_modifier = |word: &str| MODIFIERS.contains(&word);
     let places = line.match_indices(name).map(|(at, _)| line.split_at(at));
     places.into_iter().any(|(before, rest)| {
         let after = &rest[name.len()..];
@@ -836,18 +898,18 @@ fn defines(file: &str, line: &str, name: &str) -> bool {
             return false;
         }
         let mut words = before.split_whitespace();
-        // Not `name(function () {` and `name((one) => {`, which call it.
+        let mut modifiers = words.clone();
+        let modified = modifiers.next().is_some();
+        // Not `name(one, {` and `name((one) => {`, which call it.
         let method = !in_rust
-            && words.clone().all(is_modifier)
+            && words.clone().all(|word| BEFORE_METHOD.contains(&word))
             && after.starts_with(['(', '<'])
-            && !after.contains("function")
-            && !after.contains("=>")
-            && (line.trim_end().ends_with('{')
-                || (after.trim() == "(" && words.clone().count() > 0));
+            && (opens_block(after) || (after.trim() == "(" && modified));
         let keyword = words.next_back().unwrap_or_default();
         // Not of a sentence, as in "the type Order".
         let begins = words.next_back().is_none_or(|word| {
-            is_modifier(word) || word.ends_with(['{', '}', '(', ')', ']', ';', '=', '"'])
+            BEFORE_KEYWORD.contains(&word)
+                || word.ends_with(['{', '}', '(', ')', ']', ';', '=', '"'])
         });
         // Not of `import { type Order }`.
         let whole = in_rust || keyword != "type" || after.trim_start().starts_with(['=', '<']);
@@ -858,6 +920,14 @@ fn defines(file: &str, line: &str, name: &str) -> bool {
         };
         method || (keywords.contains(&keyword) && begins && whole)
     })
+}
+
+/// Whether a `{` ends the text after the last parenthesis of it is closed.
+fn opens_block(text: &str) -> bool {
+    let Some(head) = text.trim_end().strip_suffix('{') else {
+        return false;
+    };
+    head.matches('(').count() == head.matches(')').count()
 }
 
 #[cfg(test)]
@@ -958,6 +1028,17 @@ impl Log {
 enum Exit {
     Wrong,
     Input(u8),
+    HeadMove(HeadMove),
+}
+struct HeadMove {
+    pub(crate) wide_px: u8,
+}
+impl HeadMove {
+    fn wide_px(&self) {}
+}
+fn twice_here() {}
+fn other() {
+    fn twice_here() {}
 }
 ";
         let named = |pattern: &str, line: &str| {
@@ -980,6 +1061,9 @@ enum Exit {
                 "one.push(two.write())",
                 "Registers::push(|Registers::write(",
             ),
+            // The struct and not the variant, the method and not the field.
+            (r"HeadMove", "HeadMove", "/HeadMove"),
+            (r"wide_px", "wide_px", "wide_px("),
             (
                 r"Exit::(Wrong|Input)",
                 "Exit::Wrong, Exit::Input(1)",
@@ -999,6 +1083,7 @@ enum Exit {
             (r"vec\.push\(", "vec.push()"),
             ("Registers::new", "Registers::new()"),
             (r"within\(", "within()"),
+            ("twice_here", "twice_here()"),
             ("Registers::from", "Registers::from()"),
             ("Exit::Other", "Exit::Other"),
         ] {
@@ -1020,6 +1105,8 @@ enum Exit {
             ("a.ts", "  return take(one, {", false),
             ("a.ts", "  public async take(", true),
             ("a.ts", "  take(", false),
+            ("a.ts", "export default take({", false),
+            ("a.ts", "  take(one, {", false),
             ("a.ts", "export type take = One;", true),
             ("a.ts", "import { type take } from 'one';", false),
             ("a.ts", "  type take,", false),
@@ -1067,6 +1154,16 @@ cat a.rs | rg not_this; git grep -n it's\ odd"#;
                 &[("/w/two", "one", "src"), ("/w", "two", "a")],
             ),
             ("make |& grep one", &[]),
+            ("{ cd two; grep one a; }", &[("/w/two", "one", "a")]),
+            ("pushd two && grep one a", &[("/w/two", "one", "a")]),
+            (
+                "for one in a b; do cd two; grep one a; done",
+                &[("/w/two", "one", "a")],
+            ),
+            // Who knows where.
+            ("cd && grep one a", &[]),
+            ("cd - && grep one a", &[]),
+            ("(cd -; grep one a); grep two a", &[("/w", "two", "a")]),
             ("make |\n  grep one", &[]),
             ("make || grep one a", &[("/w", "one", "a")]),
             (

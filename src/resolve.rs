@@ -526,11 +526,12 @@ fn resolve_by(
             if let Some(not_served) = not_served {
                 failure.message.push_str(&format!("; {not_served}"));
             }
+            let indexed = indexed.filter(|_| kind.is_none());
             let place = indexed.and_then(|(file, found)| place_of(session, &file, &found));
             if let Some((file, at)) = place {
                 let (file, line, column) = (quoted(&file.file), at.line + 1, at.column + 1);
                 failure.message = format!(
-                    "{selector:?} is written in a macro, and only its place is known: {file}, line {line}, column {column}; `refs`, `calls` and `definition` take it"
+                    "{selector:?} is written in a macro, and only its place is known: {file}, line {line}, column {column}; `refs` and `definition` take it"
                 );
             }
             Err(failure)
@@ -543,12 +544,17 @@ fn resolve_by(
     }
 }
 
-/// The one candidate that has the very name and stands in the type of the selector.
+/// The one candidate that has the very name and stands in the type of the selector. Of what else a longer path names the
+/// server tells nothing.
 fn indexed_as(
     candidates: &[(String, WorkspaceCandidate)],
     selector: &Selector,
 ) -> Option<(String, WorkspaceCandidate)> {
-    let container = selector.containers().next();
+    let mut containers = selector.containers();
+    let container = containers.next();
+    if selector.is_anchored() || containers.next().is_some() {
+        return None;
+    }
     let mut fitting = candidates.iter().filter(|(_, candidate)| {
         bare(last_part(&candidate.name)) == bare(selector.name())
             && container.is_none_or(|name| candidate.container.as_deref() == Some(name))
@@ -557,7 +563,8 @@ fn indexed_as(
     only.filter(|_| fitting.next().is_none())
 }
 
-/// Where the name of a candidate stands.
+/// Where the name of a candidate stands that its file does not list. `None` where the macro makes up the name: the server
+/// gives the call of the macro then, and would answer for that.
 fn place_of(
     session: &mut Session,
     file: &str,
@@ -566,6 +573,16 @@ fn place_of(
     let source = session.file_if_readable(file)?;
     let range = source.snapshot.byte_range(found.range?, found.encoding)?;
     let (line, column) = source.snapshot.scalar_position(range.start)?;
+    let text = source.snapshot.text();
+    let rest = text[range.start..].trim_start_matches("r#");
+    let name = bare(last_part(&found.name));
+    let named = rest.strip_prefix(name);
+    let named = named.is_some_and(|rest| !rest.starts_with(is_word));
+    let mut symbols = source.symbols.iter();
+    let listed = symbols.any(|symbol| symbol.selection.start == range.start);
+    if listed || !named {
+        return None;
+    }
     Some((source, SourcePosition { line, column }))
 }
 

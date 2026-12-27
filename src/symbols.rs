@@ -477,7 +477,13 @@ pub struct InvalidSelector;
 
 impl Selector {
     pub fn parse(text: &str) -> Result<Self, InvalidSelector> {
+        // Not of `impl Marker for ()`.
+        let is_name = |name: &&str| {
+            let last = name.rsplit('/').next().unwrap_or_default();
+            !last.is_empty() && !last.contains(char::is_whitespace)
+        };
         let call = text.strip_suffix("()").or(text.strip_suffix('('));
+        let call = call.filter(is_name);
         let (text, called) = (call.unwrap_or(text), call.is_some());
         let relative = text.strip_prefix('/');
         let segments: Vec<String> = relative
@@ -517,6 +523,11 @@ impl Selector {
     /// Whether it is more than a name.
     pub fn is_path(&self) -> bool {
         self.anchored || self.has_container()
+    }
+
+    /// Whether it is the whole path from the top level of a file.
+    pub fn is_anchored(&self) -> bool {
+        self.anchored
     }
 
     /// Whether it says what the symbol stands in, such as its type.
@@ -1142,6 +1153,19 @@ mod tests {
         assert_eq!(starts(&symbols, "create", None), [10, 40]);
         assert_eq!(starts(&symbols, "UserService/create", None), [10]);
         assert_eq!(starts(&symbols, "Service/create", None), NOTHING);
+    }
+
+    #[test]
+    fn a_parenthesis_at_the_end_is_of_a_call_and_not_of_a_type() {
+        for (text, called, name) in [
+            ("One/take(", true, "take"),
+            ("One::take()", true, "take"),
+            ("impl Marker for ()", false, "impl Marker for ()"),
+            ("impl Marker for fn()", false, "impl Marker for fn()"),
+        ] {
+            let selector = Selector::parse(text).unwrap();
+            assert_eq!((selector.called, selector.name()), (called, name));
+        }
     }
 
     #[test]

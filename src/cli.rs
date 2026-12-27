@@ -125,13 +125,12 @@ pub fn names_in(symbol: &str) -> Option<Vec<String>> {
     }
     let mut names: Vec<String> = Vec::new();
     for part in symbol.split('|') {
-        let name = part.trim().trim_end_matches(['\\', '(']).trim_end();
-        let called = if part.contains('(') { "(" } else { "" };
-        let known = names
-            .iter()
-            .any(|known| known.trim_end_matches('(') == name);
-        if !name.is_empty() && !known {
-            names.push(format!("{name}{called}"));
+        let part = part.replace('\\', "");
+        let name = part.trim();
+        let bare = |name: &str| name.trim_end_matches(['(', ')', ' ']).to_owned();
+        let known = names.iter().any(|known| bare(known) == bare(name));
+        if !bare(name).is_empty() && !known {
+            names.push(name.to_owned());
         }
     }
     Some(names)
