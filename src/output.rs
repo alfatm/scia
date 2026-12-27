@@ -470,19 +470,35 @@ fn places_in(message: &str) -> (Vec<&str>, Vec<&str>) {
     lines.partition(|line| !line.starts_with("and "))
 }
 
+/// How many a line such as `and 12 more: …` stands for.
+fn left_out(line: &str) -> Option<usize> {
+    let (count, _) = line.strip_prefix("and ")?.split_once(" more")?;
+    count.parse().ok()
+}
+
 /// The answer with at most `shown` of the lines in each of these warnings; `None` when none has more.
 fn with_lines(success: &Success, shown: usize) -> Option<Success> {
     let cut = |message: &str| {
-        let (places, after) = places_in(message);
-        let left = places.len().saturating_sub(shown);
-        let first = message.lines().next().filter(|_| left > 0)?;
         const REST: &str = "`refs --in PATH` lists those of one file or directory";
-        if shown == 0 {
-            return Some(format!("{first} they do not fit here, {REST}"));
+        let (places, after) = places_in(message);
+        let mut left = places.len().saturating_sub(shown);
+        let first = message.lines().next().filter(|_| left > 0)?;
+        // Those left out before are of the same kind; those outside of the path that was asked for are not.
+        let mut others = Vec::new();
+        for line in after {
+            match left_out(line) {
+                Some(count) => left += count,
+                None => others.push(line),
+            }
         }
         let rest = format!("and {left} more that do not fit here: {REST}");
-        let lines = [&[first], &places[..shown], &[&*rest], &after].concat();
-        Some(lines.join("\n"))
+        let none = format!("{first} they do not fit here, {REST}");
+        let lines = if shown == 0 {
+            vec![&*none]
+        } else {
+            [&[first], &places[..shown], &[&*rest]].concat()
+        };
+        Some([lines, others].concat().join("\n"))
     };
     let mut fewer = success.clone();
     let mut any = false;
@@ -574,10 +590,7 @@ fn shrink_groups(
     render: impl Fn(&Success) -> String,
 ) -> Option<String> {
     for &(part, field) in parts {
-        let sizes = groups
-            .iter()
-            .filter_map(|group| entries(&group[part][field]));
-        let total = sizes.sum();
+        let total = groups.iter().map(|group| size(&group[part][field])).sum();
         let mut with = |count: usize| {
             let shared = share_part(&groups, (part, field), count);
             success.result["symbols"] = json!(shared);
@@ -594,11 +607,28 @@ fn shrink_groups(
     None
 }
 
+/// How many entries a list or lines a source has. One line has no place to be cut, but can be left out.
+fn size(value: &Value) -> usize {
+    match value {
+        Value::Array(items) => items.len(),
+        Value::String(source) if !source.is_empty() => line_ends(source).len() + 1,
+        _ => 0,
+    }
+}
+
 /// The same as `share` for one part of what is said of several symbols, whose lists have pages.
 fn share_part(groups: &[Value], (part, field): (&str, &str), count: usize) -> Vec<Value> {
-    let size = |group: &Value| entries(&group[part][field]).unwrap_or_default();
+    let size = |group: &Value| size(&group[part][field]);
     let sizes: Vec<usize> = groups.iter().map(size).collect();
-    let kept = even_parts(&sizes, count);
+    // The shortest source first, or a very long line of one would leave no room for the others.
+    let weight = |at: &usize| groups[*at][part][field].as_str().map_or(0, str::len);
+    let mut order: Vec<usize> = (0..groups.len()).collect();
+    order.sort_by_key(weight);
+    let ordered: Vec<usize> = order.iter().map(|at| sizes[*at]).collect();
+    let mut kept = vec![0; groups.len()];
+    for (at, count) in order.into_iter().zip(even_parts(&ordered, count)) {
+        kept[at] = count;
+    }
     let mut groups = groups.to_vec();
     for ((group, kept), size) in groups.iter_mut().zip(kept).zip(sizes) {
         if kept < size {
@@ -1199,12 +1229,18 @@ fn each_symbol(text: &mut String, command: &str, groups: &[Value]) {
     }
 }
 
-/// The text of an answer about several symbols, for each its own; any other is one.
-pub fn of_each_symbol(answer: &str) -> Vec<&str> {
+/// The text of an answer about the symbols `names`, for each its own; any other is one.
+pub fn of_each_symbol<'a>(answer: &'a str, names: &[String]) -> Vec<&'a str> {
+    // Only the next one: a line of a source may look like the head of a symbol.
+    let mut names = names
+        .iter()
+        .map(|name| format!("{ONE_SYMBOL}{name}"))
+        .peekable();
     let mut starts: Vec<usize> = Vec::new();
     let mut at = 0;
     for line in answer.split_inclusive('\n') {
-        if line.starts_with(ONE_SYMBOL) {
+        let head = names.next_if(|head| head == line.trim_end_matches('\n'));
+        if head.is_some() {
             starts.push(at);
         }
         at += line.len();
@@ -1216,6 +1252,14 @@ pub fn of_each_symbol(answer: &str) -> Vec<&str> {
         .zip(ends)
         .map(|(from, to)| &answer[from..to])
         .collect()
+}
+
+/// Whether the text of one of several symbols tells why there is no answer.
+pub fn tells_failure(of_symbol: &str) -> bool {
+    let mut lines = of_symbol
+        .lines()
+        .skip_while(|line| !line.starts_with(ONE_SYMBOL));
+    lines.nth(1).is_some_and(|line| line.starts_with("error "))
 }
 
 /// Each workspace under its own root, because the files in the lines are relative to it.
@@ -2382,6 +2426,18 @@ mod tests {
         }));
         success.command = "inspect";
         success
+    }
+
+    #[test]
+    fn a_source_does_not_look_like_the_answer_about_another_symbol() {
+        let answer = "! warning\nsymbol a\nconst A = \"\nsymbol table\nerror none\n\"\nsymbol b\nerror timeout: late\n";
+        let names = ["a", "b"].map(str::to_owned);
+        let [of_a, of_b] = of_each_symbol(answer, &names)[..] else {
+            panic!("{answer}");
+        };
+        assert_eq!(of_b, "symbol b\nerror timeout: late\n");
+        assert_eq!([of_a, of_b].map(tells_failure), [false, true]);
+        assert_eq!([of_a, of_b].concat(), answer);
     }
 
     #[test]

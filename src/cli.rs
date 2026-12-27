@@ -120,7 +120,9 @@ pub struct PlaceArgs {
 
 /// The symbols of `a|b`; `None` for a single one. An agent has them from a text search: `a\|b` and `a\(|b(`.
 pub fn names_in(symbol: &str) -> Option<Vec<String>> {
-    if !symbol.contains('|') {
+    // In the name that a server gives to `it("a|b", …)` the bar belongs to the text.
+    let quotes = ["\"", "`", "('"];
+    if !symbol.contains('|') || quotes.iter().any(|quote| symbol.contains(quote)) {
         return None;
     }
     let mut names: Vec<String> = Vec::new();
@@ -890,6 +892,16 @@ fn parse_digest(text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bar_parts_symbols_but_not_the_text_in_one() {
+        let names = |symbol| names_in(symbol).unwrap_or_default();
+        assert_eq!(names("a\\|T/b\\(|a("), ["a", "T/b("]);
+        assert_eq!(names("Args<'a>/push|b"), ["Args<'a>/push", "b"]);
+        for one in ["a", "it(\"a|b\") callback", "it('a|b') callback", "`a|b`"] {
+            assert_eq!(names_in(one), None, "{one}");
+        }
+    }
 
     fn parsed(words: &[&str]) -> Parsed {
         let arguments: Vec<OsString> = words.iter().map(OsString::from).collect();

@@ -20,7 +20,7 @@ use crate::backend::{
 };
 use crate::cli::{Client, GlobalOptions, default_bytes, names_in};
 use crate::gain::{Question, Session};
-use crate::output::{Exit, Failure, Format, Meta, of_each_symbol, other_symbols};
+use crate::output::{Exit, Failure, Format, Meta, of_each_symbol, other_symbols, tells_failure};
 use crate::schema;
 use crate::setup::NOWHERE;
 use crate::symbols::Selector;
@@ -439,19 +439,18 @@ fn count(session: &Session, request: &Value, answer: &Value, tools: &[Tool]) -> 
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
     let names = names_in(symbol).filter(|_| tool.command != "calls");
     let names = names.unwrap_or_else(|| vec![symbol.to_owned()]);
-    let texts = of_each_symbol(text);
+    let texts = of_each_symbol(text, &names);
     for (at, name) in names.iter().enumerate() {
         let Ok(selector) = Selector::parse(name) else {
             continue;
         };
         // A refusal of all of them is one text.
         let text = texts.get(at).copied().unwrap_or_default();
-        let failed = text.lines().any(|line| line.starts_with("error "));
         let question = Question {
             name: selector.name(),
             scope: given["in"].as_str(),
             count: given["count"] == true,
-            answered: result["isError"] == false && !failed,
+            answered: result["isError"] == false && !tells_failure(text),
             answer: text.len(),
             others: other_symbols(text),
         };

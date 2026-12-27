@@ -127,6 +127,7 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word. F
   limits of the server, such as 1000 uses: `NOT COMPLETE` then still says so.
 - `--max-output-bytes N` cuts an answer to N bytes: at least 1024, by default 16384 for compact, 24576 for a list there, and
   1048576 for JSON. A cut answer says `truncated`, and `--offset` goes on from there, in `read` too, where it counts lines.
+  Lines of `unresolved_uses` go first and without that word: the warning itself counts those that do not fit.
 - `refs` gives the line of each use in the compact form, and in JSON only with `--include-source`.
 
 ## What an answer may lack

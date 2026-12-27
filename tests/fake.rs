@@ -863,7 +863,13 @@ fn the_warnings_of_several_symbols_leave_room_for_an_answer() {
     let text = "fn target() {}\nfn other() {}\n";
     let calls = "    target(); other();\n".repeat(30);
     let calls = format!("fn caller() {{\n{calls}}}\n");
-    let mut fake = Fake::new(&[(LIB, text), ("src/calls.rs", &calls)]);
+    let more = format!("fn second() {{\n{}}}\n", "    target();\n".repeat(7));
+    let files = [
+        (LIB, text),
+        ("src/calls.rs", &*calls),
+        ("src/more.rs", &*more),
+    ];
+    let mut fake = Fake::new(&files);
     fake.capabilities["definitionProvider"] = json!(true);
     let defined = |name: &str| {
         let line = format!("fn {name}() {{}}");
@@ -888,8 +894,8 @@ fn the_warnings_of_several_symbols_leave_room_for_an_answer() {
     };
     // The head, an even part of 20 lines, and how many more there are.
     assert_eq!(warned(&[]), [12, 12]);
-    assert_eq!(warned(&["--all"]), [31, 31]);
-    assert_eq!(warned(&["--max-output-bytes", "1800"]), [1, 1]);
+    assert_eq!(warned(&["--all"]), [38, 31]);
+    assert_eq!(warned(&["--max-output-bytes", "1800"]), [7, 7]);
 
     // With `--all` as many as fit, before a use is left out; of one symbol, too.
     let alone = ["--file", LIB, "--all", "--max-output-bytes", "1700"];
@@ -900,10 +906,42 @@ fn the_warnings_of_several_symbols_leave_room_for_an_answer() {
     let lines = warnings.find(|one| one["code"] == "unresolved_uses");
     let message = lines.unwrap()["message"].as_str().unwrap();
     let shown = message.lines().count() - 2;
-    assert!((20..30).contains(&shown), "{message}");
-    let left = format!("\nand {} more that do not fit here: ", 30 - shown);
+    assert!((20..37).contains(&shown), "{message}");
+    let left = format!("\nand {} more that do not fit here: ", 37 - shown);
     assert!(message.contains(&left), "{message}");
-    assert_eq!(alone["meta"]["truncated"], false);
+
+    // Those left out before are counted with the others, and those outside of the path are told apart from them.
+    let within = |bytes: &str| {
+        let refs = [
+            "refs",
+            "target|other",
+            "--file",
+            LIB,
+            "--in",
+            "src/calls.rs",
+        ];
+        let answer = fake.scia(&[&refs[..], &["--max-output-bytes", bytes]].concat());
+        let answer = answer.ok();
+        let warnings = &answer["result"]["symbols"][0]["meta"]["warnings"];
+        let mut warnings = warnings.as_array().unwrap().iter();
+        let told = warnings.find(|one| one["code"] == "unresolved_uses");
+        told.unwrap()["message"].as_str().unwrap().to_owned()
+    };
+    let cut = within("1900");
+    let lines: Vec<&str> = cut.lines().collect();
+    let [_, places @ .., rest, outside] = &lines[..] else {
+        panic!("{cut}");
+    };
+    assert!((1..10).contains(&places.len()), "{cut}");
+    let left = format!("and {} more that do not fit here: ", 30 - places.len());
+    assert!(rest.starts_with(&left), "{cut}");
+    assert!(outside.starts_with("and 7 outside of the path: "), "{cut}");
+    let none = within("1500");
+    let [first, outside] = none.lines().collect::<Vec<_>>()[..] else {
+        panic!("{none}");
+    };
+    assert!(first.contains("they do not fit here"), "{none}");
+    assert!(outside.starts_with("and 7 outside of the path: "), "{none}");
 }
 
 #[test]
@@ -963,6 +1001,66 @@ fn the_sources_of_several_symbols_are_cut_last_and_in_equal_parts() {
     let rest = fake.scia(&["read", "target", "--file", LIB, "--offset", next]);
     let rest = rest.ok()["result"]["source"].take();
     assert_eq!(rest.as_str().unwrap().lines().count(), 42 - lines);
+
+    let asked = [
+        "inspect",
+        "target|other",
+        "--file",
+        LIB,
+        "--source",
+        "--refs",
+        "100",
+    ];
+    let limits = ["--format", "compact", "--max-output-bytes", "1024"];
+    let shown = fake.scia(&[&asked[..], &limits].concat());
+    let shown = shown.stdout();
+    assert!(shown.len() <= 1024);
+    let of_target =
+        scia::output::of_each_symbol(shown, &["target".to_owned(), "other".to_owned()])[0];
+    for told in [
+        "! NOT COMPLETE: uses were left out; for all of them call `refs` with the same symbol\n",
+        "for the next ones call `read` with the same symbol and offset ",
+        "\nfn target() {\n",
+    ] {
+        assert!(of_target.contains(told), "{shown}");
+    }
+}
+
+#[test]
+fn a_long_line_and_many_candidates_cost_the_other_symbols_nothing() {
+    let long = format!("const LONG: &str = \"{}\";", "x".repeat(5000));
+    let same = "mod a { fn same() {} }\n".repeat(10);
+    let text = format!("{long}\nfn other() {{}}\n{same}");
+    let fake = Fake::new(&[(LIB, &text)]);
+    let line = |number: usize| {
+        let at = |character: usize| json!({"line": number, "character": character});
+        json!({
+            "name": "same", "kind": FUNCTION,
+            "range": {"start": at(8), "end": at(20)},
+            "selectionRange": {"start": at(11), "end": at(15)},
+        })
+    };
+    let mut symbols = vec![
+        symbol(&text, "LONG", 14, &long, json!([])),
+        symbol(&text, "other", FUNCTION, "fn other() {}", json!([])),
+    ];
+    symbols.extend((2..12).map(line));
+    fake.answers(&json!({fake.symbols_of(LIB): {"result": symbols}}));
+    let ask = |bytes: &str| {
+        let asked = ["inspect", "LONG|other|same", "--file", LIB, "--source"];
+        let answer = fake.scia(&[&asked[..], &["--max-output-bytes", bytes]].concat());
+        assert!(answer.stdout().len() <= bytes.parse().unwrap());
+        answer.ok()["result"]["symbols"].take()
+    };
+    let candidates = |groups: &Value| groups[2]["error"]["candidates"].as_array().unwrap().len();
+    let cut = ask("5000");
+    assert_eq!(cut[0]["source"]["source"], "");
+    assert_eq!(cut[0]["source"]["reason"], "output_budget");
+    assert_eq!(cut[1]["source"]["source"], "fn other() {}");
+    assert_eq!(candidates(&cut), 10);
+    let least = ask("1900");
+    assert!((1..10).contains(&candidates(&least)), "{least}");
+    assert_eq!(least[2]["error"]["candidatesTruncated"], true);
 }
 
 #[test]
@@ -1059,7 +1157,7 @@ fn several_symbols_share_the_output_and_each_tells_how_to_go_on() {
     );
     let shown = shown.stdout();
     assert!(shown.len() <= 3000);
-    let told = scia::output::of_each_symbol(shown);
+    let told = scia::output::of_each_symbol(shown, &["target".to_owned(), "other".to_owned()]);
     assert_eq!(told.concat(), shown);
     for (told, name) in told.iter().zip(["symbol target\n", "symbol other\n"]) {
         assert!(told.contains(name), "{told}");
