@@ -9,8 +9,8 @@
   a flag of `bitflags!`, can be asked for by name in `refs` and `definition`.
 - **Claude Code is reminded of scia when it searches for a symbol with `grep`.** Agents that knew the tools did not use them. After
   such a search one line now names the question to `refs` that answers it, for a subagent and for another worktree too, and with
-  the type when `registers.push(` or the other names tell which `push` is meant. At most three times for each agent, only for
-  symbols that the project defines, and without starting a server. Run `scia setup` again
+  the type when `registers.push(` or the other names tell which `push` is meant. At most three times for each agent, not after
+  it has asked scia, only for symbols that the project defines, and without starting a server. Run `scia setup` again
   to get it; `claude plugin disable scia-hint@skills-dir` turns it off.
 
 ## 1.3.0

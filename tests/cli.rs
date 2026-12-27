@@ -3787,12 +3787,13 @@ fn an_agent_is_told_of_refs_after_a_text_search_and_not_for_ever() {
     let fixture = Fixture::cold();
     let runtime = fixture.path("runtime");
     std::fs::create_dir(&runtime).unwrap();
+    let asked_with = std::cell::Cell::new("Bash");
     let hint = |agent: Option<&str>, command: &str, output: &str| -> Value {
         let mut input = json!({
             "session_id": "s",
             "cwd": fixture.workspace(),
             "hook_event_name": "PostToolUse",
-            "tool_name": "Bash",
+            "tool_name": asked_with.get(),
             "tool_input": {"command": command},
             "tool_response": {"stdout": output},
         });
@@ -3834,6 +3835,12 @@ fn an_agent_is_told_of_refs_after_a_text_search_and_not_for_ever() {
     assert_eq!(hint(None, search.0, search.1), Value::Null);
     // A subagent has not read what the one that started it was told.
     assert_ne!(hint(Some("a1"), search.0, search.1), Value::Null);
+
+    // Who has asked scia is not reminded of it.
+    asked_with.set("mcp__scia__refs");
+    assert_eq!(hint(Some("a1"), "", ""), Value::Null);
+    asked_with.set("Bash");
+    assert_eq!(hint(Some("a1"), search.0, search.1), Value::Null);
 }
 
 #[test]

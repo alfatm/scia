@@ -2,7 +2,7 @@
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "Bash|Grep",
+        "matcher": "Bash|Grep|mcp__scia__.*",
         "hooks": [
           {
             "type": "command",

@@ -162,8 +162,15 @@ pub fn run() -> Option<Value> {
     let project = given.unwrap_or_else(|| directory_of(&input));
     let slot = slot(&input)?;
     // Before anything is searched for.
-    let spent = place_of(&slot, HINTS).exists();
+    let last = place_of(&slot, HINTS);
+    let spent = last.exists();
     if spent {
+        return None;
+    }
+    let asked = input["tool_name"].as_str().unwrap_or_default();
+    if asked.starts_with("mcp__scia__") {
+        // Who asks scia needs no reminder. Without the file it only gets one.
+        let _ = OpenOptions::new().write(true).create_new(true).open(last);
         return None;
     }
     // Without an answer in time it counts as given: the next search would wait as long.
