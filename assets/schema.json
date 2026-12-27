@@ -1057,6 +1057,38 @@
         }
       ]
     },
+    "gain": {
+      "type": "object",
+      "description": "an estimate, 4 bytes a token; with --line only `line`",
+      "properties": {
+        "line": {"type": "string", "description": "all of it in one line"},
+        "days": {"type": "integer", "minimum": 1},
+        "questions": {"type": "integer", "minimum": 0, "description": "answered `refs`, `inspect` and `calls` of `scia mcp`"},
+        "searchTokens": {"type": "integer", "minimum": 0, "description": "what a text search for the names gives, once for each name of a session"},
+        "answerTokens": {"type": "integer", "minimum": 0},
+        "descriptionTokens": {"type": "integer", "minimum": 0, "description": "the instructions of the server and the descriptions of its tools"},
+        "savedTokens": {"type": "integer", "description": "the first of these three without the others; below 0 when scia cost more"},
+        "otherSymbols": {"type": "integer", "minimum": 0, "description": "places that look like a use, of which the server says that they are of another symbol"},
+        "projects": {
+          "type": "array",
+          "description": "that saved most first; the worktrees of a repository are one",
+          "items": {
+            "type": "object",
+            "properties": {
+              "project": {"type": "string"},
+              "questions": {"type": "integer", "minimum": 0},
+              "savedTokens": {"type": "integer"},
+              "otherSymbols": {"type": "integer", "minimum": 0}
+            },
+            "required": ["project", "questions", "savedTokens", "otherSymbols"],
+            "additionalProperties": false
+          }
+        },
+        "projectsNotShown": {"type": "integer", "minimum": 0}
+      },
+      "required": ["line"],
+      "additionalProperties": false
+    },
     "setup": {
       "type": "object",
       "properties": {

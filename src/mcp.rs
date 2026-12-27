@@ -18,9 +18,11 @@ use crate::backend::{
     canonical_root, current_directory, enclosing_workspace, text_of, workspace_root,
 };
 use crate::cli::{Client, GlobalOptions, default_bytes};
-use crate::output::{Exit, Failure, Format, Meta};
+use crate::gain::{Question, Session};
+use crate::output::{Exit, Failure, Format, Meta, other_symbols};
 use crate::schema;
 use crate::setup::NOWHERE;
+use crate::symbols::Selector;
 
 /// The newest first.
 const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2024-11-05"];
@@ -351,6 +353,7 @@ pub fn serve() -> std::io::Result<()> {
     // Now, because later another version may stand there under a name that no longer leads to it.
     let executable = std::env::current_exe()?;
     let tools = Tool::all();
+    let session = Session::default();
     let output = Mutex::new(std::io::stdout());
     let send = |message: &Value| {
         let mut output = output
@@ -372,16 +375,58 @@ pub fn serve() -> std::io::Result<()> {
                     continue;
                 }
             };
-            let (executable, tools, send) = (&executable, &tools, &send);
+            let (executable, tools, send, session) = (&executable, &tools, &send, &session);
             scope.spawn(move || {
                 let answer = answer(&request, tools, |line| run(executable, line));
                 if let Some(answer) = answer {
                     send(&answer);
+                    // Now, so that the agent does not wait for it.
+                    let counted = count(session, &request, &answer, tools);
+                    if let Err(reason) = counted {
+                        let _ = writeln!(std::io::stderr(), "scia: {reason}");
+                    }
                 }
             });
         }
         Ok(())
     })
+}
+
+/// For `scia gain`: what this answer has cost the agent and what it has spared it.
+fn count(session: &Session, request: &Value, answer: &Value, tools: &[Tool]) -> Result<(), String> {
+    let size = |tool: &Tool| tool.listed().to_string().len();
+    let given = &request["params"]["arguments"];
+    let root = root_of(given["workspace"].as_str())?;
+    // A client that is open nowhere in particular.
+    let Some(root) = root.or_else(|| current_directory().ok()) else {
+        return Ok(());
+    };
+    if request["method"] == "tools/list" {
+        let hot = tools.iter().filter(|tool| HOT.contains(&tool.command));
+        let all = INSTRUCTIONS.len() + hot.map(size).sum::<usize>();
+        return session.described(&root, "", all);
+    }
+    let name = request["params"]["name"].as_str().unwrap_or_default();
+    let Some(tool) = tools.iter().find(|tool| tool.name() == name) else {
+        return Ok(());
+    };
+    if !HOT.contains(&tool.command) {
+        // The client has looked it up.
+        session.described(&root, tool.command, size(tool))?;
+    }
+    let selector = given["symbol"].as_str().map(Selector::parse);
+    let (Some(Ok(selector)), "refs" | "inspect" | "calls") = (selector, tool.command) else {
+        return Ok(());
+    };
+    let result = &answer["result"];
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    let question = Question {
+        name: selector.name(),
+        answered: result["isError"] == false,
+        answer: text.len(),
+        others: other_symbols(text),
+    };
+    session.asked(&root, &question)
 }
 
 /// `None` for a notification and for what is no request.
@@ -471,14 +516,22 @@ fn interrupted(effect: Effect) -> &'static str {
     }
 }
 
+/// Where a call works: in the workspace it names, or in that of the client.
+fn root_of(workspace: Option<&str>) -> Result<Option<PathBuf>, String> {
+    match workspace {
+        Some(given) => {
+            let root = canonical_root(Path::new(given));
+            root.map(Some).map_err(|failure| failure.message)
+        }
+        None => Ok(current_directory()
+            .ok()
+            .and_then(|directory| enclosing_workspace(&directory))),
+    }
+}
+
 /// `None` when the command has started and nothing is known of its end.
 fn run(executable: &Path, line: &Line) -> Result<Option<Output>, String> {
-    let root = match &line.workspace {
-        Some(given) => Some(canonical_root(Path::new(given)).map_err(|failure| failure.message)?),
-        None => current_directory()
-            .ok()
-            .and_then(|directory| enclosing_workspace(&directory)),
-    };
+    let root = root_of(line.workspace.as_deref())?;
     let mut command = Command::new(executable);
     if let Some(root) = &root {
         // In the root, wherever the client has started: answers name files from there, and are given back.

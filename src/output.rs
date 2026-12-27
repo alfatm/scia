@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::edit::UNCHECKED;
+use crate::gain::rounded;
 use crate::pages::shortened;
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -846,6 +847,7 @@ fn success_compact(success: &Success) -> String {
         "doctor" => examined(&mut text, result),
         "schema" => described(&mut text, result),
         "setup" => set_up(&mut text, result),
+        "gain" => gained(&mut text, result),
         "skill install" => installed(&mut text, result),
         "find" if result["workspaces"].is_array() => {
             let groups = result["workspaces"].as_array();
@@ -1155,6 +1157,38 @@ fn set_up(text: &mut String, result: &Value) {
     line(text, &format!("next: {}", word(&result["next"])));
 }
 
+fn gained(text: &mut String, result: &Value) {
+    line(text, result["line"].as_str().unwrap_or_default());
+    let Some(projects) = result["projects"].as_array() else {
+        return;
+    };
+    let tokens = |of: &Value, name: &str| rounded(of[name].as_i64().unwrap_or_default());
+    let shown = format!(
+        "{} questions about a name. A text search for these names gives ~{} tokens, scia gave ~{} and ~{} of its own descriptions.",
+        result["questions"],
+        tokens(result, "searchTokens"),
+        tokens(result, "answerTokens"),
+        tokens(result, "descriptionTokens"),
+    );
+    line(text, &shown);
+    for project in projects {
+        let path = project["project"].as_str().unwrap_or_default();
+        let (saved, questions) = (tokens(project, "savedTokens"), &project["questions"]);
+        line(
+            text,
+            &format!("  ~{saved} tokens  {questions} questions  {path}"),
+        );
+    }
+    let more = result["projectsNotShown"].as_u64().unwrap_or_default();
+    if more > 0 {
+        line(text, &format!("  and {more} more projects"));
+    }
+    line(
+        text,
+        "An estimate, 4 bytes a token: what an agent would have read without scia nobody knows. Counted are `refs`, `inspect` and `calls` through MCP.",
+    );
+}
+
 fn installed(text: &mut String, result: &Value) {
     line(text, result["directory"].as_str().unwrap_or_default());
     for file in result["files"].as_array().into_iter().flatten() {
@@ -1276,6 +1310,18 @@ fn elsewhere(text: &mut String, elsewhere: &Value) {
         let reason = "  Rust takes the trait's method there although the type has its own: on a reference, one with `&self` comes before one with `self`";
         line(text, reason);
     }
+}
+
+/// What `elsewhere` has told, from the text of an answer.
+pub fn other_symbols(answer: &str) -> u64 {
+    let told = answer.lines().find_map(|line| {
+        let (total, _) = line
+            .trim_start()
+            .strip_prefix("checked: ")?
+            .split_once(" other places in ")?;
+        total.parse().ok()
+    });
+    told.unwrap_or_default()
 }
 
 /// What was looked into already. What no language server can know is said after that, since it is rare.
@@ -2116,6 +2162,7 @@ mod tests {
         let lines: Vec<&str> = whole.lines().collect();
         assert_eq!(lines[0], "1 references (LSP scope)");
         assert!(lines[1].starts_with("checked: 7 other places"), "{whole}");
+        assert_eq!(other_symbols(&whole), 7);
         assert_eq!(
             lines[2],
             "  no use: b.rs:5 calls `impl T for A/f`  self.f()"
@@ -2123,7 +2170,9 @@ mod tests {
         assert!(lines[3].contains("`&self` comes before one with `self`"));
         assert_eq!(lines[4], "  a.rs  1");
         success.result["elsewhere"] = json!({"total": 0, "unknown": 2, "namesakes": []});
-        assert!(!success_compact(&success).contains("checked"));
+        let whole = success_compact(&success);
+        assert!(!whole.contains("checked"));
+        assert_eq!(other_symbols(&whole), 0);
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub mod delete;
 pub mod delta;
 pub mod doctor;
 pub mod edit;
+pub mod gain;
 pub mod inspect;
 pub mod mcp;
 mod mentions;

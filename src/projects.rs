@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -764,6 +764,9 @@ pub fn svelte_projects(root: &Path, time: Duration) -> Result<Vec<String>, Failu
     Ok(projects.into_keys().collect())
 }
 
+/// Of what is counted of a line: nobody reads one of minified code.
+const LONGEST_LINE: usize = 500;
+
 fn grep(
     root: &Path,
     text: &str,
@@ -802,6 +805,33 @@ fn grep(
         .filter(|name| !name.is_empty())
         .filter_map(|name| String::from_utf8(name.to_vec()).ok())
         .collect())
+}
+
+/// How many bytes a search for the whole word prints, with the file and the number of each line.
+pub fn size_of_text_search(root: &Path, name: &str, time: Duration) -> Result<u64, String> {
+    let grep = |scope: &str| {
+        let mut git = Command::new("git");
+        git.args(["-c", "core.fsmonitor=false", "grep", scope])
+            .args(["-nwIF", "--no-color", "--no-full-name"])
+            .args(["--no-ignore-case", "-e", name]);
+        output(git.current_dir(root), time)
+    };
+    // The second is for a directory that is in no repository.
+    let found = grep("--untracked").or_else(|_| grep("--no-index"))?;
+    let lines = found.split_inclusive(|byte| *byte == b'\n');
+    Ok(lines.map(|line| line.len().min(LONGEST_LINE) as u64).sum())
+}
+
+/// The directory of the repository itself for one of its worktrees, so that these count as one project.
+pub fn main_repository(root: &Path, time: Duration) -> PathBuf {
+    let mut git = Command::new("git");
+    git.args(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    let own = output(git.current_dir(root), time).ok();
+    let own = own.and_then(|own| String::from_utf8(own).ok());
+    let own = own.map(|own| PathBuf::from(own.trim_end_matches('\n')));
+    let own = own.filter(|own| own.ends_with(".git"));
+    let main = own.and_then(|own| own.parent().map(Path::to_owned));
+    main.unwrap_or_else(|| root.to_owned())
 }
 
 /// What `git grep` prints, unless it fails or takes too long.
@@ -973,6 +1003,50 @@ mod tests {
                 );
                 assert_eq!(found(&root, "-e", true), [""; 0], "{repository} {below}");
             }
+        }
+    }
+
+    #[test]
+    fn a_text_search_has_the_size_of_what_it_prints() {
+        for repository in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path();
+            if repository {
+                git(root, &["init", "--quiet"]);
+            }
+            let long = format!("krate {}\n", "x".repeat(2 * LONGEST_LINE));
+            for (file, text) in [
+                ("a.rs", "a\n  krate()\nkrates\n"),
+                ("b.md", "Krate, krate"),
+                ("c.js", &long),
+            ] {
+                std::fs::write(root.join(file), text).unwrap();
+            }
+            let size = size_of_text_search(root, "krate", Duration::from_secs(10)).unwrap();
+            let printed = "a.rs:2:  krate()\nb.md:1:Krate, krate\n".len() + LONGEST_LINE;
+            assert_eq!(size, printed as u64, "{repository}");
+            let none = size_of_text_search(root, "nothing", Duration::from_secs(10));
+            assert_eq!(none, Ok(0), "{repository}");
+        }
+    }
+
+    #[test]
+    fn a_worktree_belongs_to_its_repository() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let time = Duration::from_secs(10);
+        assert_eq!(main_repository(&root, time), root);
+        let main = root.join("main");
+        std::fs::create_dir(&main).unwrap();
+        git(&main, &["init", "--quiet"]);
+        let commit = ["-c", "user.name=a", "-c", "user.email=a@b", "commit"];
+        git(
+            &main,
+            &[&commit[..], &["--quiet", "--allow-empty", "-m", "a"]].concat(),
+        );
+        git(&main, &["worktree", "add", "--quiet", "../other"]);
+        for own in [&main, &root.join("other")] {
+            assert_eq!(main_repository(own, time), main);
         }
     }
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **`scia gain` tells how many tokens scia has saved your agents**, by an estimate that you can check, and how many places of
+  other symbols with the same name it has told apart. `scia gain --line` is for the status line of Claude Code. `scia mcp` counts
+  on your machine, by day and project, and sends nothing.
+- **Claude Code has `refs` and `inspect` at once**, without a search for tools first. The others are found by that search as
+  before. It costs about 1,000 tokens in each request; `"alwaysLoad": false` in the entry of the server turns it off.
+
 ## 1.2.1
 
 - **A symbol may be written as the language writes it**: `Type::method` and `Type.method` are the same as `Type/method`. Agents

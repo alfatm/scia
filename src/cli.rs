@@ -50,7 +50,7 @@ pub struct GlobalOptions {
     /// Time limit of the whole command, except of `apply` and `setup`: 500ms, 30s, 2m
     #[arg(long, global = true, value_name = "DURATION", default_value = "30s", value_parser = parse_duration)]
     pub timeout: Duration,
-    /// One JSON object, or lines for reading, which `setup` gives unless told otherwise
+    /// One JSON object, or lines for reading, which `setup` and `gain` give unless told otherwise
     #[arg(long, global = true, value_enum, default_value = "json")]
     pub format: Format,
     /// Largest output, at least 1024 [default: 1048576 for json; for compact 16384, or 24576 for a list]
@@ -453,6 +453,15 @@ pub enum Command {
     /// Make scia ready for all your projects: install and configure the language servers, unless you have a configuration
     /// of your own, and connect Claude Code and OpenCode to `scia mcp`
     Setup,
+    /// Tell how many tokens `scia mcp` has saved the agents on this machine, by estimate
+    Gain {
+        /// How many days back, with today
+        #[arg(long, value_name = "N", default_value = "30", value_parser = clap::value_parser!(u16).range(1..=3650))]
+        days: u16,
+        /// One line only, for the status line of an agent
+        #[arg(long)]
+        line: bool,
+    },
     /// Describe the arguments and the answer of a command; without COMMAND list the commands
     Schema {
         /// A command, such as `find` or `preview show`
@@ -632,6 +641,7 @@ impl Command {
             Self::Recovery { .. } => "recovery status",
             Self::Doctor { .. } => "doctor",
             Self::Setup => "setup",
+            Self::Gain { .. } => "gain",
             Self::Schema { .. } => "schema",
             Self::Skill { .. } => "skill install",
             Self::Mcp { .. } => "mcp install",
@@ -655,8 +665,8 @@ pub fn parse(arguments: &[OsString]) -> Parsed {
     });
     let error = match parsed {
         Ok(mut cli) => {
-            if matches!(cli.command, Command::Setup) && !names_format(arguments) {
-                // A person runs it, by hand.
+            let for_a_person = matches!(cli.command, Command::Setup | Command::Gain { .. });
+            if for_a_person && !names_format(arguments) {
                 cli.options.format = Format::Compact;
             }
             return Parsed::Run(Box::new(cli));

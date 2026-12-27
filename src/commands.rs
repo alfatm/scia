@@ -20,7 +20,7 @@ use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     last_part, rank,
 };
-use crate::{actions, doctor, edit, mcp, schema, setup, skill, workspaces};
+use crate::{actions, doctor, edit, gain, mcp, schema, setup, skill, workspaces};
 
 /// The `result` and the `meta`.
 pub type Answer = Result<(Value, Meta), Failure>;
@@ -33,6 +33,7 @@ pub fn run(cli: &Cli) -> Report {
     let answer = match &cli.command {
         Command::Version => Ok(version()),
         Command::Schema { command } => schema::describe(command),
+        Command::Gain { days, line } => gain::told(*days, *line),
         Command::Doctor { start } => doctor::examine(options, *start, &mut workspace),
         Command::Setup => {
             // As below.
@@ -112,6 +113,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
         | Command::Schema { .. }
         | Command::Doctor { .. }
         | Command::Setup
+        | Command::Gain { .. }
         | Command::Skill { .. }
         | Command::Mcp { .. } => {
             let message = format!("{} opens no session", command.name());

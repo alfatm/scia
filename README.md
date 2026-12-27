@@ -110,6 +110,30 @@ A run often calls several tools, and each one with a heat is credited with what 
 
 The descriptions of the tools take about 5,000 tokens where the client loads them all at the start.
 
+### What it has saved you
+
+`scia mcp` counts on your machine what it spares your agents, and `scia gain` tells it, for the last 30 days or `--days N`.
+`scia gain --line` is the same in one line, for a status line. In Claude Code, in `~/.claude/settings.json`:
+
+```json
+"statusLine": {"type": "command", "command": "scia gain --line"}
+```
+
+It is an estimate, since what an agent would have read without scia nobody knows. You can check it by hand:
+
+| Counted | How |
+|---|---|
+| saved | what `git grep -nw NAME` prints for the name an agent asks about with `refs`, `inspect` or `calls`, once for each name in a session, a line for at most 500 bytes and a name for at most 250,000 |
+| taken off | the answers of scia to these questions, its instructions, and the descriptions of its tools that Claude Code loads |
+| a token | 4 bytes |
+| places of other symbols told apart | what looks like a use in Rust, and of which the language server says that it is another symbol of that name |
+
+In our benchmarks this is too low for a large workspace, where the runs saved two to fifty times as much, and too high for
+a small one with Svelte, where the runs saved nothing. The other tools are not counted, neither for scia nor against it.
+
+The counts are kept by day and project in `~/.local/state/scia/gain.json`, without the names that were asked about. Nothing is
+sent anywhere. Delete the file to start again.
+
 **What it takes:** scia itself is small. The gigabytes you may see belong to rust-analyzer, which needs them for any client,
 an editor too. Eight agents at work in that same workspace of 587,000 lines:
 

@@ -3726,6 +3726,64 @@ fn an_mcp_client_reads_renames_and_writes() {
     assert!(scia.wait().unwrap().success());
 }
 
+#[test]
+fn what_mcp_has_saved_is_counted_once_for_a_name_and_told() {
+    let fixture = Fixture::cold();
+    let gain = |arguments: &[&str]| fixture.scia(&[&["gain"], arguments].concat());
+    let nothing = gain(&["--format", "json"]).ok()["result"].take();
+    assert_eq!(nothing["questions"], 0, "{nothing}");
+
+    let mut scia = fixture
+        .command(&fixture.workspace(), &["mcp"])
+        .spawn()
+        .unwrap();
+    let mut requests = scia.stdin.take().unwrap();
+    let mut answers = BufReader::new(scia.stdout.take().unwrap()).lines();
+    let mut ask = |method: &str, params: Value| -> Value {
+        let request = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params});
+        writeln!(requests, "{request}").unwrap();
+        serde_json::from_str(&answers.next().unwrap().unwrap()).unwrap()
+    };
+    ask("tools/list", json!({}));
+    let mut size = 0;
+    for symbol in [
+        "UserService/create",
+        "OrderService::create",
+        "NoSuch/create",
+    ] {
+        let answer = ask(
+            "tools/call",
+            json!({"name": "refs", "arguments": {"symbol": symbol}}),
+        );
+        size += answer["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .len();
+    }
+    drop(requests);
+    assert!(scia.wait().unwrap().success());
+
+    let search = Command::new("git")
+        .args(["grep", "--untracked", "-nwIF", "create"])
+        .current_dir(fixture.workspace())
+        .output()
+        .unwrap();
+    let told = gain(&["--format", "json"]).ok()["result"].take();
+    assert_eq!(told["questions"], 2, "{told}");
+    assert_eq!(told["searchTokens"], search.stdout.len() / 4, "{told}");
+    assert_eq!(told["answerTokens"], size / 4, "{told}");
+    assert!(told["descriptionTokens"].as_u64().unwrap() > 1000, "{told}");
+    assert_eq!(told["projects"].as_array().unwrap().len(), 1, "{told}");
+
+    let line = String::from_utf8(gain(&["--line"]).output.stdout).unwrap();
+    assert!(
+        line.starts_with("scia: ") && line.lines().count() == 1,
+        "{line}"
+    );
+    let kept = std::fs::read_to_string(fixture.path("state/scia/gain.json")).unwrap();
+    assert!(!kept.contains("create"), "{kept}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_client_is_told_of_the_mcp_server_by_its_own_command() {

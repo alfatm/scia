@@ -649,6 +649,7 @@ mod tests {
             [
                 "apply",
                 "doctor",
+                "gain",
                 "mcp install",
                 "preview discard",
                 "preview show",
