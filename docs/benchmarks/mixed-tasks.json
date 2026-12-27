@@ -1,5 +1,5 @@
 {
-  "about": "Questions as in the brief of a real piece of work: symbols, documentation and texts in one. The calls are those that the compiler reports when the methods are marked `#[deprecated]`.",
+  "about": "Questions as in the brief of a real piece of work: symbols, documentation and texts in one. The calls are those that the compiler reports when the methods are marked `#[deprecated]`. In `m3` the bodies of several methods have to be read, whose names other types have too. `m4` asks for the calls of `m2` and begins with a text search, after which the reminder speaks.",
   "tasks": {
     "m1": {
       "repo": "helix",
@@ -66,6 +66,70 @@
         ],
         "text": [
           "helix-term/src/commands/typed.rs"
+        ]
+      }
+    },
+    "m3": {
+      "repo": "helix",
+      "prompt": "I review how this editor removes and adds things and need to know what some methods rely on. Read only: change no file.\n\nFor each of these methods: `Registers::remove`, `Registers::push`, `Compositor::push`, `Compositor::remove`, `Editor::close`, `Tree::remove`, `Selection::push`, `Document::set_selection` and `Prompt::clear` (the prompt of helix-term): which methods does its body call directly on `self`, written `self.name(…)`? A call on a field, as `self.field.name(…)`, does not count, nor does what the called methods call in turn. Give each name once.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it:\n```json\n{\"Registers::remove\": [\"name\"], \"Registers::push\": [], \"Compositor::push\": [], \"Compositor::remove\": [], \"Editor::close\": [], \"Tree::remove\": [], \"Selection::push\": [], \"Document::set_selection\": [], \"Prompt::clear\": []}\n```\n",
+      "expected": {
+        "Registers::remove": [
+          "clear_clipboard"
+        ],
+        "Registers::push": [],
+        "Compositor::push": [
+          "size"
+        ],
+        "Compositor::remove": [],
+        "Editor::close": [
+          "documents_mut",
+          "_refresh"
+        ],
+        "Tree::remove": [
+          "prev",
+          "remove_or_replace",
+          "container_mut",
+          "recalculate"
+        ],
+        "Selection::push": [
+          "set_primary_index",
+          "ranges",
+          "normalize"
+        ],
+        "Document::set_selection": [
+          "text"
+        ],
+        "Prompt::clear": [
+          "recalculate_completion"
+        ]
+      }
+    },
+    "m4": {
+      "repo": "helix",
+      "prompt": "I want to change how layers and views are opened and closed in this editor, and need to know who does it now. Read only: change no file.\n\nBegin with this search, which I use for it myself: `grep -rnE 'compositor\\.(push|remove)\\(|editor\\.(close|focus)\\(' helix-term/src helix-view/src`. Then list for `Compositor::push`, `Compositor::remove`, `Editor::close` and `Editor::focus`, defined in helix-term/src/compositor.rs and helix-view/src/editor.rs, all files with calls of each, with the number of calls in each file. Count the `src` directories of the crates only, and no method of that name of another type.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it. The calls are written as \"FILE COUNT\":\n```json\n{\"push\": [\"crate/src/file.rs 2\"], \"remove\": [], \"close\": [], \"focus\": []}\n```\n",
+      "expected": {
+        "push": [
+          "helix-term/src/application.rs 2",
+          "helix-term/src/commands.rs 4",
+          "helix-term/src/commands/dap.rs 5",
+          "helix-term/src/commands/lsp.rs 3",
+          "helix-term/src/commands/typed.rs 2",
+          "helix-term/src/compositor.rs 1",
+          "helix-term/src/ui/mod.rs 1"
+        ],
+        "remove": [
+          "helix-term/src/handlers/completion.rs 1",
+          "helix-term/src/handlers/signature_help.rs 2",
+          "helix-term/src/ui/popup.rs 2"
+        ],
+        "close": [
+          "helix-term/src/commands.rs 2",
+          "helix-term/src/commands/typed.rs 3",
+          "helix-view/src/editor.rs 1"
+        ],
+        "focus": [
+          "helix-term/src/ui/editor.rs 1",
+          "helix-view/src/editor.rs 3"
         ]
       }
     }

@@ -406,6 +406,33 @@ Rust. The answers come from the compiler. Qwen 4 through OpenCode, where a plugi
 - **It costs the agent nothing to notice**: 1 ms in the median and 0.7 s at most in 1,628 real searches of agents, and it spoke
   after 197 of them.
 
+### Definitions of several symbols, and what the reminder brings
+
+In helix again. `m3` asks what the bodies of nine methods call, whose names other types have too. `m4` asks for the calls of `m2`, and
+its prompt begins with a text search, after which the reminder speaks. 186 runs, 185 right; the wrong one had no reminder.
+
+| `m3`, input tokens | Without scia, median | With scia, median |
+|---|---|---|
+| Qwen 4 | 89,000 (21 runs) | 43,000 (36 runs) |
+| Haiku 5.5 | 57,000 (17 runs) | 34,000 (4 runs) |
+
+| `m4` | Runs | Right | Input tokens, mean | Tool calls, mean |
+|---|---|---|---|---|
+| Qwen 4, no reminder | 10 | 9 | 148,000 | 11.2 |
+| Qwen 4, the reminder | 10 | 10 | 95,000 | 7.9 |
+| Qwen 4, the reminder with a command line too | 10 | 10 | 133,000 | 10.0 |
+| Haiku 5.5, no reminder | 8 | 8 | 84,000 | 6.6 |
+| Haiku 5.5, the reminder | 8 | 8 | 76,000 | 6.5 |
+
+- **Definitions cost half through scia**, but the agents chose the tool themselves, so a part of it may be their choice of way.
+- **Most of Haiku's runs of `m3` did without scia**, 17 of 21: one `grep` for all names and seven parallel reads. They were right.
+- **The reminder helped Qwen and did nothing for Haiku**, which called scia in all runs of `m1`, `m2` and `m4` without it. Agents that
+  do not call scia have long briefs of other work, and no task here is like that.
+- **Not kept: a command line in the reminder.** Three of ten Qwen runs then used scia in the shell, and looked after its
+  server there too.
+- **Not kept: a reminder after a search for `fn name`.** It came in 15 runs and none followed it: the line is known by then, and
+  reading there is one step.
+
 ### Two tools at once instead of a search for them
 
 Claude Code shows the model only the names of the tools of a server, and the model has to look a tool up before it knows the
@@ -458,6 +485,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-27 | `bb838f5` and `5929a89`: several definitions and the reminder | four mixed tasks in helix through MCP, Qwen 4 35B in OpenCode, free, and Haiku 5.5, $0.71 | 99 and 87 | 1 to 84 | [several](benchmarks/2026-12-27-several.json) |
 | 2026-12-27 | 1.3.0, and up to `8ab0662`: several symbols and the reminder | two mixed tasks in helix through MCP, Qwen 4 35B in OpenCode, free | 49 in all | 1 to 46 | [mixed](benchmarks/2026-12-27-mixed.json) |
 | 2026-12-27 | `d269c8e` | `b1` in bevy through MCP, Opus 5.5, $0.66 | 5 | 9 to 17 | [bevy](benchmarks/2026-12-27-bevy.json), `claude-opus-5-5` |
 | 2026-12-27 | `7272075` and after: whose method a call calls | the four tasks in bevy through MCP, Qwen 4 35B in OpenCode, free | 35 | 10 to 184 | [bevy](benchmarks/2026-12-27-bevy.json), `whose` |

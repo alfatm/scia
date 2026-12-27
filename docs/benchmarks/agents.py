@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 CHANGES = ("h6", "h8", "n4", "n6")  # Judged by the sources and not by the answer.
 RULES = "\nDo not build or run the programs of this workspace, only check them. Work only in the current directory. Do not commit."
 SCIA = "mcp__scia__"
-HINT = "A text search cannot tell "
+HINT = "The scia tool `"
 # What would reach outside of the task, or needs a person.
 CLOSED = ("webfetch", "websearch", "subagent", "skill", "question", "automation", "generate_image", "generate_video")
 
@@ -156,7 +156,8 @@ def read(log):
 
 
 def scia_calls(calls):
-    """How often each tool of scia is called; in the code that OpenCode runs, as often as it stands there."""
+    """How often each tool of scia is called; in the code that OpenCode runs, as often as it stands there; in a shell as
+    `shell refs`."""
     found = [call["name"].removeprefix(SCIA) for call in calls.values() if call["name"].startswith(SCIA)]
     for call in calls.values():
         if call["name"] == "execute":
@@ -164,6 +165,9 @@ def scia_calls(calls):
             # As `tools.scia.refs(`, `tools["scia"].refs(`, `tools["scia"]["refs"](` or `tools["scia.refs"](`.
             code = re.sub(r"""["'\]]""", "", code).replace("[", ".")
             found += re.findall(r"tools\.scia\.(\w+)\(", code)
+        elif call["name"] in ("Bash", "shell"):
+            command = (call.get("input") or {}).get("command") or ""
+            found += [f"shell {name}" for name in re.findall(r"(?:^|[;&|(\n]) *scia (\w+)", command)]
     return {tool: found.count(tool) for tool in sorted(set(found))}
 
 
@@ -210,7 +214,7 @@ class Bench:
         env["PATH"] = f"{path}:{env['PATH']}"
         servers = {"mcpServers": {"scia": {"command": str(wrapper), "args": ["mcp"]}} if scia else {}}
         command = ["claude", "-p", TASKS[task]["prompt"] + RULES, "--model", given.model, "--effort", "medium",
-            "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources", "",
+            "--output-format", "stream-json", "--verbose", "--include-hook-events", "--no-session-persistence", "--setting-sources", "",
             "--strict-mcp-config", "--mcp-config", json.dumps(servers), "--max-budget-usd", str(given.run_budget),
             "--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,Grep,Glob,ToolSearch,mcp__scia",
             "--disallowedTools", "Agent,Task,Workflow,WebFetch,WebSearch,Skill"]
