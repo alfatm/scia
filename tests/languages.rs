@@ -957,3 +957,76 @@ fn doctor_tells_what_keeps_the_server_from_reading_components() {
     std::fs::remove_file(fixture.path("mono/packages/ui/node_modules/svelte")).unwrap();
     assert_eq!(problems(&fixture), ["svelte_not_installed"]);
 }
+
+/// The server lists no use through a value without a type. It says so only when it is asked about the place.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn uses_through_a_value_without_a_type_are_told() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let file = "packages/ui/src/untyped.ts";
+    // Each line with whether it may be a use.
+    let lines = [
+        ("import { lost } from \"./missing\";", false),
+        ("import { create } from \"./missing\";", true),
+        ("import * as ns from \"./missing\";", false),
+        ("declare const a: any;", false),
+        ("declare const r: Record<string, () => void>;", false),
+        ("class Other { create() {} }", false),
+        ("a?.create();", true),
+        ("a!.create--;", true),
+        ("a.", false),
+        ("  create();", true),
+        ("a /* x */ . /* y */ create();", true),
+        ("a. // create", false),
+        ("  create();", true),
+        ("lost().create();", true),
+        ("ns.create();", true),
+        ("const t = `// ${a.create()}`;", true),
+        ("[\"see // here\", a.create()];", true),
+        ("/* c */ a.create();", true),
+        ("const { create: b } = a;", true),
+        ("const f = ({ create }: any) => 1;", true),
+        ("new Other().create(); a.create();", true),
+        ("JSON.parse(\"\").create();", true),
+        ("new Other().create();", false),
+        ("r.create();", false),
+        ("// a.create();", false),
+        ("const s = \"a.create\";", false),
+        ("const o = { create: 1, a };", false),
+        ("function g(a: any, create: any) {}", false),
+    ];
+    let text: Vec<&str> = lines.iter().map(|(line, _)| *line).collect();
+    fixture.write(file, &(text.join("\n") + "\n"));
+    let numbered = lines.iter().zip(1..).filter(|((_, may), _)| *may);
+    let expected: Vec<String> = numbered
+        .map(|((line, _), number)| format!("{file}:{number}  {}", line.trim()))
+        .collect();
+
+    let told = |answer: &Value, code: &str| -> Vec<String> {
+        let mut told = answer["meta"]["warnings"].as_array().unwrap().iter();
+        let told = told.find(|one| one["code"] == code);
+        let message = told.map_or("", |one| one["message"].as_str().unwrap());
+        message.lines().skip(1).map(str::to_owned).collect()
+    };
+    let create = ["UserService/create", "--file", SERVICE];
+    let uses = fixture.scia(&[&["refs"], &create[..]].concat());
+    assert_eq!(told(&uses, "unresolved_uses"), expected);
+
+    let rename = ["rename", "UserService/create", "make", "--file", SERVICE];
+    let rename = fixture.scia(&rename);
+    assert_eq!(told(&rename, "still_mentioned"), expected);
+    let id = rename["result"]["previewId"].as_str().unwrap();
+    assert!(id.ends_with("-unchecked"), "{rename}");
+
+    // No value has what is local to a function as a member.
+    let local = "packages/ui/src/local.ts";
+    let text = "export function f(create: number) {\n  return create;\n}\n";
+    fixture.write(
+        local,
+        &format!("{text}export function g() {{\n  const create = 1;\n  return create;\n}}\n"),
+    );
+    for at in ["1:19", "2:10", "5:9", "6:10"] {
+        let uses = fixture.scia(&["refs", "--file", local, "--position", at]);
+        assert!(told(&uses, "unresolved_uses").is_empty(), "{uses}");
+    }
+}

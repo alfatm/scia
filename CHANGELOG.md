@@ -28,6 +28,9 @@
   those that it has not read, cannot parse or that are written without types. For the others `checked:` says in one line
   which uses the server cannot know. In scripts they are told of only where the next line applies. `rename` still lists every line,
   because it is written.
+- **`refs` and `rename` show the lines of scripts where a TypeScript value has no type**, such as `job.status()` with
+  `job: any` or from an import that failed. The server leaves them out without a word. `refs` lists them under
+  `unresolved_uses`. `rename` lists them under `still_mentioned`, and `apply` then asks for `--mentions-checked`.
 - **`refs` on TypeScript says when nothing is left to search**: that the server has read every script and component in which git
   finds the name, which of them to look into because their project does not know the definition, and which uses no server
   can know. In JSON `searched`.

@@ -44,7 +44,7 @@ method and not one implementation.
   files that were not searched, this rename cannot be done by scia: change the uses there by hand. When it names
   `--mentions-checked`, look with `rg -w` first and run it again with that.
 - `still_mentioned`: the name stands where the server does not know what it is, for example behind an inactive `cfg`, in a
-  macro body, or in a Svelte component without the plugin. The preview is ready, and leaves those lines as they are. Look at
+  macro body, on a value of type `any`, or in a Svelte component without the plugin. The preview is ready, and leaves those lines as they are. Look at
   each, then run `scia apply ID --mentions-checked`, and change the ones that are uses yourself. An apply without that is
   refused and writes nothing. Do not rename with `sed` instead.
 - `external_references`: the symbol is also used or declared outside the workspace.

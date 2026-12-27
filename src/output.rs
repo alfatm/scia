@@ -1294,7 +1294,7 @@ fn searched(text: &mut String, searched: &Value) {
     line(
         text,
         &format!(
-            "checked: {told} No list of uses has those through `any` or a failed import, of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape"
+            "checked: {told} No list of uses has those through `any` or a failed import (in scripts `refs` warns of these), of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape"
         ),
     );
 }

@@ -690,9 +690,9 @@ impl Session {
     /// A question that is none about a symbol, and does not depend on the index. It must change nothing.
     pub fn other(
         &mut self,
-        call: &impl Fn() -> Result<QueryResult, lspctl::Failure>,
+        call: &impl Fn(&lspctl::Backend) -> Result<QueryResult, lspctl::Failure>,
     ) -> Result<QueryResult, Failure> {
-        self.call(&|_| call())
+        self.call(call)
     }
 
     /// Starts the server unless it runs, waits for its index, and gives what it declared it can do.

@@ -20,6 +20,7 @@ use crate::rust_text::Used;
 use crate::symbols::{Precision, Symbol, SymbolKind, impl_of_trait, own_type};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
 use crate::unresolved::{Listed, Unresolved};
+use crate::untyped;
 
 /// The backend's own largest page.
 pub const PAGE: usize = 1000;
@@ -120,6 +121,7 @@ impl Occurrence {
             unsearched: None,
             others: Vec::new(),
             searched: None,
+            scripts: Vec::new(),
         };
         let mut uses = match uses {
             Ok(uses) => uses,
@@ -145,6 +147,7 @@ impl Occurrence {
             && self.path.is_some()
             && everywhere.whole_page()
             && everywhere.answer.gap.is_none();
+        everywhere.scripts = std::mem::take(&mut uses.scripts);
         everywhere.searched = uses.searched(session, self.name(), &files, whole);
         everywhere.unsearched = uses.unsearched(self.name(), &files);
         if let Some(message) = &everywhere.unsearched {
@@ -164,8 +167,15 @@ impl Occurrence {
             kind: self.kind,
             own_type: self.own_type.as_deref(),
         };
-        if !is_rust(&self.file.file) || used.name.is_empty() {
+        if used.name.is_empty() {
             return Ok(Unresolved::default());
+        }
+        if !is_rust(&self.file.file) {
+            if listed.scripts.is_empty() || self.is_local(session)? {
+                return Ok(Unresolved::default());
+            }
+            let untyped = untyped::of(session, used.name, &listed.scripts, &listed.spots)?;
+            return Ok(Unresolved::untyped(untyped));
         }
         // For a method in the impl of a trait the server would name the trait's.
         let named = self.path.is_some() && self.kind != Some(SymbolKind::Module);
@@ -189,6 +199,29 @@ impl Occurrence {
         };
         let itself = (self.file.file.as_str(), self.at);
         Unresolved::of(session, &used, itself, &listed)
+    }
+
+    /// Whether it stands in a function of a script, so that no value has it as a member.
+    fn is_local(&self, session: &mut Session) -> Result<bool, Failure> {
+        let answer = self.ask(session, lspctl::Backend::definition)?;
+        let found = spots(session, &answer.result.result)?;
+        let [spot] = &found[..] else {
+            return Ok(false);
+        };
+        if spot.external {
+            return Ok(false);
+        }
+        let file = session.file(&spot.file)?;
+        let encoding = answer.result.evidence.position_encoding;
+        let Some(name) = file.snapshot.byte_range(spot.name, encoding) else {
+            return Ok(false);
+        };
+        let symbol = file.symbols.iter().find(|one| one.selection == name);
+        // A parameter is no symbol of its file.
+        Ok(symbol.is_none_or(|symbol| {
+            use SymbolKind::{Constant, Function, Variable};
+            symbol.depth() > 0 && matches!(symbol.kind, Constant | Function | Variable)
+        }))
     }
 
     /// Whether the server knows nothing of what stands here: then it does not list the definition among the references.
@@ -236,6 +269,8 @@ pub struct Everywhere {
     pub others: Vec<String>,
     /// What it has read and knows no use in.
     pub searched: Option<Value>,
+    /// The scripts that hold the name.
+    scripts: Vec<String>,
 }
 
 impl Everywhere {
@@ -658,7 +693,7 @@ pub fn hover(session: &mut Session, place: &PlaceArgs) -> Result<(Value, Meta), 
 }
 
 /// The markup and text of a hover; the backend wraps the one there is in a list. Blank text is no hover.
-fn hover_text(result: &Value) -> Result<Option<(&'static str, String)>, Failure> {
+pub fn hover_text(result: &Value) -> Result<Option<(&'static str, String)>, Failure> {
     let hover = result.as_array().map_or(Some(result), |list| list.first());
     let Some(hover) = hover.filter(|hover| !hover.is_null()) else {
         return Ok(None);
@@ -723,6 +758,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         unsearched,
         others: _,
         searched,
+        scripts: _,
     } = everywhere;
     let total = spots.len();
     let unknown = total == 0 && place.is_unknown(session)?;

@@ -66,7 +66,7 @@ typescript-language-server 6.1.0 with TypeScript 6.0.3 and typescript-svelte-plu
 | typescript-language-server misplaces every range in a `.svelte` file once that is opened with it, although it reads it right by itself, with the plugin | the fork never opens a file with a server it is not routed to; a rename there needs its expected bytes, and each edit must replace a name that is also replaced in a file that was opened |
 | without the plugin it knows no use in a component, and does not say so | warns `other_languages` with the files that hold the name |
 | a component that the plugin cannot parse is an empty class to the server: it names no use there, and does not say so | for `refs` and `calls` asks for the outline of each component that holds the name. Without the function `$$render`, which the plugin makes of every one that it can parse, `other_languages` names the component |
-| it names no use whose type it does not know: `any`, an import it cannot resolve, also one that failed before the module was written, a built `.d.ts` in place of the source | for components the line `checked:` says so, [see below](#components-that-the-typescript-server-reads); for scripts only where [`refs` says that all was read](#components-that-the-typescript-server-reads) |
+| it names no use whose type it does not know: `any`, an import it cannot resolve, also one that failed before the module was written, a built `.d.ts` in place of the source | for components the line `checked:` says so, [see below](#components-that-the-typescript-server-reads); in scripts `refs` and `rename` [name the lines](#uses-through-a-value-without-a-type) |
 | it learns of a change on disk by watching, some time after it | has it read a file again (`reload`) that holds the name, is not shown and has changed in the last minute |
 | the plugin works only in a project that has `svelte` in its `node_modules` | `doctor` names such projects (`svelte_not_installed`), and tells when no configuration names the plugin (`svelte_plugin_missing`) |
 | `incomingCalls` covers only the project of the function; `references` covers all that are loaded | compares the two, and warns `callers_missing` with the files that only the references name |
@@ -126,7 +126,7 @@ answer again. That the server reads a component does not mean that it knows the 
 
 | Question | A Svelte component that is read in this sense, can be parsed and has only `lang="ts"` scripts | Any other component |
 |---|---|---|
-| `refs`, `calls` | `checked:` (`searched.components`): the server has read it and knows no use there. After that, which uses are in no list: through `any` or a failed import, of a built copy, of an export under another name, in a string, as an event, of another type of the same shape | `other_languages`: look there |
+| `refs`, `calls` | `checked:` (`searched.components`): the server has read it and knows no use there. After that, which uses are in no list: through `any` or a failed import (in scripts `refs` warns of these), of a built copy, of an export under another name, in a string, as an event, of another type of the same shape | `other_languages`: look there |
 | `rename`, `implementations` | as any other: a rename is written, and what is left out in silence breaks the program | the same; the rename is `-unchecked` |
 
 `refs` says that the server has read every file in which git finds the name (`searched.whole`) only when all of this holds:
@@ -147,6 +147,28 @@ Without this line agents searched the text after a full answer, because they did
 Rejected: to name in those components only the lines that may be uses, by the form of the text and by taking away the uses of all
 other definitions of the name. Each rule for that was found to leave out real uses in silence: in code without types, of a built
 copy of the definition, of an import that did not resolve.
+
+### Uses through a value without a type
+
+`anyJob.status()` may call the `status` that is asked about. The server does not list it and does not say so. Asked about that
+place it knows no definition, and its hover is `any`; in a comment or a string there is no hover at all. So the server tells code
+from prose, and scia needs no parser: it only looks for places where a member may stand (after a dot, or in `{ name }`
+that takes something out of a value or a module) and asks about each that is not listed.
+
+| Question | Lines like these in scripts |
+|---|---|
+| `refs`, its first page | `unresolved_uses` |
+| `rename` | `still_mentioned`, and the preview is `-unchecked` |
+| `calls`, `implementations` | not named |
+
+| Limit | Reason |
+|---|---|
+| not in components | the positions there [are misplaced](#typescript-and-svelte) |
+| not for a symbol that is local to a function, or a parameter | no value has it as a member |
+| not for `a["name"]` and other names in strings | the server gives nothing there, as for any string |
+| 100 files and 1,000 places, and half of the time that is left | the backend keeps 128 files open. The rest is told as a number (`uses_not_searched`), and refuses no rename: only a very common name reaches it, and all its uses that have a type are listed |
+
+A line may well be a use of something else. It is shown nevertheless: what is left out in silence breaks the program.
 
 ## The state before a question
 

@@ -376,7 +376,7 @@ fn rename_scope(target: &Target) -> Warning {
     let missed = if target.file.file.ends_with(".rs") {
         "what stands in doc links and strings, in a file or target added since it started, or on lines it does not know, as behind an inactive cfg"
     } else {
-        "strings, comments, untyped code, or a file of no project"
+        "strings, comments, untyped code in components, or a file of no project"
     };
     let name = target.symbol.name();
     let message = format!(

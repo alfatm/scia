@@ -14,6 +14,7 @@ use crate::navigation::{Spot, spots};
 use crate::output::Failure;
 use crate::resolve::Namesake;
 use crate::rust_text::{Candidate, Used, candidates};
+use crate::untyped::Untyped;
 
 /// How many lines a warning shows.
 const SHOWN: usize = 20;
@@ -26,6 +27,8 @@ pub struct Unresolved {
     pub cut: Option<String>,
     /// How many places of plain code were left out.
     plain: usize,
+    /// How many places in scripts were left out, where a value without a type may be used.
+    untyped: usize,
     /// How many places the server knows as those of another symbol.
     others: usize,
     /// Those of them that are a namesake the caller has left out, with its path.
@@ -52,6 +55,14 @@ pub struct Listed<'a> {
 }
 
 impl Unresolved {
+    pub fn untyped(found: Untyped) -> Self {
+        Self {
+            lines: found.lines,
+            untyped: found.unasked,
+            ..Self::default()
+        }
+    }
+
     /// Of all places but the one that is asked about and the listed ones.
     pub fn of(
         session: &mut Session,
@@ -202,6 +213,12 @@ impl Unresolved {
             let message = format!(
                 "the server was not asked about {} other places that hold the name; one of them may be a use that is not listed where the code does not compile or its file belongs to two crates",
                 self.plain
+            );
+            session.warn("uses_not_searched", message);
+        } else if self.untyped > 0 {
+            let message = format!(
+                "{} other places in scripts were not looked into, where the name may be used through a value without a type; `rg -w` finds them",
+                self.untyped
             );
             session.warn("uses_not_searched", message);
         }

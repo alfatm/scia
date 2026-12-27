@@ -35,4 +35,5 @@ pub mod symbols;
 pub mod text;
 mod tsserver;
 mod unresolved;
+mod untyped;
 pub mod workspaces;

@@ -428,7 +428,7 @@
     },
     "searched": {
       "type": "object",
-      "description": "TypeScript: what the server has read. A use through `any` or a failed import, of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape is in no list",
+      "description": "TypeScript: what the server has read. A use through `any` or a failed import (in scripts `refs` warns of these: `unresolved_uses`), of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape is in no list",
       "properties": {
         "name": {"type": "string"},
         "server": {"type": "string"},

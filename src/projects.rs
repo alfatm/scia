@@ -376,6 +376,8 @@ pub struct Uses {
     elsewhere: Vec<String>,
     /// The names that a use may stand under.
     names: Vec<String>,
+    /// The scripts that hold one of them, for a symbol of a script.
+    pub scripts: Vec<String>,
 }
 
 /// Shows the server of `file` the projects that may use what is called `name` in it. With `trust` what it reads by itself
@@ -395,6 +397,7 @@ pub fn show_uses(
         others: Vec::new(),
         elsewhere: Vec::new(),
         names: vec![name.to_owned()],
+        scripts: Vec::new(),
     };
     if name.is_empty() || is_rust(&file.file) {
         return Ok(uses);
@@ -453,6 +456,10 @@ pub fn show_uses(
     }
     let backend = session.backend_of(&server)?;
     sources.extend(uses.others.iter().cloned());
+    if !component {
+        let scripts = sources.iter().filter(|file| has_extension(file, &SCRIPTS));
+        uses.scripts = scripts.cloned().collect();
+    }
     let mut loaded = Loaded::new(file, name, sources);
     if trust {
         loaded.add_project_of(session, &backend, &file.file);

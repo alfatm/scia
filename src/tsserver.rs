@@ -186,7 +186,7 @@ fn ask(
 ) -> Option<Value> {
     let target = json!({"executionTarget": SEMANTIC});
     let arguments = [json!(request), arguments, target];
-    let answer = session.other(&|| backend.execute_command(REQUEST, &arguments));
+    let answer = session.other(&|_| backend.execute_command(REQUEST, &arguments));
     let mut answer = answer.ok()?.result;
     (answer["success"] == true).then(|| answer["body"].take())
 }
