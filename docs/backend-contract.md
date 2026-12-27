@@ -126,10 +126,20 @@ answer again. That the server reads a component does not mean that it knows the 
 
 | Question | A Svelte component that is read in this sense, can be parsed and has only `lang="ts"` scripts | Any other component |
 |---|---|---|
-| `refs`, `calls` | `checked:` (`componentsRead`): the server has read it and knows no use there. After that, which uses are in no list: through `any` or a failed import, of a built copy, in a string, as an event, of another type of the same shape | `other_languages`: look there |
+| `refs`, `calls` | `checked:` (`searched.components`): the server has read it and knows no use there. After that, which uses are in no list: through `any` or a failed import, of a built copy, in a string, as an event, of another type of the same shape | `other_languages`: look there |
 | `rename`, `implementations` | as any other: a rename is written, and what is left out in silence breaks the program | the same; the rename is `-unchecked` |
 
-It is no warning because agents took one for a gap in the list, and gave it as the reason to search the text again.
+`refs` says that the server has read every file in which git finds the name (`searched.whole`) only when all of this holds:
+
+| Condition | Else |
+|---|---|
+| each file was shown to the server, or its project includes it; not after a second round of showing, whose projects are not looked at | nothing is known of a project that was not asked about |
+| every component that holds the name is read in the sense above | the server lists only some of the uses there |
+| no project that was loaded has a built copy of the definition, or is too large for types (`languageServiceDisabled`) | a use of the copy is none of the definition |
+| the symbol is defined in a script | svelteserver looks only in the project of the component |
+
+Without this line agents searched the text after a full answer, because they did not know whether it covers markup, or scripts that no
+project includes. It is no warning because agents took one for a gap in the list, and gave it as the reason to search the text again.
 
 Rejected: to name in those components only the lines that may be uses, by the form of the text and by taking away the uses of all
 other definitions of the name. Each rule for that was found to leave out real uses in silence: in code without types, of a built

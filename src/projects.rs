@@ -351,6 +351,8 @@ pub struct Uses {
     server: Option<(String, lspctl::Backend)>,
     /// Components that it has read and understood.
     read: Vec<String>,
+    /// It tells which files it reads, and nothing keeps it from knowing the uses in them.
+    sound: bool,
     /// Files of the server that it was not shown.
     unshown: Vec<String>,
     /// Files that other servers answer for, or none.
@@ -372,6 +374,7 @@ pub fn show_uses(
     let mut uses = Uses {
         server: None,
         read: Vec::new(),
+        sound: false,
         unshown: Vec::new(),
         others: Vec::new(),
         elsewhere: Vec::new(),
@@ -458,6 +461,7 @@ pub fn show_uses(
         time && loaded.has_read(session, &backend, file) && understands(session, &backend, file)
     });
     uses.read = read;
+    uses.sound = trust && !component && loaded.is_sound();
     uses.others = others;
     uses.server = Some((server, backend));
     Ok(uses)
@@ -522,19 +526,29 @@ impl Uses {
         [unread, elsewhere].concat()
     }
 
-    /// The components that hold `name`, that the server has read and in which it knows no use. It is no warning: an agent
-    /// takes one for a gap in the list, and searches the text again.
-    pub fn components_read(
+    /// What the server has read and knows no use in, for an answer that names the files in `known`. It is no warning: an
+    /// agent takes one for a gap in the list, and searches the text again. `whole`: all that may hold a use was read.
+    pub fn searched(
         &self,
         session: &Session,
         name: &str,
         known: &BTreeSet<String>,
+        whole: bool,
     ) -> Option<Value> {
         let (server, _) = self.server.as_ref()?;
-        let read = self.unlisted(session.root(), &self.read, known);
-        let first = &read[..read.len().min(MAX_NAMED)];
-        (!read.is_empty())
-            .then(|| json!({"name": name, "server": server, "total": read.len(), "files": first}))
+        let unlisted = |files: &[String], known| self.unlisted(session.root(), files, known);
+        let read = unlisted(&self.read, known);
+        // A component that the server does not understand may have more uses than those that it lists.
+        let others = [&self.others[..], &self.elsewhere[..]].concat();
+        let shown = self.unshown.iter().all(|file| known.contains(file));
+        let whole = whole && shown && self.sound;
+        let whole = whole && unlisted(&others, &BTreeSet::new()).is_empty();
+        let mut searched = json!({"name": name, "server": server, "whole": whole});
+        if !read.is_empty() {
+            let first = &read[..read.len().min(MAX_NAMED)];
+            searched["components"] = json!({"total": read.len(), "files": first});
+        }
+        (whole || !read.is_empty()).then_some(searched)
     }
 
     /// Those of the files that hold one of the names and are not in `known`.

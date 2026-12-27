@@ -51,7 +51,11 @@ impl Calls {
     pub fn of(&self, session: &mut Session, target: &Occurrence) -> Result<Part, Failure> {
         // First, because it lets the server load the projects that may hold a caller.
         let mut uses = self.uses(session, target)?;
-        let components = uses.as_mut().and_then(|uses| uses.components.take());
+        let mut searched = uses.as_mut().and_then(|uses| uses.searched.take());
+        if let Some(searched) = &mut searched {
+            // The callers are a question of its own, which the server answers from one project.
+            searched["whole"] = json!(false);
+        }
         let answer = target.ask(session, lspctl::Backend::call_hierarchy)?;
         let roots = functions(session, &answer.result.result, None)?;
         if roots.is_empty() {
@@ -187,8 +191,9 @@ impl Calls {
         };
         part.result =
             json!({"symbol": symbol, "direction": direction, "items": items, "page": page});
-        let components = components.filter(|_| self.page.is_first());
-        add(&mut part.result, "componentsRead", components);
+        let searched =
+            searched.filter(|searched| self.page.is_first() && searched["components"].is_object());
+        add(&mut part.result, "searched", searched);
         Ok(part)
     }
 

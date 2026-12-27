@@ -26,8 +26,8 @@ scia apply prv_…                                               # writes the pr
   you need every line and can use hundreds of them.
 - The first lines, those with `!`, show what a list or count lacks, such as the lines where the server does not know what the
   name is: inactive `cfg` and features, macro bodies, `quote!`, doctests. Read each: it may be a use.
-- `checked:` under the count: the server was asked about every other place that looks like a use, or has read the components
-  that hold the name too, and they are other symbols.
+- `checked:` under the count: the server was asked about every other place that looks like a use, or has read the files that
+  hold the name too, and they are other symbols.
   To list or count uses take the list as it is: no text search, and no use added of your own. If you doubt a line, ask
   `scia definition --file FILE --position LINE:COLUMN`.
 - Before you call something unused, delete it, or change its name or parameters, run `rg -w NAME` too and account for each line

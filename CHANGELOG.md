@@ -14,6 +14,8 @@
   those that it has not read, cannot parse or that are written without types. For the others `checked:` says in one line
   which uses the server cannot know. In scripts that it has read, such uses are not told. `rename` still lists every line,
   because it is written.
+- **`refs` on TypeScript says when nothing is left to search**: that the server has read every script and component in which git finds
+  the name, and which uses no server can know. In JSON `searched`.
 - **`Class/member` without a file is found faster in a project with components**: only files that name the class are read. In
   one project a question took 1 second instead of 15, and one that was refused because too many files held the name is answered.
 

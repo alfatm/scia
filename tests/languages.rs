@@ -351,12 +351,15 @@ fn uses_are_found_in_projects_that_were_not_opened() {
         assert_eq!(warnings(&answer), ["other_languages"]);
         let told = answer["meta"]["warnings"][0]["message"].as_str().unwrap();
         assert!(told.contains(APP), "{told}");
+        assert_ne!(answer["result"]["searched"]["whole"], true, "{answer}");
     }
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     let app = [format!("{APP}:4"), format!("{APP}:6")];
     let all = [&scripts[..1], &app[..], &scripts[1..]].concat();
     assert_eq!(fixture.places(&create), all);
-    assert_eq!(warnings(&fixture.scia(&create)), [""; 0]);
+    let answer = fixture.scia(&create);
+    assert_eq!(warnings(&answer), [""; 0]);
+    assert_eq!(answer["result"]["searched"]["whole"], true, "{answer}");
 }
 
 #[test]
@@ -708,8 +711,9 @@ fn what_the_server_reads_is_not_warned_of() {
     let answer = fixture.scia(&create);
     // `create` stands in the component as text, which is said and asks for nothing.
     assert_eq!(warnings(&answer), [""; 0], "{answer}");
-    let read = &answer["result"]["componentsRead"];
-    assert_eq!(read["files"], json!([other]), "{answer}");
+    let searched = &answer["result"]["searched"];
+    assert_eq!(searched["components"]["files"], json!([other]), "{answer}");
+    assert_eq!(searched["whole"], true, "{answer}");
     let uses = [
         format!("{TEST}:2"),
         format!("{APP}:4"),
@@ -746,6 +750,7 @@ fn a_component_without_types_is_pointed_to() {
 
     let told = told_of_others(&uses);
     assert!(told.contains(untyped), "{uses}");
+    assert_ne!(uses["result"]["searched"]["whole"], true, "{uses}");
 }
 
 /// That the server reads a component does not mean that it knows the type of everything there, and a rename is written.
@@ -759,13 +764,13 @@ fn a_rename_does_not_trust_what_the_server_makes_of_a_component() {
 
     let uses = fixture.scia(&["refs", "UserService/create", "--file", SERVICE]);
     assert_eq!(
-        uses["result"]["componentsRead"]["files"],
+        uses["result"]["searched"]["components"]["files"],
         json!([any]),
         "{uses}"
     );
     let calls = fixture.scia(&["calls", "UserService/create", "--file", SERVICE]);
     assert_eq!(
-        calls["result"]["componentsRead"]["files"],
+        calls["result"]["searched"]["components"]["files"],
         json!([any]),
         "{calls}"
     );
@@ -792,6 +797,12 @@ fn uses_of_a_built_copy_are_pointed_to() {
     let modules = fixture.path("mono/packages/ui/node_modules/@m");
     std::fs::create_dir(&modules).unwrap();
     std::os::unix::fs::symlink(fixture.path("mono/packages/api"), modules.join("api")).unwrap();
+    let script = "import { UserService } from \"@m/api\";\nnew UserService().create(\"b\");\n";
+    fixture.write("packages/ui/src/built.ts", script);
+    let refs = ["refs", "UserService/create", "--file", SERVICE];
+    let uses = fixture.scia(&refs);
+    assert_ne!(uses["result"]["searched"]["whole"], true, "{uses}");
+
     let built = "packages/ui/src/Built.svelte";
     let text = "<script lang=\"ts\">\n  import { UserService } from \"@m/api\";\n  new UserService().create(\"b\");\n</script>\n";
     fixture.write(built, text);

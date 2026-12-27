@@ -1179,7 +1179,7 @@ fn references(text: &mut String, result: &Value) {
         files_not_shown(text, left);
     }
     elsewhere(text, &result["elsewhere"]);
-    components_read(text, &result["componentsRead"]);
+    searched(text, &result["searched"]);
     for item in items {
         line(text, &format!("  {}", location_line(item)));
     }
@@ -1192,13 +1192,19 @@ fn count_line(result: &Value, listed: u64) -> String {
         None => format!("at least {listed}"),
     };
     let here = count(&result["total"], listed);
+    // What a server lists is what it knows of. That says nothing where it has read all.
+    let scope = if result["searched"]["whole"] == true {
+        ""
+    } else {
+        " (LSP scope)"
+    };
     match result["in"]["path"].as_str() {
         Some(path) => {
             let all = result["in"]["of"].as_u64();
             let all = all.map_or(String::new(), |all| format!(" of {all}"));
-            format!("{here}{all} references (LSP scope), those in {path}")
+            format!("{here}{all} references{scope}, those in {path}")
         }
-        None => format!("{here} references (LSP scope)"),
+        None => format!("{here} references{scope}"),
     }
 }
 
@@ -1255,27 +1261,46 @@ fn elsewhere(text: &mut String, elsewhere: &Value) {
     }
 }
 
-/// Which components are looked into already. What no language server can know is said after that, since it is rare.
-fn components_read(text: &mut String, components: &Value) {
-    let Some(total) = components["total"].as_u64() else {
+/// What was looked into already. What no language server can know is said after that, since it is rare.
+fn searched(text: &mut String, searched: &Value) {
+    let field = |name: &str| searched[name].as_str().unwrap_or_default();
+    let (server, name) = (field("server"), field("name"));
+    let mut told = Vec::new();
+    let whole = searched["whole"] == true;
+    if whole {
+        told.push(format!(
+            "{server} has read every script and component in which git finds `{name}`, with tests, markup and scripts that no project includes."
+        ));
+    }
+    let components = &searched["components"];
+    if let Some(total) = components["total"].as_u64() {
+        let files = components["files"].as_array().into_iter().flatten();
+        let files: Vec<&str> = files.filter_map(Value::as_str).collect();
+        let more = total - files.len() as u64;
+        let more = if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        };
+        let files = files.join(", ");
+        told.push(if whole {
+            format!("In {total} components it is no use of this symbol: {files}{more}.")
+        } else {
+            format!(
+                "{server} has read the other components that hold `{name}` too, {files}{more}, and knows no use of this symbol there: do not count them."
+            )
+        });
+    }
+    if told.is_empty() {
         return;
-    };
-    let field = |name: &str| components[name].as_str().unwrap_or_default();
-    let files = components["files"].as_array().into_iter().flatten();
-    let files: Vec<&str> = files.filter_map(Value::as_str).collect();
-    let more = total - files.len() as u64;
-    let more = if more > 0 {
-        format!(" and {more} more")
-    } else {
-        String::new()
-    };
-    let checked = format!(
-        "checked: {} has read the other components that hold `{}` too, {}{more}, and knows no use of this symbol there: do not count them. No list of uses has those through `any` or a failed import, of a built copy, by the name in a string or as an event, or of another type of the same shape",
-        field("server"),
-        field("name"),
-        files.join(", ")
+    }
+    let told = told.join(" ");
+    line(
+        text,
+        &format!(
+            "checked: {told} No list of uses has those through `any` or a failed import, of a built copy, by the name in a string or as an event, or of another type of the same shape"
+        ),
     );
-    line(text, &checked);
 }
 
 /// How many uses each file has.
@@ -1284,7 +1309,7 @@ fn counts(text: &mut String, result: &Value) {
     let listed: u64 = files.iter().filter_map(|file| file["count"].as_u64()).sum();
     line(text, &count_line(result, listed));
     elsewhere(text, &result["elsewhere"]);
-    components_read(text, &result["componentsRead"]);
+    searched(text, &result["searched"]);
     for file in files {
         line(
             text,
@@ -1307,7 +1332,7 @@ fn calls(text: &mut String, result: &Value) {
         (true, true) => format!("! the server knows of nothing that {symbol} calls"),
     };
     line(text, &head);
-    components_read(text, &result["componentsRead"]);
+    searched(text, &result["searched"]);
     for item in items {
         let mut shown = format!("  {}  {}  at", item["depth"], location_line(item));
         let lines = item["callLines"].as_array().into_iter().flatten();
@@ -2077,31 +2102,44 @@ mod tests {
     }
 
     #[test]
-    fn compact_answers_tell_which_components_were_read() {
-        let read = json!({"name": "view", "server": "ts", "total": 4, "files": ["A.svelte", "B.svelte", "C.svelte"]});
+    fn compact_answers_tell_what_was_read() {
+        let files = ["A.svelte", "B.svelte", "C.svelte"];
+        let searched = |whole: bool| json!({"name": "view", "server": "ts", "whole": whole, "components": {"total": 4, "files": files}});
+        let calls = json!({"symbol": "view", "direction": "incoming", "items": [], "searched": searched(false)});
         let results = [
             (
                 "refs",
-                json!({"total": 0, "items": [], "componentsRead": read}),
+                json!({"total": 0, "items": [], "searched": searched(false)}),
             ),
             (
                 "refs",
-                json!({"total": 0, "files": [], "componentsRead": read}),
+                json!({"total": 0, "files": [], "searched": searched(false)}),
             ),
-            (
-                "calls",
-                json!({"symbol": "view", "direction": "incoming", "items": [], "componentsRead": read}),
-            ),
+            ("calls", calls),
         ];
-        for (command, result) in results {
+        let read = "ts has read the other components that hold `view` too, A.svelte, B.svelte, C.svelte and 1 more,";
+        let shown = |command: &'static str, result: Value| {
             let mut success = success(result);
             success.command = command;
-            let whole = success_compact(&success);
+            success_compact(&success)
+        };
+        for (command, result) in results {
+            let whole = shown(command, result);
             let told = whole.lines().nth(1).unwrap();
-            let start = "checked: ts has read the other components that hold `view` too, A.svelte, B.svelte, C.svelte and 1 more,";
-            assert!(told.starts_with(start), "{whole}");
+            assert!(told.starts_with(&format!("checked: {read}")), "{whole}");
             assert!(told.contains("through `any`"), "{whole}");
         }
+
+        let result = json!({"total": 0, "items": [], "searched": searched(true)});
+        let whole = shown("refs", result);
+        let (head, told) = whole.split_once('\n').unwrap();
+        assert_eq!(head, "0 references");
+        let start = "checked: ts has read every script and component in which git finds `view`";
+        assert!(told.starts_with(start), "{whole}");
+        let components =
+            "In 4 components it is no use of this symbol: A.svelte, B.svelte, C.svelte and 1 more.";
+        assert!(told.contains(components), "{whole}");
+        assert!(told.contains("through `any`"), "{whole}");
     }
 
     #[test]
