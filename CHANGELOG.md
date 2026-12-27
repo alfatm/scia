@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
-**Run `scia setup` again after the update**: the first two changes are in the configuration that it writes.
+**After the update** run `scia setup` again: the first two changes are in the configuration that it writes. A language server
+that the old version has started answers no question of the new one (`owner_build_incompatible`): it stops by itself when it is
+idle, and `scia doctor --start` gives the command that stops it at once.
+
+**A script that calls `rename` has to change.** It is no longer refused for lines that it leaves as they are. It gives its preview
+at once, lists the lines under `still_mentioned`, and `apply` writes it only with `--mentions-checked`. The ID of such a preview
+ends with `-unchecked`.
 
 - **A TypeScript project is read with its own TypeScript**, and with that of scia only when it has none. Before, 6.0.3 was
   used everywhere, and told of errors that the project's build does not have, such as `Cannot find name 'process'`. The
@@ -28,7 +34,7 @@
 - **Far fewer false alarms about Svelte components and large TypeScript projects.** `refs` and `calls` sent the agent to
   every component and to all files over 100 that hold the name, although the server had read them. Now they do so only for
   those that it has not read, cannot parse or that are written without types. For the others `checked:` says in one line
-  which uses the server cannot know. In scripts they are told of only where the next line applies. `rename` still lists every line,
+  which uses the server cannot know.  `rename` still lists every line,
   because it is written.
 - **`refs` and `rename` show the lines of scripts where a TypeScript value has no type**, such as `job.status()` with
   `job: any` or from an import that failed. The server leaves them out without a word. `refs` lists them under
@@ -42,6 +48,13 @@
   can know. In JSON `searched`.
 - **`Class/member` without a file is found faster in a project with components**: only files that name the class are read. In
   one project a question took 1 second instead of 15, and one that was refused because too many files held the name is answered.
+- **For Rust a list of uses says what the other places are**: how many only look like a use, and which call a trait's method of
+  the same name.
+- `inspect --count` tells how many uses there are, and in which files, without listing them. A `symbol_not_found` for a file
+  names the one that defines the symbol.
+- `scia doctor` tells when `RUSTUP_TOOLCHAIN` is not the toolchain of `rustc` (`toolchains_differ`): rust-analyzer then lists
+  fewer uses without a word.
+- The descriptions of the MCP tools are a quarter shorter, and tell an agent when they are worth more than a text search.
 
 ## 1.1.1
 

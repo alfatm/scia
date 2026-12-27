@@ -968,7 +968,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "scia"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "boon",
  "clap",
@@ -982,8 +982,8 @@ dependencies = [
 
 [[package]]
 name = "scia-lspctl"
-version = "0.2.0"
-source = "git+https://github.com/alfatm/lspctl?rev=ab0019104bdaae6c123bc79ddddec00909d23b62#ab0019104bdaae6c123bc79ddddec00909d23b62"
+version = "0.2.1"
+source = "git+https://github.com/alfatm/lspctl?rev=c7075e16600e2c15aba4e604ea493e25e8c31943#c7075e16600e2c15aba4e604ea493e25e8c31943"
 dependencies = [
  "async-lsp",
  "atomic-write-file",

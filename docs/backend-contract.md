@@ -3,8 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `ab0019104bdaae6c123bc79ddddec00909d23b62` (lspctl 0.1.5 with our changes; `scia-lspctl` 0.2.0 on crates.io is one
-commit older and lacks `execute_command`).
+Pinned revision: `c7075e16600e2c15aba4e604ea493e25e8c31943` (lspctl 0.1.5 with our changes, `scia-lspctl` 0.2.1).
 
 ## Relied on, not checked
 

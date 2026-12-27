@@ -1,6 +1,6 @@
 [package]
 name = "scia"
-version = "1.1.2"
+version = "1.2.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Semantic Code Intelligence for Agents: symbol-level code navigation and editing on top of LSP servers"
@@ -14,7 +14,7 @@ exclude = ["/AGENTS.md", "/docs/*.json", "/docs/benchmarks", "/docs/scia-*", "/j
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 hex = "0.4"
 # Built here from the commit. crates.io takes the version alone, so publish the fork first, from that commit.
-lspctl = { package = "scia-lspctl", version = "=0.2.0", git = "https://github.com/alfatm/lspctl", rev = "ab0019104bdaae6c123bc79ddddec00909d23b62" }
+lspctl = { package = "scia-lspctl", version = "=0.2.1", git = "https://github.com/alfatm/lspctl", rev = "c7075e16600e2c15aba4e604ea493e25e8c31943" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
