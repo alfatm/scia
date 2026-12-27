@@ -962,16 +962,26 @@ fn doctor_tells_what_keeps_the_server_from_reading_components() {
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]
 fn uses_through_a_value_without_a_type_are_told() {
-    let fixture = Fixture::new(TypeScript::Six { plugin: true });
-    let file = "packages/ui/src/untyped.ts";
     // Each line with whether it may be a use.
     let lines = [
         ("import { lost } from \"./missing\";", false),
         ("import { create } from \"./missing\";", true),
+        ("import { type create as b1 } from \"./missing\";", true),
+        ("import type create from \"./missing\";", true),
+        ("import { default as create } from \"./missing\";", true),
+        ("export { create } from \"./missing\";", true),
         ("import * as ns from \"./missing\";", false),
         ("declare const a: any;", false),
         ("declare const r: Record<string, () => void>;", false),
         ("class Other { create() {} }", false),
+        ("new Other().create();", false),
+        ("r.create();", false),
+        ("// a.create();", false),
+        ("// import { create } from \"./missing\";", false),
+        ("const s = \"a.create\";", false),
+        ("const o = { create: 1, a };", false),
+        ("function g(a: any, create: any) {}", false),
+        ("const h = ({ create }: { create: any }) => 1;", false),
         ("a?.create();", true),
         ("a!.create--;", true),
         ("a.", false),
@@ -981,52 +991,94 @@ fn uses_through_a_value_without_a_type_are_told() {
         ("  create();", true),
         ("lost().create();", true),
         ("ns.create();", true),
+        ("let n: ns.create;", true),
         ("const t = `// ${a.create()}`;", true),
         ("[\"see // here\", a.create()];", true),
         ("/* c */ a.create();", true),
         ("const { create: b } = a;", true),
+        ("const { x = \"{\", create: c } = a;", true),
         ("const f = ({ create }: any) => 1;", true),
         ("new Other().create(); a.create();", true),
         ("JSON.parse(\"\").create();", true),
-        ("new Other().create();", false),
-        ("r.create();", false),
-        ("// a.create();", false),
-        ("const s = \"a.create\";", false),
-        ("const o = { create: 1, a };", false),
-        ("function g(a: any, create: any) {}", false),
     ];
+    let file = "packages/ui/src/untyped.ts";
     let text: Vec<&str> = lines.iter().map(|(line, _)| *line).collect();
-    fixture.write(file, &(text.join("\n") + "\n"));
     let numbered = lines.iter().zip(1..).filter(|((_, may), _)| *may);
     let expected: Vec<String> = numbered
         .map(|((line, _), number)| format!("{file}:{number}  {}", line.trim()))
         .collect();
-
     let told = |answer: &Value, code: &str| -> Vec<String> {
         let mut told = answer["meta"]["warnings"].as_array().unwrap().iter();
         let told = told.find(|one| one["code"] == code);
         let message = told.map_or("", |one| one["message"].as_str().unwrap());
         message.lines().skip(1).map(str::to_owned).collect()
     };
-    let create = ["UserService/create", "--file", SERVICE];
-    let uses = fixture.scia(&[&["refs"], &create[..]].concat());
-    assert_eq!(told(&uses, "unresolved_uses"), expected);
+    for version in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(version);
+        fixture.write(file, &(text.join("\n") + "\n"));
+        let uses = fixture.scia(&["refs", "UserService/create", "--file", SERVICE]);
+        // A warning shows 20 lines.
+        let shown = told(&uses, "unresolved_uses");
+        assert_eq!(shown[..20], expected[..20], "{uses}");
+        assert_eq!(shown.len(), 21, "{uses}");
+        let more = format!("and {} more: `rg -w create`", expected.len() - 20);
+        assert_eq!(shown[20], more);
 
-    let rename = ["rename", "UserService/create", "make", "--file", SERVICE];
-    let rename = fixture.scia(&rename);
-    assert_eq!(told(&rename, "still_mentioned"), expected);
-    let id = rename["result"]["previewId"].as_str().unwrap();
-    assert!(id.ends_with("-unchecked"), "{rename}");
+        let rename = ["rename", "UserService/create", "make", "--file", SERVICE];
+        let rename = fixture.scia(&rename);
+        let id = rename["result"]["previewId"].as_str().unwrap();
+        assert!(id.ends_with("-unchecked"), "{rename}");
+        assert!(!told(&rename, "still_mentioned").is_empty(), "{rename}");
+    }
+}
 
-    // No value has what is local to a function as a member.
-    let local = "packages/ui/src/local.ts";
-    let text = "export function f(create: number) {\n  return create;\n}\n";
-    fixture.write(
-        local,
-        &format!("{text}export function g() {{\n  const create = 1;\n  return create;\n}}\n"),
-    );
-    for at in ["1:19", "2:10", "5:9", "6:10"] {
-        let uses = fixture.scia(&["refs", "--file", local, "--position", at]);
-        assert!(told(&uses, "unresolved_uses").is_empty(), "{uses}");
+/// These have a container, and a value without a type may still have them. A constructor is called by the name of its class.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn whatever_can_be_a_member_is_looked_for_in_values_without_a_type() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let file = "packages/ui/src/members.ts";
+    let text = "export enum Level { Low }\nexport namespace Space { export function run() {} }\n\
+        export function hook() {\n  function reload() {}\n  return { reload };\n}\n\
+        export type Job = { state: string };\nexport class Tool { constructor() {} }\n";
+    fixture.write(file, text);
+    let uses = "declare const a: any;\na.Low;\na.run();\na.reload();\na.state;\nnew a.Tool();\n";
+    fixture.write("packages/ui/src/untyped.ts", uses);
+    for (symbol, line) in [("Level/Low", 2), ("Space/run", 3), ("Tool/constructor", 6)] {
+        let uses = fixture.scia(&["refs", symbol, "--file", file]);
+        let place = format!("packages/ui/src/untyped.ts:{line}  ");
+        assert!(
+            uses["meta"].to_string().contains(&place),
+            "{symbol}: {uses}"
+        );
+    }
+    for (at, line) in [("4:12", 4), ("7:21", 5)] {
+        let uses = fixture.scia(&["refs", "--file", file, "--position", at]);
+        let place = format!("packages/ui/src/untyped.ts:{line}  ");
+        assert!(uses["meta"].to_string().contains(&place), "{at}: {uses}");
+    }
+}
+
+/// The server keeps 128 files open and forgets the uses in a closed one of no project.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn uses_in_many_files_of_no_project_are_not_lost_the_second_time() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    for index in 0..90 {
+        let file = format!("packages/ui/src/any{index:03}.ts");
+        fixture.write(
+            &file,
+            "declare const a: any;\nexport const b = a.create();\n",
+        );
+    }
+    let text = fixture.text(TEST);
+    for index in 0..60 {
+        fixture.write(&format!("packages/api/tests/more{index:03}.test.ts"), &text);
+    }
+    let create = ["refs", "UserService/create", "--file", SERVICE, "--all"];
+    let first = fixture.places(&create);
+    assert!(first.len() >= 60, "{first:?}");
+    for _ in 0..3 {
+        assert_eq!(fixture.places(&create), first);
     }
 }

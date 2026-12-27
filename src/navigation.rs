@@ -136,8 +136,11 @@ impl Occurrence {
         }
         let more = uses.show_more(session, &everywhere.files());
         if more {
-            everywhere.answer = self.ask(session, &call)?;
-            everywhere.spots = self::spots(session, &everywhere.answer.result.result)?;
+            let mut answer = self.ask(session, &call)?;
+            // The server has closed files to open those, and forgets the uses in a closed one of no project.
+            keep_places_of(&everywhere.answer.result, &mut answer.result);
+            everywhere.spots = self::spots(session, &answer.result.result)?;
+            everywhere.answer = answer;
         }
         let files = everywhere.files();
         everywhere.others = uses.warn_of_others(session, self.name(), &files);
@@ -171,10 +174,14 @@ impl Occurrence {
             return Ok(Unresolved::default());
         }
         if !is_rust(&self.file.file) {
-            if listed.scripts.is_empty() || self.is_local(session)? {
-                return Ok(Unresolved::default());
-            }
-            let untyped = untyped::of(session, used.name, &listed.scripts, &listed.spots)?;
+            // A constructor is called by the name of its class.
+            let class = self
+                .path
+                .as_deref()
+                .and_then(|path| path.strip_suffix("/constructor"));
+            let class = class.and_then(|path| path.rsplit('/').next());
+            let name = class.unwrap_or(used.name);
+            let untyped = untyped::of(session, name, &listed.scripts, &listed.spots)?;
             return Ok(Unresolved::untyped(untyped));
         }
         // For a method in the impl of a trait the server would name the trait's.
@@ -201,29 +208,6 @@ impl Occurrence {
         Unresolved::of(session, &used, itself, &listed)
     }
 
-    /// Whether it stands in a function of a script, so that no value has it as a member.
-    fn is_local(&self, session: &mut Session) -> Result<bool, Failure> {
-        let answer = self.ask(session, lspctl::Backend::definition)?;
-        let found = spots(session, &answer.result.result)?;
-        let [spot] = &found[..] else {
-            return Ok(false);
-        };
-        if spot.external {
-            return Ok(false);
-        }
-        let file = session.file(&spot.file)?;
-        let encoding = answer.result.evidence.position_encoding;
-        let Some(name) = file.snapshot.byte_range(spot.name, encoding) else {
-            return Ok(false);
-        };
-        let symbol = file.symbols.iter().find(|one| one.selection == name);
-        // A parameter is no symbol of its file.
-        Ok(symbol.is_none_or(|symbol| {
-            use SymbolKind::{Constant, Function, Variable};
-            symbol.depth() > 0 && matches!(symbol.kind, Constant | Function | Variable)
-        }))
-    }
-
     /// Whether the server knows nothing of what stands here: then it does not list the definition among the references.
     fn is_unknown(&self, session: &mut Session) -> Result<bool, Failure> {
         let answer = self.ask(session, |backend, file, at| {
@@ -247,6 +231,30 @@ impl Occurrence {
         session.require_same_bytes(&self.file, &answer.result.evidence)?;
         Ok(answer)
     }
+}
+
+/// Adds the places of an earlier answer that are in files of which the later one has none, with what the server was shown
+/// of them.
+fn keep_places_of(earlier: &QueryResult, later: &mut QueryResult) {
+    let uri = |place: &Value| {
+        let uri = place["uri"].as_str().or(place["targetUri"].as_str());
+        uri.unwrap_or_default().to_owned()
+    };
+    let (Some(old), Some(new)) = (earlier.result.as_array(), later.result.as_array_mut()) else {
+        return;
+    };
+    let known: BTreeSet<String> = new.iter().map(uri).collect();
+    let lost = old.iter().filter(|place| !known.contains(&uri(place)));
+    new.extend(lost.cloned());
+    let known: BTreeSet<String> = later
+        .evidence
+        .documents
+        .iter()
+        .map(|document| document.uri.clone())
+        .collect();
+    let documents = earlier.evidence.documents.iter();
+    let lost = documents.filter(|document| !known.contains(&document.uri));
+    later.evidence.documents.extend(lost.cloned());
 }
 
 fn of_trait(target: &Target) -> bool {

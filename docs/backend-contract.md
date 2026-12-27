@@ -152,8 +152,8 @@ copy of the definition, of an import that did not resolve.
 
 `anyJob.status()` may call the `status` that is asked about. The server does not list it and does not say so. Asked about that
 place it knows no definition, and its hover is `any`; in a comment or a string there is no hover at all. So the server tells code
-from prose, and scia needs no parser: it only looks for places where a member may stand (after a dot, or in `{ name }`
-that takes something out of a value or a module) and asks about each that is not listed.
+from prose, and scia needs no parser: it only looks for places where a member may stand (after a dot, in an
+import, or in `{ name }` that takes something out of a value) and asks about each that is not listed.
 
 | Question | Lines like these in scripts |
 |---|---|
@@ -164,11 +164,11 @@ that takes something out of a value or a module) and asks about each that is not
 | Limit | Reason |
 |---|---|
 | not in components | the positions there [are misplaced](#typescript-and-svelte) |
-| not for a symbol that is local to a function, or a parameter | no value has it as a member |
-| not for `a["name"]` and other names in strings | the server gives nothing there, as for any string |
-| 100 files and 1,000 places, and half of the time that is left | the backend keeps 128 files open. The rest is told as a number (`uses_not_searched`), and refuses no rename: only a very common name reaches it, and all its uses that have a type are listed |
+| not for `a["name"]` and other names in strings, an attribute of a JSX element without a type, `({ name } = value)` into a variable that exists, or a member that overrides one of an unresolved base class | the server gives nothing there, or names something else |
+| 100 files, 1,000 places, and 200 of them without a definition | the backend keeps 128 files open, and answers for the last ones one by one. The rest is told as a number (`uses_not_searched`), and refuses no rename: only a very common name reaches it, and all its uses that have a type are listed |
 
-A line may well be a use of something else. It is shown nevertheless: what is left out in silence breaks the program.
+A line may well be a use of something else, and is when the symbol is a parameter or a variable of a function. It is shown
+nevertheless: what is left out in silence breaks the program.
 
 ## The state before a question
 

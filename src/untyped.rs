@@ -18,9 +18,14 @@ use crate::unresolved::Line;
 /// How many places the server is asked about, and in how many files: it keeps 128 open.
 const MAX_PLACES: usize = 1000;
 const MAX_FILES: usize = 100;
-
+/// How many of them it is asked about one by one, after it knew no definition there.
+const MAX_HOVERS: usize = 200;
+/// How far back the text is read, in bytes: a line may be megabytes long.
+const LOOK_BACK: usize = 4000;
 /// The words that a pattern may follow.
 const PATTERN_AFTER: [&str; 6] = ["const", "let", "var", "import", "export", "type"];
+/// The words that the name of an import may follow.
+const IMPORT_AFTER: [&str; 3] = ["import", "type", "as"];
 
 #[derive(Default)]
 pub struct Untyped {
@@ -33,8 +38,6 @@ struct Place {
     at: SourcePosition,
     number: u32,
     text: String,
-    /// It may name what is taken out of an object or a module there: `{ name }`.
-    taken: bool,
 }
 
 /// Of the scripts that hold the name, without the places in `listed`.
@@ -74,28 +77,35 @@ pub fn of(
         .map(|(file, place)| (*file, place.at))
         .collect();
     let definitions = session.definitions(&at);
+    let mut hovers = 0;
     for ((file, place), definition) in asked.into_iter().zip(definitions) {
         let Some(definition) = definition else {
             found.unasked += 1;
             continue;
         };
+        // For the server an import that failed is defined where it stands.
+        let here = |spot: &Spot| {
+            let start = spot.name.start;
+            spot.file == file && (start.line, start.character) == (place.at.line, place.at.column)
+        };
         let defined = spots(session, &definition)?;
-        let here = |spot: &Spot| spot.file == file && spot.name.start.line == place.at.line;
-        // What is taken out of an untyped value is defined where it stands, for the server.
-        if !defined.is_empty() && !(place.taken && defined.iter().any(here)) {
+        if !defined.iter().all(here) {
             continue;
         }
-        if !session.has_time() {
+        let itself = !defined.is_empty();
+        if hovers == MAX_HOVERS || !session.has_time() {
             found.unasked += 1;
             continue;
         }
+        hovers += 1;
         let hover = session.other(&|backend| backend.hover(Path::new(file), place.at));
         let Some(hover) = hover.ok() else {
             found.unasked += 1;
             continue;
         };
         let hover = hover_text(&hover.result)?;
-        if hover.is_some_and(|(_, text)| is_unknown(&text, name)) {
+        // The server inside TypeScript 7 says nothing of such an import.
+        if hover.map_or(itself, |(_, text)| is_unknown(&text, name, itself)) {
             found.lines.push(Line {
                 file: file.to_owned(),
                 number: place.number,
@@ -109,51 +119,83 @@ pub fn of(
     Ok(found)
 }
 
-/// Whether the server knows no type: `any` alone for a member, and for what is taken out of something `const name: any`, or
-/// `import name` without the function or class that it is.
-fn is_unknown(hover: &str, name: &str) -> bool {
+/// Whether the server knows no type: `any` alone for a member, `const name: any` for what is taken out of something, and
+/// `import name` without the function or class that it is. With `itself` the name is defined there: only an import is not.
+fn is_unknown(hover: &str, name: &str, itself: bool) -> bool {
     let mut lines = hover.lines().map(str::trim);
     let mut code = lines.by_ref().skip_while(|line| !line.starts_with("```"));
     let Some(first) = code.nth(1) else {
         return false;
     };
-    first == "any" || first.ends_with(&format!(" {name}: any")) || first == format!("import {name}")
+    let imported = ["import ", "export "].iter().any(|word| {
+        let rest = first
+            .strip_prefix(word)
+            .and_then(|rest| rest.strip_prefix(name));
+        rest.is_some_and(|rest| !rest.starts_with(is_word))
+    });
+    let untyped = first == "any"
+        || first.contains("/*unresolved*/")
+        || first.ends_with(&format!(" {name}: any"));
+    imported || untyped && !itself
 }
 
-/// Where the name may be that of a member. Rather too many: the server tells the others.
+/// Where the name may be that of a member or of an import. Rather too many: the server tells the others.
 fn places(text: &str, name: &str) -> Vec<Place> {
+    let part = |character: char| is_word(character) || character == '$';
     let mut places = Vec::new();
     let mut start = 0;
     for (number, line) in (0..).zip(text.split_inclusive('\n')) {
+        // The columns are counted from the name before, since a line may be long.
+        let (mut counted, mut column) = (0, 0);
         for (at, _) in line.match_indices(name) {
-            let before = &text[..start + at];
+            column += line[counted..at].chars().count();
+            counted = at;
             let after = line[at + name.len()..].chars().next();
-            let part = |character: char| is_word(character) || character == '$';
+            let before = last_part(&text[..start + at]);
             let whole = !before.ends_with(part) && !after.is_some_and(part);
-            let last = before.trim_end();
-            // A comment may stand between them.
-            let commented = last.ends_with("*/")
-                || last
-                    .lines()
-                    .next_back()
-                    .is_some_and(|line| line.contains("//"));
-            let member = commented || last.ends_with('.') && !last.ends_with("..");
-            let taken = (commented || last.ends_with(['{', ','])) && in_pattern(before);
-            if whole && (member || taken) {
+            if whole && may_be_member(before) {
                 places.push(Place {
                     at: SourcePosition {
                         line: number,
-                        column: u32::try_from(line[..at].chars().count()).unwrap_or(u32::MAX),
+                        column: u32::try_from(column).unwrap_or(u32::MAX),
                     },
                     number: number + 1,
                     text: line.trim().chars().take(MAX_LINE_CHARACTERS).collect(),
-                    taken,
                 });
             }
         }
         start += line.len();
     }
     places
+}
+
+fn last_part(text: &str) -> &str {
+    let mut from = text.len().saturating_sub(LOOK_BACK);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    &text[from..]
+}
+
+/// By what stands before the name.
+fn may_be_member(before: &str) -> bool {
+    let last = before.trim_end();
+    // A comment may stand between them.
+    let commented = last.ends_with("*/")
+        || last
+            .lines()
+            .next_back()
+            .is_some_and(|line| line.contains("//"));
+    let imported = last.len() < before.len() && IMPORT_AFTER.contains(&last_word(last));
+    commented
+        || imported
+        || last.ends_with('.') && !last.ends_with("..")
+        || last.ends_with(['{', ',']) && (in_pattern(before) || in_pattern(&code_of(before)))
+}
+
+fn last_word(text: &str) -> &str {
+    let mut words = text.rsplit(|character| !is_word(character));
+    words.next().unwrap_or_default()
 }
 
 /// Whether the innermost bracket that is open is a brace where something may be taken out of a value or a module, by the
@@ -165,16 +207,34 @@ fn in_pattern(before: &str) -> bool {
             ')' | ']' | '}' => closed += 1,
             '(' | '[' | '{' if closed == 0 => {
                 let outside = before[..at].trim_end();
-                let word = outside.rsplit(|character| !is_word(character)).next();
-                let word = word.is_some_and(|word| PATTERN_AFTER.contains(&word));
                 let nested = outside.ends_with(['(', ',', '[', ':']) || outside.ends_with("*/");
-                return character == '{' && (word || nested);
+                return character == '{' && (nested || PATTERN_AFTER.contains(&last_word(outside)));
             }
             '(' | '[' | '{' => closed -= 1,
             _ => {}
         }
     }
-    false
+    // It may be open further back.
+    before.len() + 4 > LOOK_BACK
+}
+
+/// The text without strings and comments, whose brackets do not count. Right enough where it does not begin within one.
+fn code_of(text: &str) -> String {
+    let mut code = String::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let end = match first {
+            '"' | '\'' => rest[1..].find([first, '\n']).map(|at| at + 2),
+            '/' if rest.starts_with("//") => rest.find('\n'),
+            '/' if rest.starts_with("/*") => rest.find("*/").map(|at| at + 2),
+            other => {
+                code.push(other);
+                Some(other.len_utf8())
+            }
+        };
+        rest = &rest[end.unwrap_or(rest.len())..];
+    }
+    code
 }
 
 #[cfg(test)]
@@ -198,6 +258,12 @@ mod tests {
             ("f(\"//\", a.view)", (0, 10)),
             ("const { view: b } = a", (0, 8)),
             ("({ a, view }) => 1", (0, 6)),
+            ("import view from \"b\"", (0, 7)),
+            ("import { type view } from \"b\"", (0, 14)),
+            ("import { default as view } from \"b\"", (0, 20)),
+            ("const { x = \"{\", view } = b", (0, 17)),
+            ("const { /* } */ x, view } = b", (0, 19)),
+            ("const {\n  x, // (see\n  y,\n  view,\n} = b", (3, 2)),
             ("import a, { view } from \"b\"", (0, 12)),
             ("const { a: { view } } = b", (0, 13)),
             ("const {\n  a, // why\n  view,\n} = b", (2, 2)),
@@ -226,8 +292,11 @@ mod tests {
             "const view: any",
             "(parameter) view: any",
             "import view",
+            "export view",
+            "import view = require(\"./b\")",
+            "type b.view = /*unresolved*/ any",
         ] {
-            assert!(is_unknown(&shown(code), "view"), "{code}");
+            assert!(is_unknown(&shown(code), "view", false), "{code}");
         }
         for code in [
             "() => any",
@@ -235,7 +304,7 @@ mod tests {
             "(alias) class view\nimport view",
             "const a: any",
         ] {
-            assert!(!is_unknown(&shown(code), "view"), "{code}");
+            assert!(!is_unknown(&shown(code), "view", false), "{code}");
         }
     }
 }
