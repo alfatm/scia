@@ -68,6 +68,10 @@ const TOOLS: [(&str, Effect); 21] = [
     ("replace", Effect::Previews),
 ];
 
+/// Claude Code puts these before the model at once, and lets it search for the others. Each costs every request of every
+/// session its description, so only those that agents call in most tasks and that save them most.
+const HOT: [&str; 2] = ["inspect", "refs"];
+
 /// Whether a tool has a parameter of every command. Each is described again in every tool that has it.
 fn offered(command: &str, option: &str) -> bool {
     match option {
@@ -180,7 +184,7 @@ impl Tool {
         if !required.is_empty() {
             schema["required"] = json!(required);
         }
-        json!({
+        let mut listed = json!({
             "name": self.name(),
             "description": self.description,
             "inputSchema": schema,
@@ -189,7 +193,11 @@ impl Tool {
                 "destructiveHint": self.effect == Effect::Writes,
                 "openWorldHint": false,
             },
-        })
+        });
+        if HOT.contains(&self.command) {
+            listed["_meta"] = json!({"anthropic/alwaysLoad": true});
+        }
+        listed
     }
 
     /// Checks only what the command line could not: scia then refuses the rest in its own words.
@@ -601,11 +609,28 @@ mod tests {
         let listed = Tool::all().into_iter().map(|tool| {
             let mut listed = tool.listed();
             // For the client, not for the model.
-            listed["annotations"].take();
+            for key in ["annotations", "_meta"] {
+                listed.as_object_mut().unwrap().remove(key);
+            }
             listed.to_string().len()
         });
         let size: usize = listed.sum();
-        assert!(size < 17_900, "{size} bytes");
+        assert!(size < 17_500, "{size} bytes");
+    }
+
+    #[test]
+    fn only_the_hot_tools_ask_to_be_loaded_at_once() {
+        let tools = Tool::all().into_iter();
+        let marked = tools.filter(|tool| {
+            let listed = tool.listed();
+            let mark = listed
+                .get("_meta")
+                .map(|meta| &meta["anthropic/alwaysLoad"]);
+            assert!(mark.is_none_or(|mark| *mark == true), "{listed}");
+            mark.is_some()
+        });
+        let names: Vec<String> = marked.map(|tool| tool.name()).collect();
+        assert_eq!(names, ["inspect", "refs"]);
     }
 
     /// An agent often calls a tool by what the instructions say, before it has seen the parameters.
