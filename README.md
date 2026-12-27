@@ -123,13 +123,14 @@ It is an estimate, since what an agent would have read without scia nobody knows
 
 | Counted | How |
 |---|---|
-| saved | what `git grep -nw NAME` prints for the name an agent asks about with `refs`, `inspect` or `calls`, once for each name in a session, a line for at most 500 bytes and a name for at most 250,000 |
-| taken off | the answers of scia to these questions, its instructions, and the descriptions of its tools that Claude Code loads |
+| saved | what `git grep --untracked -nwIF NAME` prints for the name an agent asks about with `refs`, `inspect` or `calls`: in the file or directory it asks for with `in`, and with `-c` instead of `-n` when it asks for numbers. Once for each name in a session, also when it reads only the first page. A line counts for at most 500 bytes and a name for at most 250,000 |
+| taken off | the answers of scia to these questions, its instructions, and the descriptions of its tools: in Claude Code of those that it loads, in other clients of all |
 | a token | 4 bytes |
 | places of other symbols told apart | what looks like a use in Rust, and of which the language server says that it is another symbol of that name |
 
-In our benchmarks this is too low for a large workspace, where the runs saved two to fifty times as much, and too high for
-a small one with Svelte, where the runs saved nothing. The other tools are not counted, neither for scia nor against it.
+Against [what the runs of our benchmarks saved](https://github.com/alfatm/scia/blob/main/docs/benchmarks.md#what-scia-gain-counts-against-what-the-runs-saved)
+this is too low in Rust, in the large workspace two to fifty times with Haiku 5.5, and too high in the project with Svelte, where
+they saved little or nothing. The answers of the other tools are not counted, neither for scia nor against it.
 
 The counts are kept by day and project in `~/.local/state/scia/gain.json`, without the names that were asked about. Nothing is
 sent anywhere. Delete the file to start again.

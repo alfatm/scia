@@ -3730,50 +3730,93 @@ fn an_mcp_client_reads_renames_and_writes() {
 fn what_mcp_has_saved_is_counted_once_for_a_name_and_told() {
     let fixture = Fixture::cold();
     let gain = |arguments: &[&str]| fixture.scia(&[&["gain"], arguments].concat());
-    let nothing = gain(&["--format", "json"]).ok()["result"].take();
-    assert_eq!(nothing["questions"], 0, "{nothing}");
+    let told = || gain(&["--format", "json"]).ok()["result"].take();
+    assert_eq!(told()["questions"], 0);
 
-    let mut scia = fixture
-        .command(&fixture.workspace(), &["mcp"])
-        .spawn()
-        .unwrap();
-    let mut requests = scia.stdin.take().unwrap();
-    let mut answers = BufReader::new(scia.stdout.take().unwrap()).lines();
-    let mut ask = |method: &str, params: Value| -> Value {
-        let request = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params});
-        writeln!(requests, "{request}").unwrap();
-        serde_json::from_str(&answers.next().unwrap().unwrap()).unwrap()
+    // The sizes of the answers of one session, and the places they rule out.
+    let session = |client: &str, calls: &[(&str, Value)]| -> (usize, u64) {
+        let mut scia = fixture
+            .command(&fixture.workspace(), &["mcp"])
+            .spawn()
+            .unwrap();
+        let mut requests = scia.stdin.take().unwrap();
+        let mut answers = BufReader::new(scia.stdout.take().unwrap()).lines();
+        let mut ask = |method: &str, params: Value| -> Value {
+            let request = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params});
+            writeln!(requests, "{request}").unwrap();
+            serde_json::from_str(&answers.next().unwrap().unwrap()).unwrap()
+        };
+        ask("initialize", json!({"clientInfo": {"name": client}}));
+        ask("tools/list", json!({}));
+        let (mut size, mut others) = (0, 0);
+        for (tool, arguments) in calls {
+            let answer = ask("tools/call", json!({"name": tool, "arguments": arguments}));
+            let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+            size += text.len();
+            others = others.max(scia::output::other_symbols(text));
+        }
+        drop(requests);
+        assert!(scia.wait().unwrap().success());
+        (size, others)
     };
-    ask("tools/list", json!({}));
-    let mut size = 0;
-    for symbol in [
-        "UserService/create",
-        "OrderService::create",
-        "NoSuch/create",
-    ] {
-        let answer = ask(
-            "tools/call",
-            json!({"name": "refs", "arguments": {"symbol": symbol}}),
-        );
-        size += answer["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .len();
-    }
-    drop(requests);
-    assert!(scia.wait().unwrap().success());
+    let search = |arguments: &[&str]| -> usize {
+        let output = Command::new("git")
+            .args(["grep", "--untracked", "-wIF"])
+            .args(arguments)
+            .current_dir(fixture.workspace())
+            .output()
+            .unwrap();
+        output.stdout.len()
+    };
 
-    let search = Command::new("git")
-        .args(["grep", "--untracked", "-nwIF", "create"])
-        .current_dir(fixture.workspace())
-        .output()
-        .unwrap();
-    let told = gain(&["--format", "json"]).ok()["result"].take();
-    assert_eq!(told["questions"], 2, "{told}");
-    assert_eq!(told["searchTokens"], search.stdout.len() / 4, "{told}");
-    assert_eq!(told["answerTokens"], size / 4, "{told}");
-    assert!(told["descriptionTokens"].as_u64().unwrap() > 1000, "{told}");
-    assert_eq!(told["projects"].as_array().unwrap().len(), 1, "{told}");
+    let (size, others) = session(
+        "claude-code",
+        &[
+            (
+                "refs",
+                json!({"symbol": "UserService/create", "in": "src/api.rs"}),
+            ),
+            ("refs", json!({"symbol": "UserService/create"})),
+            (
+                "refs",
+                json!({"symbol": "OrderService::create", "workspace": fixture.workspace()}),
+            ),
+            (
+                "inspect",
+                json!({"symbol": "UserService/create", "refs": 100}),
+            ),
+            ("refs", json!({"symbol": "NoSuch/create"})),
+        ],
+    );
+    let first = told();
+    let whole = search(&["-n", "create"]);
+    assert_eq!(first["questions"], 4, "{first}");
+    assert_eq!(first["searchTokens"], whole / 4, "{first}");
+    assert_eq!(first["answerTokens"], size / 4, "{first}");
+    assert!(others > 0);
+    assert_eq!(first["otherSymbols"], others, "{first}");
+    let hot = first["descriptionTokens"].as_u64().unwrap();
+    assert!((1_000..2_500).contains(&hot), "{first}");
+    assert_eq!(first["projects"].as_array().unwrap().len(), 1, "{first}");
+
+    // Another session, whose client loads every tool, and which asks only for numbers.
+    session(
+        "opencode",
+        &[(
+            "refs",
+            json!({"symbol": "UserService/create", "count": true}),
+        )],
+    );
+    let second = told();
+    let both = whole + search(&["-c", "create"]);
+    assert_eq!(second["searchTokens"], both / 4, "{second}");
+    let all = second["descriptionTokens"].as_u64().unwrap() - hot;
+    assert!(all > 4_000, "{second}");
+    // One that looks up a tool reads it once.
+    let read = ("read", json!({"symbol": "UserService/create"}));
+    session("claude-code", &[read.clone(), read]);
+    let third = told()["descriptionTokens"].as_u64().unwrap() - hot - all;
+    assert!((hot + 100..hot + 400).contains(&third), "{hot} {third}");
 
     let line = String::from_utf8(gain(&["--line"]).output.stdout).unwrap();
     assert!(

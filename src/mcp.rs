@@ -11,6 +11,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 
 use serde_json::{Map, Value, json};
 
@@ -73,6 +74,10 @@ const TOOLS: [(&str, Effect); 21] = [
 /// Claude Code puts these before the model at once, and lets it search for the others. Each costs every request of every
 /// session its description, so only those that agents call in most tasks and that save them most.
 const HOT: [&str; 2] = ["inspect", "refs"];
+
+/// The client that lets the model search for the tools that are not hot, by the name it gives of itself. Others put all of
+/// them before the model.
+const SEARCHING_CLIENT: &str = "claude-code";
 
 /// Whether a tool has a parameter of every command. Each is described again in every tool that has it.
 fn offered(command: &str, option: &str) -> bool {
@@ -375,6 +380,11 @@ pub fn serve() -> std::io::Result<()> {
                     continue;
                 }
             };
+            if request["method"] == "initialize" {
+                let client = &request["params"]["clientInfo"]["name"];
+                let searches = client == SEARCHING_CLIENT;
+                session.searches_tools.store(searches, Ordering::Relaxed);
+            }
             let (executable, tools, send, session) = (&executable, &tools, &send, &session);
             scope.spawn(move || {
                 let answer = answer(&request, tools, |line| run(executable, line));
@@ -395,6 +405,8 @@ pub fn serve() -> std::io::Result<()> {
 /// For `scia gain`: what this answer has cost the agent and what it has spared it.
 fn count(session: &Session, request: &Value, answer: &Value, tools: &[Tool]) -> Result<(), String> {
     let size = |tool: &Tool| tool.listed().to_string().len();
+    let searches = session.searches_tools.load(Ordering::Relaxed);
+    let loaded = |tool: &&Tool| !searches || HOT.contains(&tool.command);
     let given = &request["params"]["arguments"];
     let root = root_of(given["workspace"].as_str())?;
     // A client that is open nowhere in particular.
@@ -402,15 +414,15 @@ fn count(session: &Session, request: &Value, answer: &Value, tools: &[Tool]) -> 
         return Ok(());
     };
     if request["method"] == "tools/list" {
-        let hot = tools.iter().filter(|tool| HOT.contains(&tool.command));
-        let all = INSTRUCTIONS.len() + hot.map(size).sum::<usize>();
+        let read = tools.iter().filter(|tool| loaded(tool));
+        let all = INSTRUCTIONS.len() + read.map(size).sum::<usize>();
         return session.described(&root, "", all);
     }
     let name = request["params"]["name"].as_str().unwrap_or_default();
     let Some(tool) = tools.iter().find(|tool| tool.name() == name) else {
         return Ok(());
     };
-    if !HOT.contains(&tool.command) {
+    if !loaded(&tool) {
         // The client has looked it up.
         session.described(&root, tool.command, size(tool))?;
     }
@@ -422,6 +434,8 @@ fn count(session: &Session, request: &Value, answer: &Value, tools: &[Tool]) -> 
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
     let question = Question {
         name: selector.name(),
+        scope: given["in"].as_str(),
+        count: given["count"] == true,
         answered: result["isError"] == false,
         answer: text.len(),
         others: other_symbols(text),

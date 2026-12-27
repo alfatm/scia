@@ -9,6 +9,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::ops::AddAssign;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -22,17 +23,21 @@ use crate::projects::{main_repository, size_of_text_search};
 /// The usual estimate for English and code.
 const BYTES_OF_A_TOKEN: i64 = 4;
 
-/// No agent reads megabytes of matches. In the benchmarks a name with 63,000 tokens of them, the most there, saved more
-/// than that; beyond it nothing is measured.
+/// The most matches that a name has in the benchmarks, where the runs saved more than these. Beyond it nothing is measured.
 const MOST_OF_A_SEARCH: u64 = 250_000;
 
-const SEARCH_TIME: Duration = Duration::from_secs(10);
+/// A client that closes the server waits for the last count.
+const SEARCH_TIME: Duration = Duration::from_secs(3);
+const LOCK_TRIES: u32 = 50;
+const LOCK_PAUSE: Duration = Duration::from_millis(20);
 
 /// How many projects an answer names.
 const PROJECTS: usize = 20;
 
 /// Bytes, but for the first and the last.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+// What a later scia has counted must not get lost here.
+#[serde(deny_unknown_fields)]
 struct Count {
     /// Answered questions about one name.
     questions: u64,
@@ -57,11 +62,15 @@ impl Count {
 
 impl AddAssign for Count {
     fn add_assign(&mut self, more: Self) {
-        self.questions += more.questions;
-        self.search += more.search;
-        self.answers += more.answers;
-        self.descriptions += more.descriptions;
-        self.others += more.others;
+        for (own, more) in [
+            (&mut self.questions, more.questions),
+            (&mut self.search, more.search),
+            (&mut self.answers, more.answers),
+            (&mut self.descriptions, more.descriptions),
+            (&mut self.others, more.others),
+        ] {
+            *own = own.saturating_add(more);
+        }
     }
 }
 
@@ -69,6 +78,7 @@ impl AddAssign for Count {
 type Days = BTreeMap<u64, BTreeMap<String, Count>>;
 
 #[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Record {
     days: Days,
 }
@@ -76,6 +86,10 @@ struct Record {
 /// What one question about a name brought.
 pub struct Question<'a> {
     pub name: &'a str,
+    /// The file or directory that the uses were asked for in.
+    pub scope: Option<&'a str>,
+    /// Only how many each file has.
+    pub count: bool,
     pub answered: bool,
     pub answer: usize,
     pub others: u64,
@@ -84,14 +98,24 @@ pub struct Question<'a> {
 /// What one client of `scia mcp` has been given.
 #[derive(Default)]
 pub struct Session {
+    /// Whether the client loads the description of a tool only when the model has looked it up.
+    pub searches_tools: AtomicBool,
     seen: Mutex<Seen>,
 }
 
 #[derive(Default)]
 struct Seen {
-    /// What was counted for a name of a workspace. An agent that asks twice would not have searched twice.
-    names: HashMap<(PathBuf, String), (u64, u64)>,
+    /// An agent that asks twice about a name of a workspace would not have searched twice.
+    names: HashMap<(PathBuf, String), Known>,
     described: BTreeSet<String>,
+}
+
+/// What was counted for a name.
+#[derive(Default)]
+struct Known {
+    search: u64,
+    others: u64,
+    asked: BTreeSet<(Option<String>, bool)>,
 }
 
 impl Session {
@@ -115,18 +139,45 @@ impl Session {
             answers: question.answer as u64,
             ..Count::default()
         };
-        if question.answered {
-            let search = size_of_text_search(root, question.name, SEARCH_TIME)?;
-            let now = (search.min(MOST_OF_A_SEARCH), question.others);
-            let key = (root.to_owned(), question.name.to_owned());
-            let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-            let before = seen.names.entry(key).or_default();
-            count.questions = 1;
-            count.search = now.0.saturating_sub(before.0);
-            count.others = now.1.saturating_sub(before.1);
-            *before = (before.0.max(now.0), before.1.max(now.1));
+        if !question.answered {
+            return add(root, count);
         }
-        add(root, count)
+        count.questions = 1;
+        let asked = (question.scope.map(str::to_owned), question.count);
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_new = seen.known(root, question).asked.insert(asked);
+        drop(seen);
+        let search = if is_new {
+            let (name, scope) = (question.name, question.scope);
+            size_of_text_search(
+                root,
+                name,
+                scope,
+                question.count,
+                MOST_OF_A_SEARCH,
+                SEARCH_TIME,
+            )
+        } else {
+            Ok(0)
+        };
+        // Without the search the answer has cost its tokens all the same.
+        let found = search.as_ref().copied().unwrap_or_default();
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = seen.known(root, question);
+        count.search = found.saturating_sub(known.search);
+        count.others = question.others.saturating_sub(known.others);
+        known.search = known.search.max(found);
+        known.others = known.others.max(question.others);
+        drop(seen);
+        add(root, count)?;
+        search.map(|_| ())
+    }
+}
+
+impl Seen {
+    fn known(&mut self, root: &Path, question: &Question) -> &mut Known {
+        let key = (root.to_owned(), question.name.to_owned());
+        self.names.entry(key).or_default()
     }
 }
 
@@ -140,7 +191,19 @@ fn add_in(directory: &Path, project: &str, count: Count) -> Result<(), String> {
     fs::create_dir_all(directory).map_err(failed)?;
     // Each session has a server of its own, and all write the same file.
     let lock = File::create(directory.join("gain.lock")).map_err(failed)?;
-    lock.lock().map_err(failed)?;
+    // Not for ever: the server has to end when its client does.
+    let mut held = lock.try_lock().is_err();
+    for _ in 0..LOCK_TRIES {
+        if !held {
+            break;
+        }
+        std::thread::sleep(LOCK_PAUSE);
+        held = lock.try_lock().is_err();
+    }
+    if held {
+        let place = directory.display();
+        return Err(format!("cannot count in {place}: another scia holds it"));
+    }
     let file = directory.join("gain.json");
     // One that cannot be read is left as it is.
     let mut record = read(&file)?;
@@ -149,7 +212,10 @@ fn add_in(directory: &Path, project: &str, count: Count) -> Result<(), String> {
     let text = serde_json::to_string(&record).map_err(|error| error.to_string())?;
     // Under the lock nobody else has this name.
     let new = directory.join("gain.json.new");
-    let written = File::create(&new).and_then(|mut file| file.write_all(text.as_bytes()));
+    let written = File::create(&new).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    });
     written
         .and_then(|()| fs::rename(&new, &file))
         .map_err(failed)
@@ -333,10 +399,21 @@ mod tests {
     fn a_file_that_cannot_be_read_is_left_as_it_is() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("gain.json");
-        fs::write(&file, "{").unwrap();
+        for text in ["{", "", r#"{"days":{},"months":{}}"#] {
+            fs::write(&file, text).unwrap();
+            let refused = add_in(directory.path(), "/a", count(1, 1, 1, 1)).unwrap_err();
+            assert!(refused.contains("delete it"), "{refused}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn nobody_waits_for_ever_for_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let lock = File::create(directory.path().join("gain.lock")).unwrap();
+        lock.lock().unwrap();
         let refused = add_in(directory.path(), "/a", count(1, 1, 1, 1)).unwrap_err();
-        assert!(refused.contains("delete it"), "{refused}");
-        assert_eq!(fs::read_to_string(&file).unwrap(), "{");
+        assert!(refused.contains("another scia"), "{refused}");
     }
 
     #[test]

@@ -332,6 +332,44 @@ said that there is no such symbol: 21 of its 39 refusals. Now it takes this for 
 `n4` such names stood in five, and none was refused; before, it was eleven refusals in fifteen runs. All twelve answers are right. What
 that does to tokens and time is not known: other work had the machine then.
 
+### Two tools at once instead of a search for them
+
+Claude Code shows the model only the names of the tools of a server, and the model has to look a tool up before it knows the
+parameters. Since `1403a37` `refs` and `inspect`, which are called most, are marked to be there from the start. Haiku 5.5, ten runs
+of each task and version:
+
+| Task | Right, before and after | Runs with scia | Searches for tools | Input tokens, mean |
+|---|---|---|---|---|
+| `n5`, uses in Svelte | 9, 10 | 8, 10 | 8, 0 | −29% (95% −46 to −9) |
+| `n6`, a rename in Svelte | 10, 10 | 10, 10 | 7, 4 | −17% (−29 to −3) |
+| `h9`, callers in 587,000 lines | 9, 10 | 10, 10 | 7, 0 | +13% (−7 to +40) |
+| `h6`, which needs no scia | 10, 10 | 0, 0 | 0, 0 | +11% (+6 to +20) |
+
+- **Kept.** The search is gone where these two are enough, and no answer got worse. 40 right of 40 against 38 may be chance.
+- **It is paid for where scia is not needed**: about 1,000 tokens in each request, $0.0003 in a run of `h6`. All 40 runs together cost
+  the same, $0.25 and $0.26.
+- With `rename`, `apply` and `calls` marked as well the price would double, for tools that few of the runs call.
+
+### What `scia gain` counts, against what the runs saved
+
+`scia gain` takes the size of a text search for the name as what an agent would have read. The runs with and without scia of
+all the days tell how far off that is. Thousands of tokens, before the answers and the descriptions of scia are taken off:
+
+| Task and name | The search | Saved by Haiku 5.5, median | Saved by Qwen 4 35B, median |
+|---|---|---|---|
+| `h1` `krate`, 587,000 lines of Rust | 35 | 1,760 | 5,051 |
+| `h4` and `h9` `parent`, the same | 59 | 161 and 156 | 1,189 and 377 |
+| `h8` `container`, the same | 12 | 48 | 206 |
+| `p1` and `p2` `display`, the same | 17 | not run | 1,025 and 474 |
+| `n1` `apply`, Rust | 7 | 33 | 321 |
+| `n3` `getEntityValue`, TypeScript | 5 | 57 | 3 |
+| `n4` `setEntityValue`, TypeScript | 1 | 9 | 200 |
+| `n5` `view`, Svelte | 12 | −12 | 10 |
+| `n6` `refresh`, Svelte | 3 | −28 | −22 |
+
+It is too low wherever there is much to save, and too high in the Svelte project, where there is little or nothing. A fixed share,
+such as the 44% of the README, would be wrong in both.
+
 ## Not measured
 
 | What | Why |
@@ -345,6 +383,7 @@ that does to tokens and time is not known: other work had the machine then.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-27 | `4839905` and `1403a37`: two tools at once | `n5`, `n6`, `h9` and `h6` through MCP, Haiku 5.5, $0.51 | 80 in all | 7 to 72 | [hot](benchmarks/2026-12-27-hot.json) |
 | 2026-12-27 | 1.2.0, and `4839905`: `Type::method` | all fourteen tasks, without scia and through MCP, Qwen 4 35B in OpenCode, free | 152 in all | 15 to 732 | [qwen4](benchmarks/2026-12-27-qwen4.json) |
 | 2026-12-27 | `8a28c7c`, `6cbd419` and one not kept | `n3` and `n5` through MCP, and `n3` without scia, Haiku 5.5, $0.44 | 64 in all | 26 to 121 | [trust](benchmarks/2026-12-27-trust.json) |
 | 2026-12-27 | `6b61c8e` and two after: what was read, as `checked:` | `n5` through MCP, Haiku 5.5, $0.32 | 40 in all | 22 to 101 | [checked](benchmarks/2026-12-27-checked.json) |

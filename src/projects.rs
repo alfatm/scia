@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::backend::{Session, SourceFile};
+use crate::backend::{Session, SourceFile, enclosing_workspace};
 use crate::mentions::mentions;
 use crate::output::{Exit, Failure};
 use crate::tsserver::{Loaded, understands};
@@ -767,6 +767,8 @@ pub fn svelte_projects(root: &Path, time: Duration) -> Result<Vec<String>, Failu
 /// Of what is counted of a line: nobody reads one of minified code.
 const LONGEST_LINE: usize = 500;
 
+const READ_OF_A_SEARCH: u64 = 4 * 1024 * 1024;
+
 fn grep(
     root: &Path,
     text: &str,
@@ -807,19 +809,33 @@ fn grep(
         .collect())
 }
 
-/// How many bytes a search for the whole word prints, with the file and the number of each line.
-pub fn size_of_text_search(root: &Path, name: &str, time: Duration) -> Result<u64, String> {
-    let grep = |scope: &str| {
-        let mut git = Command::new("git");
-        git.args(["-c", "core.fsmonitor=false", "grep", scope])
-            .args(["-nwIF", "--no-color", "--no-full-name"])
-            .args(["--no-ignore-case", "-e", name]);
-        output(git.current_dir(root), time)
-    };
-    // The second is for a directory that is in no repository.
-    let found = grep("--untracked").or_else(|_| grep("--no-index"))?;
+/// How many bytes a search for the whole word prints, with the file and the number of each line, or with `count` for each
+/// file how many lines it has; not more than `most`.
+pub fn size_of_text_search(
+    root: &Path,
+    name: &str,
+    scope: Option<&str>,
+    count: bool,
+    most: u64,
+    time: Duration,
+) -> Result<u64, String> {
+    let mut git = Command::new("git");
+    git.args(["-c", "core.fsmonitor=false", "grep"]);
+    // Never what git ignores: an agent's search leaves that out too.
+    git.args(if enclosing_workspace(root).is_some() {
+        ["--untracked", "--no-recurse-submodules"]
+    } else {
+        ["--no-index", "--exclude-standard"]
+    });
+    git.arg(if count { "-c" } else { "-n" });
+    git.args(["-wIF", "--no-color", "--no-full-name", "--no-ignore-case"]);
+    git.args(["-e", name, "--"]);
+    git.arg(scope.map_or_else(|| ".".to_owned(), |scope| format!(":(literal){scope}")));
+    git.arg(":(exclude,glob)**/node_modules/**");
+    let found = first_of_output(git.current_dir(root), READ_OF_A_SEARCH, time)?;
     let lines = found.split_inclusive(|byte| *byte == b'\n');
-    Ok(lines.map(|line| line.len().min(LONGEST_LINE) as u64).sum())
+    let size: u64 = lines.map(|line| line.len().min(LONGEST_LINE) as u64).sum();
+    Ok(size.min(most))
 }
 
 /// The directory of the repository itself for one of its worktrees, so that these count as one project.
@@ -836,6 +852,11 @@ pub fn main_repository(root: &Path, time: Duration) -> PathBuf {
 
 /// What `git grep` prints, unless it fails or takes too long.
 fn output(git: &mut Command, time: Duration) -> Result<Vec<u8>, String> {
+    first_of_output(git, u64::MAX, time)
+}
+
+/// The same, but not more than the first `most` bytes.
+fn first_of_output(git: &mut Command, most: u64, time: Duration) -> Result<Vec<u8>, String> {
     git.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -844,8 +865,9 @@ fn output(git: &mut Command, time: Duration) -> Result<Vec<u8>, String> {
     let pipes = child.stdout.take().zip(child.stderr.take());
     std::thread::spawn(move || {
         let (mut found, mut told) = (Vec::new(), String::new());
-        let read = pipes.map(|(mut stdout, mut stderr)| {
-            let read = stdout.read_to_end(&mut found);
+        let read = pipes.map(|(stdout, mut stderr)| {
+            // This closes the pipe, which ends a git that has more to say.
+            let read = stdout.take(most).read_to_end(&mut found);
             read.and_then(|_| stderr.read_to_string(&mut told))
         });
         let _ = sender.send((read, found, told));
@@ -860,6 +882,7 @@ fn output(git: &mut Command, time: Duration) -> Result<Vec<u8>, String> {
     // 1 says that there is no match.
     match status.code() {
         Some(0 | 1) => Ok(found),
+        _ if found.len() as u64 == most => Ok(found),
         _ => Err(told.trim().to_owned()),
     }
 }
@@ -1019,15 +1042,41 @@ mod tests {
                 ("a.rs", "a\n  krate()\nkrates\n"),
                 ("b.md", "Krate, krate"),
                 ("c.js", &long),
+                (".gitignore", "built.js\n"),
+                ("built.js", "krate ignored\n"),
             ] {
                 std::fs::write(root.join(file), text).unwrap();
             }
-            let size = size_of_text_search(root, "krate", Duration::from_secs(10)).unwrap();
-            let printed = "a.rs:2:  krate()\nb.md:1:Krate, krate\n".len() + LONGEST_LINE;
-            assert_eq!(size, printed as u64, "{repository}");
-            let none = size_of_text_search(root, "nothing", Duration::from_secs(10));
-            assert_eq!(none, Ok(0), "{repository}");
+            let size = |name: &str, scope, count, most| {
+                size_of_text_search(root, name, scope, count, most, Duration::from_secs(10))
+            };
+            let lines = "a.rs:2:  krate()\nb.md:1:Krate, krate\n".len() + LONGEST_LINE;
+            let whole = size("krate", None, false, u64::MAX);
+            assert_eq!(whole, Ok(lines as u64), "{repository}");
+            assert_eq!(size("krate", None, false, 100), Ok(100), "{repository}");
+            let one = size("krate", Some("a.rs"), false, u64::MAX);
+            assert_eq!(one, Ok("a.rs:2:  krate()\n".len() as u64), "{repository}");
+            let counted = size("krate", None, true, u64::MAX);
+            let counts = "a.rs:1\nb.md:1\nc.js:1\n".len();
+            assert_eq!(counted, Ok(counts as u64), "{repository}");
+            for none in ["nothing", "-e", "ignored"] {
+                assert_eq!(size(none, None, false, 9), Ok(0), "{none} {repository}");
+            }
         }
+    }
+
+    #[test]
+    fn a_search_with_too_much_to_say_is_cut_and_ended() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        git(root, &["init", "--quiet"]);
+        std::fs::write(root.join("a.txt"), "name\n".repeat(200_000)).unwrap();
+        let mut search = Command::new("git");
+        search
+            .args(["grep", "--untracked", "name"])
+            .current_dir(root);
+        let found = first_of_output(&mut search, 1_000, Duration::from_secs(10)).unwrap();
+        assert_eq!(found.len(), 1_000);
     }
 
     #[test]
