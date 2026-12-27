@@ -208,6 +208,26 @@ versions, for the agents that used scia; all answers were right:
 - The rows are of several sets of runs. Next to each other in one random order were the second and third row (2.5 and 1.4 searches) and the
   third and fourth (1.5 and 1.1). In neither pair do the medians of tokens and time differ beyond chance.
 
+In TypeScript the same line does more. `n3`, the 31 uses of a method that two classes have, in typeorm; eight runs of each in one random
+order, all right, medians:
+
+| `n3` | Without scia | `8a28c7c` | `6cbd419`, which says that all was read |
+|---|---|---|---|
+| input tokens | 198,000 | 104,000 | 81,000 |
+| output tokens | 11,200 | 4,600 | 3,400 |
+| seconds | 44 | 23 | 19 |
+| cost, cents | 1.4 | 0.7 | 0.6 |
+| text searches after the answer, mean | | 2.3 | 0.9 |
+| no search after it | | 0 of 8 | 4 of 8 |
+
+- Against text search `6cbd419` takes 59% fewer input tokens (24 to 74%), 58% less time (39 to 66%) and costs 58% less (41 to 73%).
+- Against `8a28c7c` it takes 19% less time (4 to 36%); the input tokens differ within chance. It also has long lists in pages.
+
+Tried and not kept: to tell besides what each other `.name` is, by the server's definition at each place. With ten runs of each task the
+searches after the answer went from 0.9 to 0.5 in `n3` and from 1.1 to 1.4 in `n5`, and tokens and time did not differ beyond chance. A
+review found real uses among the places it called no use, where a value has no type and the text looked like a comment, and answers that
+took ten times as long.
+
 ### Through MCP, version against version
 
 The same tasks with `scia mcp` in the settings that `scia setup` makes, and no other word about scia. "Before" is 1.1.2, "after"
@@ -285,6 +305,7 @@ about a method with 293 uses; the lists of the others fit one page, or nearly.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-27 | `8a28c7c`, `6cbd419` and one not kept | `n3` and `n5` through MCP, and `n3` without scia, Haiku 5.5, $0.44 | 64 in all | 26 to 121 | [trust](benchmarks/2026-12-27-trust.json) |
 | 2026-12-27 | `6b61c8e` and two after: what was read, as `checked:` | `n5` through MCP, Haiku 5.5, $0.32 | 40 in all | 22 to 101 | [checked](benchmarks/2026-12-27-checked.json) |
 | 2026-12-27 | after 1.1.2, `69d150d` and `04a4ea5` | long lists in pages, before and after, through MCP, Haiku 5.5, $3.93 | 312 in all | 12 to 591 | [pages](benchmarks/2026-12-27-pages.json) |
 | 2026-12-26 | `8a28c7c` and after: what the server has read | the two Svelte tasks, without scia and through MCP, Haiku 5.5, $0.51 | 60 in all | 13 to 33 | [svelte](benchmarks/2026-12-26-svelte.json) |
