@@ -1,10 +1,27 @@
 # SCIA: Semantic Code Intelligence for Agents
 
-A high-level layer over a [fork](https://github.com/alfatm/lspctl) of [lspctl](https://crates.io/crates/lspctl) that
-gives coding agents symbol-level navigation and editing on top of language servers: find a symbol, its references and its
-body; replace, insert before or after a symbol; instead of reading and editing code by lines and grep.
+**A coding agent finds code by its text, and text does not tell whose a name is.** In a workspace with 36 methods called `krate`
+it counts calls of the wrong one, loses real ones among hundreds of hits, and pays for reading them all. scia asks the
+language server, as an editor does. And it says where that one has no answer, because an agent takes a short list for a whole one.
 
-One binary finds, lists, reads and changes symbols and answers questions about them. Rust, TypeScript and Svelte are
+- **The right symbol.** `Type/method`, and not every line with that word: its definition, uses, callers and implementations in one
+  or two calls.
+- **The gaps are told.** Language servers leave out switched-off `cfg`s, some macros, doctests and values without a type. scia looks
+  at the other places where the name stands and shows the lines that may be uses. A rename is not written before the agent has
+  looked at them. [What it cannot tell](https://github.com/alfatm/scia/blob/main/docs/backend-contract.md) is written down too.
+- **Safe edits.** Every change is a preview first. What is written is exactly that preview, and nothing if a file has changed since. An
+  interrupted write can be undone.
+- **Nothing to look after.** One binary: no index to build or refresh, no database, no model, no account. `scia setup` does the rest.
+
+| The same agent and tasks, up to 587,000 lines | Without scia | With scia |
+|---|---|---|
+| right answers, Haiku 5.5, five tasks in Rust | 50 of 62 | **117 of 119** |
+| right answers, Qwen 4 35B on a server of one's own, fourteen tasks in Rust, TypeScript and Svelte | 64 of 70 | **70 of 70** |
+| input tokens of these, medians added up | 3.7 and 16.1 million | **0.9 and 5.4 million** |
+
+Most of the gain is in the large workspace; where there is none is told [below](#what-it-saves), and what other tools do better
+[here](#compared-with-others). scia is built on a [fork](https://github.com/alfatm/lspctl) of
+[lspctl](https://crates.io/crates/lspctl). Rust, TypeScript and Svelte are
 tested, on Linux x86_64; what else was tried is in [docs/compatibility.md](https://github.com/alfatm/scia/blob/main/docs/compatibility.md).
 
 ## Install
@@ -26,7 +43,9 @@ or newer for TypeScript and Svelte. With [mise](https://mise.jdx.dev): `mise use
 Run it again after a change of the Rust toolchain or an update of scia, or to get what was missing the first time. A server that
 works stays when a newer one cannot be had. `scia doctor --start --format compact` in a project tells whether everything works there.
 
-**What you get:** where the work is to find every place, the agent spends far fewer tokens, 40 to 60% fewer in most of these
+## What it saves
+
+Where the work is to find every place, the agent spends far fewer tokens, 40 to 60% fewer in most of these
 tasks. Claude Code in a workspace of 587,000 lines, against the same agent with text search and the compiler:
 
 | Task | Input tokens |
@@ -56,6 +75,10 @@ hits.
 model was right in 72 of 72 runs with scia and in 72 of 72 without. With scia the runs cost about 20% less in Rust and
 TypeScript, and no less in Svelte.
 
+**With a local model** the picture is the same. Qwen 4 35B in OpenCode without scia never got the list of 147 uses right in five
+runs, and always with it. Without that list it is 65 of 65 against 64 of 65, for 56% fewer tokens, nearly all of them saved in the large
+workspace.
+
 The descriptions of the tools take about 5,000 tokens where the client loads them all at the start.
 
 **What it takes:** scia itself is small. The gigabytes you may see belong to rust-analyzer, which needs them for any client,
@@ -71,6 +94,41 @@ an editor too. Eight agents at work in that same workspace of 587,000 lines:
 Each worktree has a rust-analyzer of its own, and so does an editor. The one of scia ends after 10 minutes without a question;
 `scia backend session list` shows them, `… stop` ends one now. All results:
 [docs/benchmarks.md](https://github.com/alfatm/scia/blob/main/docs/benchmarks.md).
+
+## Compared with others
+
+Read from their documentation and sources on 2026-12-27. "Not told" means that we found nothing of the kind there.
+
+| | scia | [Serena](https://github.com/oraios/serena) 2.1, with language servers | [agent-lsp](https://github.com/blackwell-systems/agent-lsp) 0.30 | [LSP tool](https://code.claude.com/docs/en/tools-reference#lsp-tool-behavior) of Claude Code | [codegraph](https://github.com/colbymchenry/codegraph), [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), [GitNexus](https://github.com/abhigyanpatwari/GitNexus) |
+|---|---|---|---|---|---|
+| Who says whose a name is | the language server | the language server | the language server | the language server | an index of their own from the syntax, some with types worked out by themselves |
+| Uses the language server does not know | **each line is shown** | not told | after a rename, the files that still hold the name | not told | seen as text is, as there is no server |
+| Rename | **always a preview; not written before the lines it leaves are looked at** | writes at once | writes at once, a preview if asked | none | GitNexus: a preview, then exactly that. The others: none |
+| Replace, insert, delete a symbol | yes; delete in Rust only | yes | yes | no | no |
+| Errors after an edit | in the changed files | on request | yes, also before writing | yes, by itself | no |
+| Languages | **3** tested | over 40 | 36 tested | by plugin | dozens; codebase-memory-mcp 165 |
+| "How does this work?" in one call | no | no | no | no | **yes** |
+| To keep | nothing | a project folder with settings and notes | a cache of answers | nothing | an index |
+| Licence | MIT or Apache-2.0 | GPL-3.0 or later, JetBrains plugin paid | MIT | part of Claude Code | MIT; GitNexus is for non-commercial use |
+
+**Take scia when** a missed use costs more than a refusal: a large workspace, names that many types share, a rename or a removal, a
+small or local model that is lost among hundreds of hits.
+
+**Take something else when**
+
+- your language is not Rust, TypeScript or Svelte: Serena and agent-lsp have dozens;
+- you want to move files and types, or debug: Serena with a JetBrains IDE;
+- you mostly ask how an unknown project works: codegraph and its like answer that in one call;
+- the project is small, or its names are unique: text search is as right, and the compiler lists the callers of a changed function.
+
+**What is measured and what is not.** With agents we have compared scia with text search, and with Serena 2.1.0 only on three small tasks:
+[both were right in 15 of 15](https://github.com/alfatm/scia/blob/main/docs/performance.md#agents-with-scia-lspctl-and-serena), at about the same
+speed. The others were not run on our tasks, and figures from different tests do not compare.
+
+That a language server alone is not enough, others have found too. In [an independent preprint](https://arxiv.org/abs/2608.13568)
+text search did every rename in several files. Agents whose LSP tool gave places only failed three quarters of them by missing a
+call, and showing the line of each use closed most of that gap, but not all: a rename also has comments and strings to change.
+So scia shows the lines, names the places the server does not know, and asks for a text search of the old name at the end.
 
 ## Use
 
