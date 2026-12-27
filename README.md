@@ -14,7 +14,7 @@ cargo install scia --locked && scia setup
 ```
 
 That is all: start a new session of your agent, in any project. The setup is one for all of them, and each is served by the
-servers of the languages it has. It takes Rust 1.89 or newer with rustup, and npm with Node 22
+servers of the languages it has. It takes Rust 1.89 or newer with rustup, and npm with Node 22.22.2
 or newer for TypeScript and Svelte. With [mise](https://mise.jdx.dev): `mise use --global cargo:scia`, then `scia setup`.
 
 | `scia setup` | How |
@@ -23,7 +23,8 @@ or newer for TypeScript and Svelte. With [mise](https://mise.jdx.dev): `mise use
 | configures them | writes `~/.config/lspctl/config.toml`. One that you wrote yourself is left as it is |
 | connects Claude Code and OpenCode, for all projects | by their own command, `claude mcp add` and `opencode mcp add`. T3 Code runs these two, so it has scia as well |
 
-Run it again after a change of the Rust toolchain, or to get what was missing the first time. `scia doctor --start --format compact` in a project tells whether everything works there.
+Run it again after a change of the Rust toolchain or an update of scia, or to get what was missing the first time. A server that
+works stays when a newer one cannot be had. `scia doctor --start --format compact` in a project tells whether everything works there.
 
 **What you get:** where the work is to find every place, the agent spends far fewer tokens, 40 to 60% fewer in most of these
 tasks. Claude Code in a workspace of 587,000 lines, against the same agent with text search and the compiler:
@@ -157,7 +158,8 @@ Over an older version of scia, stop its background servers first (`scia backend 
 refuses to talk to them. They also end by themselves when idle.
 
 What `scia setup` writes can be written by hand, as for lspctl, in `~/.config/lspctl/config.toml`; no `lspctl` binary is
-needed. `scia setup` replaces only a file that begins with its own line, and keeps the old text as `config.toml.old`:
+needed. `scia setup` replaces only a file that begins with its own line, and keeps the old text as `config.toml.old`,
+or `config.toml.old.2` and so on where that holds another one:
 
 ```toml
 version = 1
@@ -178,6 +180,7 @@ routes = [
   { server = "typescript", language_id = "typescript", extensions = [".ts", ".mts", ".cts"] },
   { server = "typescript", language_id = "typescriptreact", extensions = [".tsx"] },
   { server = "typescript", language_id = "javascript", extensions = [".js", ".mjs", ".cjs"] },
+  { server = "typescript", language_id = "javascriptreact", extensions = [".jsx"] },
   { server = "svelte", language_id = "svelte", extensions = [".svelte"] },
 ]
 
@@ -189,7 +192,7 @@ executable = "/path/to/typescript-language-server"
 args = ["--stdio"]
 
 [servers.typescript.initialization_options]
-tsserver = { path = "/path/to/typescript-6/lib" }
+tsserver = { fallbackPath = "/path/to/typescript-6/lib" }
 plugins = [{ name = "typescript-svelte-plugin", location = "/path/to/the/node_modules/that/holds/it" }]
 
 [servers.svelte]
@@ -200,6 +203,7 @@ args = ["--stdio"]
 | Choice | What it means |
 |---|---|
 | `typescript-svelte-plugin` | without it, uses in components are missing from every answer about a `.ts` file, scia warns of it (`other_languages`), and a rename leaves them as they are and asks you to look (`still_mentioned`). It works only in a project with `svelte` in its `node_modules`. `scia doctor` tells when either is missing |
+| `fallbackPath` | the TypeScript for a workspace without one that the server can use in the `node_modules` of its root. A project with its own is read with that, so its types and errors are those of its build. `path` would put this one before it |
 | TypeScript 7 instead: `executable = "/path/to/tsc"`, `args = ["--lsp", "--stdio"]` | faster, with diagnostics that are certain, but it takes no plugin: for projects without components |
 | `default_server` | only decides who is asked first; a name is looked for with every server whose files hold it. In a project without a file of the default one, the server with the most files takes its place |
 

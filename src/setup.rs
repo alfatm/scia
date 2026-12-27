@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use crate::cli::{Client, GlobalOptions};
-use crate::doctor::{Problem, SVELTE_PLUGIN, configuration, installed, real};
+use crate::doctor::{Problem, SVELTE_PLUGIN, Server, configuration, installed, real};
 use crate::mcp::{Registration, register};
 use crate::output::{Exit, Failure, Meta};
 
@@ -37,6 +37,7 @@ const TYPESCRIPT: Language = Language {
         ("typescript", &[".ts", ".mts", ".cts"]),
         ("typescriptreact", &[".tsx"]),
         ("javascript", &[".js", ".mjs", ".cjs"]),
+        ("javascriptreact", &[".jsx"]),
     ],
 };
 
@@ -59,6 +60,11 @@ const NODE_SERVERS: [(&str, &str); 2] = [
     ),
 ];
 
+/// The oldest Node that all of them support.
+const NODE: &str = "22.22.2";
+
+const AGAIN: &str = "when that is settled, run `scia setup` again";
+
 /// The first line of a configuration that is scia's to replace. Any other is its user's, and stays.
 const OURS: &str = "# Written by `scia setup`, which replaces it each time it runs. Delete this line to keep it as it is.\n";
 
@@ -77,7 +83,7 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
     };
     let mut lacking = Vec::new();
     if ours {
-        let found = find(&mut lacking);
+        let found = find(&servers, &mut lacking);
         if found.is_empty() {
             return Err(refused(&lacking));
         }
@@ -150,17 +156,32 @@ fn connected(client: Client) -> Option<Value> {
     Some(json!({"client": client.name(), "action": action, "command": line, "said": said}))
 }
 
-/// Each server with its program, installed if need be. `lacking` gets what could not be had, and why.
-fn find(lacking: &mut Vec<Problem>) -> Vec<(&'static Language, String)> {
-    let rust = from_rustup().or_else(|| program(RUST.program));
-    // Before those in PATH: together they are the versions that were tested, with the plugin for Svelte.
-    let modules = from_npm();
+/// Each server with its program, installed if need be. `before` are those of the configuration that is replaced: one that
+/// works is not lost because its installer is not there now. `lacking` gets what could not be had, and why.
+fn find(before: &[Server], lacking: &mut Vec<Problem>) -> Vec<(&'static Language, String)> {
+    let kept = |language: &Language| {
+        let mut working = before.iter().filter(|server| server.refusal.is_none());
+        let server = working.find(|server| server.name == language.name)?;
+        server.executable.as_ref()?.to_str().map(str::to_owned)
+    };
+    let rust = from_rustup(lacking)
+        .or_else(|| program(RUST.program))
+        .or_else(|| kept(&RUST));
+    let own = own_directory();
+    let not_installed = own
+        .as_ref()
+        .map_or_else(|why| Some((*why).to_owned()), |own| from_npm(own).err());
+    // Before those in PATH: together they are the versions that were tested, with the plugin for Svelte. An earlier set is
+    // that too.
     let on_node = |language: &Language| {
-        let ours = modules.as_ref().ok().and_then(|modules| {
-            let path = real(&modules.join(".bin").join(language.program))?;
-            path.to_str().map(str::to_owned)
-        });
-        ours.or_else(|| program(language.program))
+        let own = own.as_ref().ok().filter(|_| not_installed.is_none());
+        own.and_then(|own| {
+            real(&program_in(own, language))?
+                .to_str()
+                .map(str::to_owned)
+        })
+        .or_else(|| kept(language))
+        .or_else(|| program(language.program))
     };
     let mut found = Vec::new();
     for (language, program) in [
@@ -168,19 +189,31 @@ fn find(lacking: &mut Vec<Problem>) -> Vec<(&'static Language, String)> {
         (&TYPESCRIPT, on_node(&TYPESCRIPT)),
         (&SVELTE, on_node(&SVELTE)),
     ] {
-        if let Some(program) = program {
-            found.push((language, program));
-            continue;
-        }
-        let why = match &modules {
-            Err(why) if language.name != RUST.name => why.as_str(),
+        let why = match &not_installed {
+            Some(why) if language.name != RUST.name => why.as_str(),
             _ => "rustup is not there, or could not add it",
         };
-        lacking.push(Problem::new(
-            "server_not_installed",
-            format!("no {} for {}: {why}", language.program, language.name),
-            "when that is settled, run `scia setup` again",
-        ));
+        let Some(program) = program else {
+            lacking.push(Problem::new(
+                "server_not_installed",
+                format!("no {} for {}: {why}", language.program, language.name),
+                AGAIN,
+            ));
+            continue;
+        };
+        let own = own.as_ref().ok().and_then(|own| own.canonicalize().ok());
+        let earlier = own.is_some_and(|own| Path::new(&program).starts_with(own));
+        if earlier && not_installed.is_some() {
+            lacking.push(Problem::new(
+                "server_not_updated",
+                format!(
+                    "{} stays in the version of an earlier scia: {why}",
+                    language.program
+                ),
+                AGAIN,
+            ));
+        }
+        found.push((language, program));
     }
     found
 }
@@ -193,57 +226,124 @@ fn program(name: &str) -> Option<String> {
 
 /// The one of the user's own toolchain, with the sources of the standard library, which it cannot do without. What is
 /// there already stays, also without a network.
-fn from_rustup() -> Option<String> {
-    // When it fails rustup says why on standard error, and there may be a rust-analyzer all the same.
-    let _ = ran("rustup", &["component", "add", RUST.program, "rust-src"]);
-    printed("rustup", &["which", RUST.program])
+fn from_rustup(lacking: &mut Vec<Problem>) -> Option<String> {
+    let added = ran("rustup", &["component", "add", RUST.program, "rust-src"]);
+    let server = printed("rustup", &["which", RUST.program])?;
+    // A toolchain that rustup did not install takes no components, and may have them all the same.
+    let toolchain = Path::new(&server).ancestors().nth(2);
+    let sources = toolchain.is_some_and(|own| own.join("lib/rustlib/src/rust/library").is_dir());
+    if !added && !sources {
+        lacking.push(Problem::new(
+            "rust_src_not_installed",
+            "rust-analyzer does not know the standard library: rustup could not add rust-src, and says why above",
+            AGAIN,
+        ));
+    }
+    Some(server)
 }
 
-/// The `node_modules` with the servers of TypeScript and Svelte, in a directory of scia's own; or why there is none.
-fn from_npm() -> Result<PathBuf, String> {
-    // So that nothing is left behind without npm.
-    let there = ran("npm", &["--version"]);
-    if !there {
-        return Err("it takes npm, with Node 22 or newer".to_owned());
-    }
+/// Where scia keeps the servers of TypeScript and Svelte, and nothing else.
+fn own_directory() -> Result<PathBuf, &'static str> {
     let set = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
     let data = set
         .filter(|path| path.is_absolute())
         .or_else(|| Some(std::env::home_dir()?.join(".local/share")))
         .filter(|path| path.is_absolute())
         .ok_or("the home directory is not known; set HOME")?;
-    let own = data.join("scia/language-servers");
-    let modules = own.join("node_modules");
+    Ok(data.join("scia/language-servers"))
+}
+
+fn program_in(directory: &Path, language: &Language) -> PathBuf {
+    directory.join("node_modules/.bin").join(language.program)
+}
+
+/// Whether npm has put there all that this scia asks for. It writes its own list last.
+fn is_complete(directory: &Path) -> bool {
     let same = |(name, text): (&str, &str)| {
-        fs::read_to_string(own.join(name)).is_ok_and(|present| present == text)
+        fs::read_to_string(directory.join(name)).is_ok_and(|present| present == text)
     };
-    // npm writes its own list last, and `npm ci` begins by deleting all that is there.
-    let complete =
-        NODE_SERVERS.into_iter().all(same) && modules.join(".package-lock.json").is_file();
-    if complete {
-        return Ok(modules);
+    let mut programs = [&TYPESCRIPT, &SVELTE].into_iter();
+    NODE_SERVERS.into_iter().all(same)
+        && directory.join("node_modules/.package-lock.json").is_file()
+        && programs.all(|language| program_in(directory, language).is_file())
+}
+
+/// Puts the servers of TypeScript and Svelte into `own`; or says why it could not, and then leaves there what was.
+fn from_npm(own: &Path) -> Result<(), String> {
+    if is_complete(own) {
+        return Ok(());
+    }
+    // So that nothing is left behind without npm.
+    let there = ran("npm", &["--version"]);
+    if !there {
+        return Err(format!("it takes npm, with Node {NODE} or newer"));
     }
     eprintln!(
         "installing the language servers of TypeScript and Svelte into {}",
         own.display()
     );
-    let unwritable = |error| format!("cannot write into {}: {error}", own.display());
-    fs::create_dir_all(&own).map_err(unwritable)?;
+    // Beside it, because `npm ci` begins by deleting all that is there.
+    let new = own.with_extension("new");
+    let installed = install(&new).and_then(|()| {
+        put_in_place(&new, own)
+            .map_err(|error| format!("cannot replace {}: {error}", own.display()))
+    });
+    if installed.is_err() {
+        let _ = fs::remove_dir_all(&new);
+    }
+    installed
+}
+
+fn install(directory: &Path) -> Result<(), String> {
+    let unwritable = |error| format!("cannot write into {}: {error}", directory.display());
+    removed(directory).map_err(unwritable)?;
+    fs::create_dir_all(directory).map_err(unwritable)?;
     for (name, text) in NODE_SERVERS {
-        fs::write(own.join(name), text).map_err(unwritable)?;
+        fs::write(directory.join(name), text).map_err(unwritable)?;
     }
     let install = [
         "ci",
         "--omit=dev",
         "--ignore-scripts",
+        // Its user may have switched that off.
+        "--bin-links=true",
         "--no-audit",
         "--no-fund",
     ];
-    let prefix = own.to_str().ok_or("the home directory is no UTF-8")?;
+    let prefix = directory.to_str().ok_or("the home directory is no UTF-8")?;
     let installed = ran("npm", &[&install[..], &["--prefix", prefix]].concat());
-    installed
-        .then_some(modules)
-        .ok_or_else(|| "npm could not install it, and says why above".to_owned())
+    if !installed {
+        return Err("npm could not install it, and says why above".to_owned());
+    }
+    if !is_complete(directory) {
+        return Err("npm says that it installed it, but it is not there".to_owned());
+    }
+    Ok(())
+}
+
+fn put_in_place(new: &Path, own: &Path) -> io::Result<()> {
+    let old = own.with_extension("old");
+    removed(&old)?;
+    let replaces = own.exists();
+    if replaces {
+        fs::rename(own, &old)?;
+    }
+    let placed = fs::rename(new, own);
+    if placed.is_err() && replaces {
+        fs::rename(&old, own)?;
+    }
+    placed?;
+    // What is left is deleted the next time.
+    let _ = fs::remove_dir_all(&old);
+    Ok(())
+}
+
+/// Deletes a directory that need not be there.
+fn removed(directory: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(directory) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Whether it did what it was told. If not, it has said why on standard error.
@@ -319,7 +419,10 @@ fn typescript_options(executable: &Path) -> String {
     let library = modules.join("typescript/lib");
     // TypeScript 7 has no such file, and the server cannot work with it.
     if library.join("tsserver.js").is_file() {
-        options.push_str(&format!("tsserver = {{ path = {} }}\n", json!(library)));
+        options.push_str(&format!(
+            "tsserver = {{ fallbackPath = {} }}\n",
+            json!(library)
+        ));
     }
     if modules.join(SVELTE_PLUGIN).is_dir() {
         options.push_str(&format!(
@@ -342,7 +445,29 @@ fn write(path: &Path, old: Option<&str>, text: &str) -> io::Result<()> {
     }
     fs::create_dir_all(path.parent().unwrap_or(path))?;
     if let Some(old) = old {
-        fs::write(path.with_extension("toml.old"), old)?;
+        fs::write(place_for(path, old), old)?;
     }
     fs::write(path, text)
+}
+
+/// `config.toml.old`, or with a number where that holds another text, which may be the only copy.
+fn place_for(path: &Path, old: &str) -> PathBuf {
+    let first = path.with_extension("toml.old");
+    let holds_another =
+        |file: &PathBuf| fs::read(file).map_or(file.exists(), |held| held != old.as_bytes());
+    let numbered = (2..).map(|number: u32| path.with_extension(format!("toml.old.{number}")));
+    let mut places = std::iter::once(first.clone()).chain(numbered);
+    places.find(|file| !holds_another(file)).unwrap_or(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_node_that_setup_asks_for_is_that_of_the_servers() {
+        let lock: Value = serde_json::from_str(NODE_SERVERS[1].1).unwrap();
+        let server = &lock["packages"]["node_modules/typescript-language-server"];
+        assert_eq!(server["engines"]["node"], format!(">={NODE}"));
+    }
 }

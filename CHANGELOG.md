@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**Run `scia setup` again after the update**: the first two changes are in the configuration that it writes.
+
+- **A TypeScript project is read with its own TypeScript**, and with that of scia only when it has none. Before, 6.0.3 was
+  used everywhere, and told of errors that the project's build does not have, such as `Cannot find name 'process'`.
+- **`.jsx` files are served.** Before, `find` did not know what they define, and a `rename` that touched one was refused.
+- `find` names the files that may define the name and that no language server is configured for, such as `.vue`, instead of
+  answering only `no symbols`. A `symbol_not_found` names them too.
+- **`scia setup` loses nothing that worked.** Without npm in `PATH`, or when npm could not get newer servers, it took those of
+  TypeScript and Svelte out of the configuration, and the second case deleted them. Now they stay, and the answer says
+  `server_not_updated`.
+- `scia setup` tells when the sources of the Rust standard library could not be installed (`rust_src_not_installed`), and
+  keeps every earlier configuration, not only the last.
+- TypeScript and Svelte need Node 22.22.2 or newer; it said 22.
+
 - **Long answers come in pages.** `refs`, `calls` and `outline` give 100 lines, or up to 150 when that is all; `refs` and
   `calls` gave 50 before, and `outline` everything. The first line says `NOT COMPLETE` and names the `--offset` of the next
   page, for `find` and a long `read` too. A page of a list that has changed is refused (`list_changed`). In JSON `page`

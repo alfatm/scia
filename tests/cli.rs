@@ -3753,6 +3753,113 @@ fn a_client_is_told_of_the_mcp_server_by_its_own_command() {
     );
 }
 
+/// What `scia setup` answers in a home of its own, where only the given programs can be run.
+#[cfg(unix)]
+fn setup_in(home: &Path) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_scia"))
+        .args(["setup", "--format", "json"])
+        .current_dir(home)
+        .env("HOME", home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env("XDG_STATE_HOME", home.join("state"))
+        .env("PATH", home.join("programs"))
+        .output()
+        .unwrap();
+    let mut envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(envelope["ok"], true, "{envelope}");
+    envelope["result"].take()
+}
+
+#[cfg(unix)]
+fn put_program(path: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text = format!("#!/bin/sh\nPATH=/usr/bin:/bin\n{script}\n");
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_that_fails_again_loses_nothing_that_worked() {
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path().canonicalize().unwrap();
+    let program = |name: &str| home.join("programs").join(name);
+    let toolchain = home.join("toolchain");
+    let rust_analyzer = toolchain.join("bin/rust-analyzer");
+    put_program(&rust_analyzer, "");
+    let rustup = |added: &str| {
+        let which = format!(
+            "[ $1 = component ] && exit {added}; echo {}",
+            rust_analyzer.display()
+        );
+        put_program(&program("rustup"), &which);
+    };
+    rustup("0");
+    let npm = "[ $1 = ci ] || exit 0
+for last; do :; done
+rm -rf $last/node_modules; [ -e $HOME/offline ] && exit 1
+mkdir -p $last/node_modules/.bin && cd $last/node_modules && touch .package-lock.json
+for name in typescript-language-server svelteserver; do cp $0 .bin/$name; done";
+    put_program(&program("npm"), npm);
+    let config = home.join(".config/lspctl/config.toml");
+    let text = || std::fs::read_to_string(&config).unwrap();
+    let codes = |answer: &Value| {
+        let problems = answer["problems"].as_array().unwrap().iter();
+        problems
+            .map(|problem| problem["code"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(codes(&setup_in(&home)), [""; 0]);
+    let complete = text();
+
+    // Another scia asks for other versions, which npm cannot get, or is not there to get.
+    let own = home.join(".local/share/scia/language-servers");
+    let lock = own.join("package-lock.json");
+    std::fs::write(&lock, "{}").unwrap();
+    std::fs::write(home.join("offline"), "").unwrap();
+    let not_updated = ["server_not_updated"; 2];
+    assert_eq!(codes(&setup_in(&home)), not_updated);
+    assert_eq!(text(), complete);
+    std::fs::rename(program("npm"), home.join("npm")).unwrap();
+    assert_eq!(codes(&setup_in(&home)), not_updated);
+    assert_eq!(text(), complete);
+    std::fs::rename(home.join("npm"), program("npm")).unwrap();
+
+    // Then it can, and leaves nothing beside it.
+    std::fs::remove_file(home.join("offline")).unwrap();
+    assert_eq!(codes(&setup_in(&home)), [""; 0]);
+    assert_ne!(std::fs::read_to_string(&lock).unwrap(), "{}");
+    let beside = std::fs::read_dir(own.parent().unwrap()).unwrap();
+    assert_eq!(beside.count(), 1);
+
+    // The server is there without the sources of the standard library, unless they are there all the same.
+    rustup("1");
+    assert_eq!(codes(&setup_in(&home)), ["rust_src_not_installed"]);
+    std::fs::create_dir_all(toolchain.join("lib/rustlib/src/rust/library")).unwrap();
+    assert_eq!(codes(&setup_in(&home)), [""; 0]);
+    std::fs::remove_file(program("rustup")).unwrap();
+    assert_eq!(codes(&setup_in(&home)), [""; 0]);
+    assert_eq!(text(), complete);
+
+    // Each text that somebody may have written is kept once.
+    let edited = |note: &str| {
+        let edited = format!("{complete}# {note}\n");
+        std::fs::write(&config, &edited).unwrap();
+        setup_in(&home);
+        assert_eq!(text(), complete);
+        edited
+    };
+    let (first, second) = (edited("first"), edited("second"));
+    edited("first");
+    let kept = |extension: &str| std::fs::read_to_string(config.with_extension(extension)).ok();
+    assert_eq!(kept("toml.old"), Some(first));
+    assert_eq!(kept("toml.old.2"), Some(second));
+    assert_eq!(kept("toml.old.3"), None);
+}
+
 #[cfg(unix)]
 #[test]
 fn setup_makes_scia_ready_for_all_projects_in_one_step() {
@@ -3837,8 +3944,8 @@ fn setup_makes_scia_ready_for_all_projects_in_one_step() {
         "next: start a new session of your agent, in any project",
     ];
     assert_eq!(shown.lines().collect::<Vec<_>>(), expected);
-    let npm = "npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix";
-    let npm = format!("{npm} {}", own.display());
+    let npm = "npm ci --omit=dev --ignore-scripts --bin-links=true --no-audit --no-fund --prefix";
+    let npm = format!("{npm} {}.new", own.display());
     let rustup = [
         "rustup component add rust-analyzer rust-src",
         "rustup which rust-analyzer",
@@ -3883,16 +3990,25 @@ done",
             "name = \"typescript-svelte-plugin\", location = {}",
             json!(modules)
         ),
-        format!("path = {}", json!(modules.join("typescript/lib"))),
+        // Only for a project that has none of its own.
+        format!(
+            "tsserver = {{ fallbackPath = {} }}",
+            json!(modules.join("typescript/lib"))
+        ),
+        "language_id = \"javascriptreact\", extensions = [\".jsx\"]".to_owned(),
     ] {
         assert!(text().contains(&option), "{}", text());
     }
     let old = std::fs::read_to_string(config.with_extension("toml.old")).unwrap();
     assert_eq!(old, first);
 
-    // What is installed is not fetched again.
-    setup(&json).ok();
-    assert!(!calls().contains(&npm));
+    // What is installed is not fetched again, and stays when npm is not there.
+    let complete = text();
+    std::fs::rename(programs.join("npm"), home.join("npm")).unwrap();
+    let answer = setup(&json).ok()["result"].take();
+    assert_eq!(answer["problems"], json!([]));
+    assert_eq!(text(), complete);
+    calls();
 
     // A configuration of the user's own stays, and no agent is connected to one that does not work.
     let (_, own) = first.split_once('\n').unwrap();

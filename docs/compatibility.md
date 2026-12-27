@@ -27,6 +27,7 @@ but nothing here vouches for it.
 |---|---|
 | rust-analyzer | tested: that of stable 1.101.0 and 1.102.0-nightly (2026-12-04 and 2026-12-05). What it cannot do is in the [backend contract](backend-contract.md#measured) |
 | typescript-language-server 6.1.0 with TypeScript 6.0.3 | tested, with and without typescript-svelte-plugin 0.3.56. No refactorings, no `fresh` diagnostics |
+| the same with the project's own TypeScript | the language tests passed with 5.9.3 (2026-12-27); `refs` was tried with 5.4.5. With 7, which the server cannot use, it takes that of `fallbackPath` |
 | the server of TypeScript 7.1.2 (`tsc --lsp --stdio`) | tested. It takes no plugin, so it sees no Svelte component |
 | svelte-language-server 0.19.3 | tested; a second for each component |
 | Any other server that lspctl can start | not tried |
