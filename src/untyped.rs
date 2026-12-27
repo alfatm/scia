@@ -46,6 +46,8 @@ struct Place {
     /// The column as the server counts it.
     character: u32,
     text: String,
+    /// It stands in a pattern that a value is assigned to, `({ name: other } = value)`.
+    assigned: bool,
 }
 
 /// Without the places in `listed`.
@@ -122,7 +124,9 @@ pub fn of(
         };
         let hover = hover_text(&hover.result)?;
         // The server inside TypeScript 7 says nothing of such an import.
-        if hover.map_or(itself, |(_, text)| is_unknown(&text, name, itself)) {
+        if hover.map_or(itself, |(_, text)| {
+            is_unknown(&text, name, itself && !place.assigned)
+        }) {
             found.lines.push(place.line_of(file));
         }
     }
@@ -143,8 +147,8 @@ impl Place {
 }
 
 /// Whether the server knows no type: `any` alone for a member, `const name: any` for what is taken out of something, and
-/// `import name` without the function or class that it is. With `itself` the name is defined there: only an import is not.
-fn is_unknown(hover: &str, name: &str, itself: bool) -> bool {
+/// `import name` without the function or class that it is. With `defined` it is defined there: only an import is not.
+fn is_unknown(hover: &str, name: &str, defined: bool) -> bool {
     let mut lines = hover.lines().map(str::trim);
     let mut code = lines.by_ref().skip_while(|line| !line.starts_with("```"));
     let Some(first) = code.nth(1) else {
@@ -159,7 +163,7 @@ fn is_unknown(hover: &str, name: &str, itself: bool) -> bool {
     let untyped = first == "any"
         || first.contains("/*unresolved*/")
         || first.ends_with(&format!(" {name}: any"));
-    imported || untyped && !itself
+    imported || untyped && !defined
 }
 
 /// Where the name may be that of a member or of an import. Rather too many: the server tells the others.
@@ -186,6 +190,7 @@ fn places(text: &str, name: &str) -> Vec<Place> {
                     },
                     character: u32::try_from(character).unwrap_or(u32::MAX),
                     text: line.trim().chars().take(MAX_LINE_CHARACTERS).collect(),
+                    assigned: is_assigned(&text[start + at + name.len()..]),
                 });
             }
         }
@@ -206,16 +211,40 @@ fn last_part(text: &str) -> &str {
 fn may_be_member(before: &str) -> bool {
     let last = before.trim_end();
     // A comment may stand between them.
+    let next_line = before[last.len()..].contains('\n');
     let commented = last.ends_with("*/")
-        || last
-            .lines()
-            .next_back()
-            .is_some_and(|line| line.contains("//"));
+        || next_line
+            && last
+                .lines()
+                .next_back()
+                .is_some_and(|line| line.contains("//"));
     let imported = last.len() < before.len() && IMPORT_AFTER.contains(&last_word(last));
     commented
         || imported
         || last.ends_with('.') && !last.ends_with("..")
         || last.ends_with(['{', ',']) && (in_pattern(before) || in_pattern(&code_of(before)))
+}
+
+/// By what stands behind the name: whether the brackets around it close before a `=` or, in a loop, an `of`.
+fn is_assigned(after: &str) -> bool {
+    let mut opened = 0;
+    for (at, character) in after.char_indices().take(LOOK_BACK) {
+        match character {
+            '(' | '[' | '{' => opened += 1,
+            ')' | ']' | '}' if opened > 0 => opened -= 1,
+            ']' | '}' => {
+                let next = after[at + 1..].trim_start();
+                let compared = next.starts_with("==") || next.starts_with("=>");
+                if next.starts_with('=') && !compared || next.starts_with("of ") {
+                    return true;
+                }
+            }
+            ')' => return false,
+            ';' if opened == 0 => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn last_word(text: &str) -> &str {
@@ -306,6 +335,26 @@ mod tests {
             "class A { view() {} }",
         ] {
             assert_eq!(places(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_pattern_may_be_assigned_to() {
+        for text in [
+            ": v } = a",
+            " }] = a",
+            ": v, b: c(1) }, d] = a",
+            " } of a) {}",
+        ] {
+            assert!(is_assigned(text), "{text}");
+        }
+        for text in [
+            ": v });",
+            ": v } == a",
+            " }) => 1",
+            ": 1 }; const { c } = a",
+        ] {
+            assert!(!is_assigned(text), "{text}");
         }
     }
 

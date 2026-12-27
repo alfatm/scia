@@ -458,6 +458,7 @@ fn write(path: &Path, old: Option<&str>, text: &str) -> io::Result<Option<PathBu
     if let Some(old) = old.filter(|old| !old.trim().is_empty()) {
         let place = place_for(path, old);
         fs::write(&place, old)?;
+        like(path, &place)?;
         kept = Some(place);
     }
     // Half a file would be taken for its user's. What is only linked stays so.
@@ -471,15 +472,31 @@ fn write(path: &Path, old: Option<&str>, text: &str) -> io::Result<Option<PathBu
 
 fn replace(file: &Path, text: &str) -> io::Result<()> {
     let new = file.with_extension(format!("toml.{}", std::process::id()));
-    fs::write(&new, text)?;
-    fs::rename(new, file)
+    let written = fs::write(&new, text).and_then(|()| like(file, &new));
+    let replaced = written.and_then(|()| fs::rename(&new, file));
+    if replaced.is_ok() {
+        return Ok(());
+    }
+    // Its directory may be closed to its user, or the file mounted by itself.
+    let _ = fs::remove_file(&new);
+    fs::write(file, text)
+}
+
+/// Gives `file` the permissions of the one that it is a copy of, if that is there.
+fn like(original: &Path, file: &Path) -> io::Result<()> {
+    match fs::metadata(original) {
+        Ok(metadata) => fs::set_permissions(file, metadata.permissions()),
+        Err(_) => Ok(()),
+    }
 }
 
 /// `config.toml.old`, or with a number where that holds another text, which may be the only copy.
 fn place_for(path: &Path, old: &str) -> PathBuf {
     let first = path.with_extension("toml.old");
-    let holds_another =
-        |file: &PathBuf| fs::read(file).map_or(file.exists(), |held| held != old.as_bytes());
+    // A link may lead to the very file that is about to be replaced.
+    let holds_another = |file: &PathBuf| {
+        file.is_symlink() || fs::read(file).map_or(file.exists(), |held| held != old.as_bytes())
+    };
     let numbered = (2..).map(|number: u32| path.with_extension(format!("toml.old.{number}")));
     let mut places = std::iter::once(first.clone()).chain(numbered);
     places.find(|file| !holds_another(file)).unwrap_or(first)

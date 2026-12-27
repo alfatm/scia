@@ -33,7 +33,8 @@
 - **`refs` and `rename` show the lines of scripts where a TypeScript value has no type**, such as `job.status()` with
   `job: any` or from an import that failed. The server leaves them out without a word. `refs` lists them under
   `unresolved_uses`. `rename` lists them under `still_mentioned`, and `apply` then asks for `--mentions-checked`. In a Svelte
-  component where the server knows one use, lines with other possible uses are listed too.
+  component where the server knows one use, `rename` lists the other lines where the name may be a member, and so does `refs`
+  when the component is written without types.
 - **`refs` and `rename` lose no uses in many files outside of a project.** With more than 128 such files that hold the name,
   a second `refs` left some out without a word, because the language server had closed them.
 - **`refs` on TypeScript says when nothing is left to search**: that the server has read every script and component in which git

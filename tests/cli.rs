@@ -3923,6 +3923,24 @@ for name in typescript-language-server svelteserver; do cp $0 .bin/$name; done";
     setup_in(&home);
     assert!(config.is_symlink());
     assert_eq!(text(), complete);
+
+    // Not even a link in the place of the copy costs the text, and nobody else may read it now.
+    use std::os::unix::fs::PermissionsExt;
+    let first = config.with_extension("toml.old");
+    std::fs::remove_file(&first).unwrap();
+    std::os::unix::fs::symlink(&config, &first).unwrap();
+    let edited = format!("{complete}# mine\n");
+    std::fs::write(&config, &edited).unwrap();
+    std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let old = setup_in(&home)["config"]["old"].take();
+    assert_eq!(
+        std::fs::read_to_string(old.as_str().unwrap()).unwrap(),
+        edited
+    );
+    for file in [old.as_str().unwrap(), elsewhere.to_str().unwrap()] {
+        let mode = std::fs::metadata(file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{file}");
+    }
 }
 
 #[cfg(unix)]

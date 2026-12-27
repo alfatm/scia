@@ -971,7 +971,7 @@ fn uses_through_a_value_without_a_type_are_told() {
         ("import { default as create } from \"./missing\";", true),
         ("export { create } from \"./missing\";", true),
         ("import * as ns from \"./missing\";", false),
-        ("declare const a: any;", false),
+        ("declare const a: any; let v;", false),
         ("declare const r: Record<string, () => void>;", false),
         ("class Other { create() {} }", false),
         ("new Other().create();", false),
@@ -998,6 +998,8 @@ fn uses_through_a_value_without_a_type_are_told() {
         ("const { create: b } = a;", true),
         ("const { x = \"{\", create: c } = a;", true),
         ("const f = ({ create }: any) => 1;", true),
+        ("({ create: v } = a);", true),
+        ("lost({ create: a });", false),
         ("new Other().create(); a.create();", true),
         ("JSON.parse(\"\").create();", true),
     ];

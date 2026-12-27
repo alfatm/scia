@@ -250,16 +250,26 @@ fn keep_places_of(earlier: &QueryResult, later: &mut QueryResult) {
         return;
     };
     let known: BTreeSet<String> = new.iter().map(uri).collect();
-    let lost = old.iter().filter(|place| !known.contains(&uri(place)));
-    new.extend(lost.cloned());
-    let known: BTreeSet<String> = later
-        .evidence
-        .documents
-        .iter()
-        .map(|document| document.uri.clone())
+    let documents = later.evidence.documents.iter();
+    let shown: BTreeMap<String, String> = documents
+        .map(|document| (document.uri.clone(), document.digest.clone()))
         .collect();
     let documents = earlier.evidence.documents.iter();
-    let lost = documents.filter(|document| !known.contains(&document.uri));
+    // The later answer has read a changed file as it is now.
+    let changed: BTreeSet<String> = documents
+        .clone()
+        .filter(|document| {
+            let now = shown.get(&document.uri);
+            now.is_some_and(|digest| *digest != document.digest)
+        })
+        .map(|document| document.uri.clone())
+        .collect();
+    let lost = old.iter().filter(|place| {
+        let uri = uri(place);
+        !known.contains(&uri) && !changed.contains(&uri)
+    });
+    new.extend(lost.cloned());
+    let lost = documents.filter(|document| !shown.contains_key(&document.uri));
     later.evidence.documents.extend(lost.cloned());
 }
 
