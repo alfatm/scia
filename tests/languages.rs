@@ -1322,6 +1322,89 @@ fn a_change_tells_which_uses_it_has_forgotten() {
     }
 }
 
+/// Calls the plugin as OpenCode does, and prints how many parts the agent gets from each tool call: two with a reminder.
+const OPENCODE: &str = r#"
+const [server, directory] = process.argv.slice(1)
+const plugin = (await import(server)).default
+let after
+await plugin.setup({
+  location: { directory },
+  tool: { hook: async (name, hook) => { if (name === "execute.after") after = hook } },
+})
+const parts = []
+for (const [sessionID, tool, codemode] of JSON.parse(process.env.CALLS)) {
+  const content = [{ type: "text", text: "src/lib.rs:3:pub fn only_rust() -> UserService {" }]
+  const input = { command: "grep -rn only_rust src" }
+  const event = { sessionID, tool, codemode, input, status: "completed", result: { content } }
+  await after(event)
+  if (event.result.content[0] !== content[0]) throw new Error("the output is lost")
+  parts.push(event.result.content.length)
+}
+console.log(JSON.stringify(parts))
+"#;
+
+#[test]
+#[ignore = "needs Node"]
+fn the_plugin_of_opencode_reminds_and_never_costs_an_answer() {
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path().canonicalize().unwrap();
+    std::fs::create_dir_all(home.join("project/src")).unwrap();
+    std::fs::create_dir(home.join("programs")).unwrap();
+    let (_, text) = FILES[2];
+    std::fs::write(home.join("project/src/lib.rs"), text).unwrap();
+    for arguments in [&["init", "--quiet"][..], &["add", "."]] {
+        let mut git = Command::new("git");
+        let git = git.args(arguments).current_dir(home.join("project"));
+        assert!(git.status().unwrap().success());
+    }
+    let scia = home.join("programs/scia");
+    let path = std::env::var("PATH").unwrap();
+    let path = format!("{}:{path}", home.join("programs").display());
+    let parts = |calls: Value| {
+        let server = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/opencode-hint/server.js"
+        );
+        let output = Command::new("node")
+            .args(["--input-type=module", "--eval", OPENCODE, server])
+            .arg(home.join("project"))
+            .env("CALLS", calls.to_string())
+            .env("PATH", &path)
+            .env("XDG_RUNTIME_DIR", &home)
+            .output()
+            .unwrap();
+        let told = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{told}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_scia"), &scia).unwrap();
+    // A program of `execute` does not see the reminder, so it uses none up.
+    let calls = json!([
+        ["a", "shell", true],
+        ["a", "shell", true],
+        ["a", "shell", true],
+        ["a", "shell", false],
+        ["a", "read", false],
+        ["b", "scia_refs", true],
+        ["b", "shell", false],
+    ]);
+    assert_eq!(parts(calls), json!([1, 1, 1, 2, 1, 1, 1]));
+
+    std::fs::remove_file(&scia).unwrap();
+    for script in ["echo no JSON", "echo {}", "exit 1", "sleep 30; echo late"] {
+        std::fs::write(&scia, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&scia, PermissionsExt::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            parts(json!([["c", "shell", false]])),
+            json!([1]),
+            "{script}"
+        );
+        assert!(started.elapsed().as_secs() < 15, "{script}");
+    }
+}
+
 fn sorted(mut lines: Vec<String>) -> Vec<String> {
     lines.sort();
     lines

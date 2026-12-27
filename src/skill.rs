@@ -86,7 +86,8 @@ pub fn install(
         stay_inside(&root, &directory)?;
         directory
     };
-    let files = put(&directory, &FILES, force)?;
+    let files = put(&directory, &FILES, force)
+        .map_err(|failure| with_way_out(failure, "--force overwrites them"))?;
 
     let always_read = match client {
         Client::Claude => "CLAUDE.md",
@@ -112,9 +113,18 @@ pub fn install_hint(client: Client) -> Result<(PathBuf, bool), Failure> {
             (plugins.join("scia-hint"), &OPENCODE_HINT[..])
         }
     };
-    let files = put(&directory, files, false)?;
+    let files = put(&directory, files, false)
+        .map_err(|failure| with_way_out(failure, "remove them to get those of scia"))?;
     let is_new = files.iter().any(|file| file["action"] == "written");
     Ok((directory, is_new))
+}
+
+/// Tells what to do about files that are not scia's.
+fn with_way_out(mut failure: Failure, way_out: &str) -> Failure {
+    if failure.code == "skill_modified" {
+        failure.message = format!("{}; {way_out}", failure.message);
+    }
+    failure
 }
 
 /// Writes the files that are not there as they should be, and says of each what it did.
@@ -224,7 +234,7 @@ fn plan(
             "skill_modified",
             Exit::Conflict,
             format!(
-                "not installed by scia, or changed since: {} in {}; nothing was written; --force overwrites them",
+                "not installed by scia, or changed since: {} in {}; nothing was written",
                 modified.join(", "),
                 directory.display()
             ),

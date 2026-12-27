@@ -4421,6 +4421,13 @@ done",
     let answer = setup(&json).ok()["result"].take();
     assert_eq!(answer["problems"], json!([]));
     assert_eq!(hint(&answer, 0)["action"], "failed", "{answer}");
+    let said = hint(&answer, 0)["said"].as_str().unwrap().to_owned();
+    assert!(
+        said.contains("hooks/hooks.json") && said.ends_with("remove them to get those of scia")
+    );
+    let shown = String::from_utf8(setup(&[]).output.stdout).unwrap();
+    let off = "    off with `\"plugins\": [\"-scia-hint\"]` in opencode.json";
+    assert!(shown.lines().any(|line| line == off), "{shown}");
     assert_eq!(hint(&answer, 1)["action"], "kept", "{answer}");
     let hooks = std::fs::read_to_string(plugin.join("hooks/hooks.json"));
     assert_eq!(hooks.unwrap(), "{}");
