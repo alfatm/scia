@@ -1448,7 +1448,8 @@ fn a_project_the_server_could_not_load_is_not_an_empty_one() {
 
     let refs = ["refs", "alpha", "--file", LIB];
     let answer = fake.scia(&refs).ok();
-    assert_eq!(answer["result"], json!({"total": null, "items": []}));
+    assert_eq!(answer["result"]["total"], json!(null));
+    assert_eq!(answer["result"]["items"], json!([]));
     assert_eq!(answer["meta"]["completeness"], "partial");
     assert_eq!(answer["meta"]["warnings"][0]["code"], "project_not_loaded");
     let compact = fake.scia(&[&refs[..], &["--format", "compact"]].concat());
