@@ -104,7 +104,7 @@ question, as that of TypeScript 7:
 |---|---|
 | more than 20 files use the name | 20 are shown first. Those that the answer leaves out are shown next, up to 80, and the question is asked again |
 | some were still not shown, or more than 80 files may define the name | `partial` (`projects_not_searched`), and a rename is refused |
-| a script or component whose extension no server is configured for | `other_languages` when it holds the name |
+| a script or component whose extension no server is configured for | `other_languages` when it holds the name; for `find` when its text may define it, and `symbol_not_found` names it too |
 | a constructor is asked about | the files that hold the name of its class are shown too |
 | a project uses the name only in files of another server | one of the project's own files is shown, which loads it |
 | the file has a default export | the files that hold the name of its module are shown too, since an importer chooses the name |

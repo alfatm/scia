@@ -76,6 +76,27 @@ pub struct Search {
     pub gap: Option<Gap>,
     /// How many servers were asked.
     pub servers: usize,
+    /// Files that may define the name and that no server answers for.
+    unserved: Vec<String>,
+}
+
+impl Search {
+    /// Which files nobody was asked about, though the text of each looks as if it defines the name.
+    pub fn not_served(&self, wanted: impl Fn(&str) -> bool) -> Option<String> {
+        // A TypeScript server lists the files of its project whatever is configured.
+        let listed = |file: &String| self.candidates.iter().any(|(known, _)| known == file);
+        let files = self.unserved.iter();
+        let files: Vec<String> = files
+            .filter(|file| wanted(file) && !listed(file))
+            .cloned()
+            .collect();
+        (!files.is_empty()).then(|| {
+            format!(
+                "no language server is configured for {}, which may define it: look there with `rg`",
+                crate::projects::named(&files)
+            )
+        })
+    }
 }
 
 /// Asks each server that may know a symbol called `name`: with a selector the one it names, else any whose name holds it.
@@ -88,6 +109,7 @@ pub fn search_workspace(
     let exact = selector.is_some();
     let Servers {
         servers,
+        unserved,
         failed: unsearched,
     } = servers_for(session, bare(name), exact)?;
     let several = servers.len() > 1;
@@ -100,6 +122,7 @@ pub fn search_workspace(
         }),
         gap: None,
         servers: 0,
+        unserved,
     };
     let mut failed: Option<Failure> = None;
     let mut failures = Vec::new();
@@ -435,10 +458,12 @@ fn resolve_by(
     let mut names = BTreeSet::new();
     let mut cut = None;
     let mut gap = None;
+    let mut not_served = None;
     if let Some(file) = file {
         names.insert(session.argument(file)?);
     } else {
         let search = search_workspace(session, parsed.name(), Some(&parsed))?;
+        not_served = search.not_served(|file| may_hold(session, file, &parsed));
         names = files_naming(session, search.candidates, &parsed);
         let too_many = names.len() > MAX_FILES;
         cut = search.cut.or_else(|| {
@@ -479,6 +504,9 @@ fn resolve_by(
             if file.is_some() {
                 let elsewhere = defined_elsewhere(session, &parsed, kind);
                 failure.message.push_str(&elsewhere.unwrap_or_default());
+            }
+            if let Some(not_served) = not_served {
+                failure.message.push_str(&format!("; {not_served}"));
             }
             Err(failure)
         }

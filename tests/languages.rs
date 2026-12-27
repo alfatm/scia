@@ -201,7 +201,7 @@ fn configuration(typescript: TypeScript) -> String {
                 json!(servers)
             );
             let options = format!(
-                "initialization_options = {{ tsserver = {{ path = {} }}, plugins = {} }}\n",
+                "initialization_options = {{ tsserver = {{ fallbackPath = {} }}, plugins = {} }}\n",
                 json!(servers.join("typescript/lib")),
                 if plugin { &plugins } else { "[]" },
             );
@@ -643,6 +643,65 @@ fn uses_that_no_server_looks_into_are_pointed_to() {
     );
     let shared = ["refs", "shared", "--file", component];
     told(&shared, "other_languages", "lib.test.ts");
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_definition_that_no_server_answers_for_is_pointed_to() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    // No server is configured for `.tsx` and `.vue`.
+    let view = "packages/ui/tests/view.tsx";
+    fixture.write(
+        view,
+        "export function Viewed() {}\nexport const used = made;\n",
+    );
+    fixture.write(
+        "lib/Shown.vue",
+        "<script>\nexport function shownThing() {}\n</script>\n",
+    );
+    for (name, file) in [("viewed", view), ("shownThing", "lib/Shown.vue")] {
+        let answer = fixture.scia(&["find", name]);
+        assert_eq!(answer["result"]["items"], json!([]));
+        assert_eq!(warnings(&answer), ["other_languages"], "{answer}");
+        assert!(told_of_others(&answer).contains(file), "{answer}");
+    }
+    let refused = fixture.run(&["refs", "Viewed"]);
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(refused["error"]["code"], "symbol_not_found", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.contains(view), "{message}");
+
+    // It only uses `made`; and what is not asked for is not told.
+    assert_eq!(warnings(&fixture.scia(&["find", "made"])), [""; 0]);
+    let elsewhere = ["find", "viewed", "--scope", "packages/api"];
+    assert_eq!(warnings(&fixture.scia(&elsewhere)), [""; 0]);
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_project_is_read_with_its_own_typescript() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let own = fixture.path("mono/node_modules/typescript");
+    let theirs = servers().join("typescript");
+    std::fs::create_dir_all(own.join("lib")).unwrap();
+    std::fs::copy(theirs.join("package.json"), own.join("package.json")).unwrap();
+    for file in std::fs::read_dir(theirs.join("lib")).unwrap() {
+        let file = file.unwrap();
+        std::os::unix::fs::symlink(file.path(), own.join("lib").join(file.file_name())).unwrap();
+    }
+    let program = own.join("lib/tsserver.js");
+    let started = fixture.path("started");
+    let script = format!(
+        "require('fs').writeFileSync({}, '');\nrequire({});\n",
+        json!(started),
+        json!(theirs.join("lib/tsserver.js"))
+    );
+    std::fs::remove_file(&program).unwrap();
+    std::fs::write(&program, script).unwrap();
+
+    let create = ["refs", "UserService/create", "--file", SERVICE];
+    assert_eq!(fixture.places(&create).len(), 4);
+    assert!(started.exists());
 }
 
 #[test]

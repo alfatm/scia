@@ -305,6 +305,9 @@ impl Find<'_> {
             let message = format!("{} symbols outside the workspace", search.external);
             session.warn("external_symbols_omitted", message);
         }
+        if let Some(message) = search.not_served(|file| self.in_scope(file)) {
+            session.warn("other_languages", message);
+        }
         search.candidates.retain(|(file, _)| self.in_scope(file));
         let (cut, gap, servers) = (search.cut.take(), search.gap.take(), search.servers);
         let (mut result, reasons) = if self.pattern.contains('/') {

@@ -110,6 +110,8 @@ impl Routes {
 pub struct Servers {
     /// The default one first, each with its files that hold the name.
     pub servers: Vec<(String, Vec<String>)>,
+    /// Files that may define the name and that no server answers for.
+    pub unserved: Vec<String>,
     /// Why the files could not be searched. Then only the default server is known.
     pub failed: Option<String>,
 }
@@ -148,6 +150,12 @@ pub fn servers_for(session: &mut Session, name: &str, exact: bool) -> Result<Ser
             }
         }
     }
+    let mut unserved = by_server.remove(&None).unwrap_or_default();
+    unserved.retain(|file| {
+        only.is_none()
+            && std::fs::read(session.root().join(file))
+                .is_ok_and(|text| may_define(&String::from_utf8_lossy(&text), name, exact))
+    });
     let mut servers = Vec::new();
     if let Some(first) = first {
         let files = by_server.remove(&Some(first.clone())).unwrap_or_default();
@@ -157,7 +165,11 @@ pub fn servers_for(session: &mut Session, name: &str, exact: bool) -> Result<Ser
         let others = by_server.into_iter();
         servers.extend(others.filter_map(|(server, files)| Some((server?, files))));
     }
-    Ok(Servers { servers, failed })
+    Ok(Servers {
+        servers,
+        unserved,
+        failed,
+    })
 }
 
 /// Where a server may find a name.
