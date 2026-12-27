@@ -79,6 +79,24 @@ TypeScript, and no less in Svelte.
 runs, and always with it. Without that list it is 65 of 65 against 64 of 65, for 56% fewer tokens, nearly all of them saved in the large
 workspace.
 
+### Which tools matter most
+
+A tool is hot when agents call it often and it saves them much. Heat is one times the other, in percent:
+
+| Heat | Tool | Runs that call it | Input tokens in these tasks, on average | What it is for |
+|---|---|---|---|---|
+| **20, hot** | `refs` | 45% | 44% fewer | every use of a symbol. The largest gain in right answers too: the list of 147 uses |
+| **19, hot** | `inspect` | 49% | 40% fewer | the definition, its uses and errors in one answer |
+| **4, warm** | `calls` | 11% | 37% fewer | who calls a function, over several levels |
+| **2, warm** | `rename` with `apply` | 16% | 11% fewer, none in Svelte | a rename in two calls instead of an edit at each use |
+| helper | `definition`, `find`, `doctor` | 8 to 12% | no gain of their own | settle a doubtful line, find a name, tell why there is no answer |
+| cold | `hover`, `read`, `outline`, `implementations`, `act` | 3% or fewer | too few runs to tell | |
+| not measured | `replace`, `insert`, `delete`, `actions`, `diagnostics`, `preview_show`, `receipt_show`, `recovery_status` | none | | no task asked for them, which does not make them useless: `recovery_status` is for the day an `apply` is interrupted |
+
+From 904 runs with scia and 237 without, of Haiku 5.5 on twelve tasks and Qwen 4 35B on fourteen; each task counts the same,
+and so does each model. Most of these tasks ask for uses or callers and three for a rename, so other work has another order.
+A run often calls several tools, and each one with a heat is credited with what the whole run saved.
+
 The descriptions of the tools take about 5,000 tokens where the client loads them all at the start.
 
 **What it takes:** scia itself is small. The gigabytes you may see belong to rust-analyzer, which needs them for any client,
