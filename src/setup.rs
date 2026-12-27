@@ -78,16 +78,18 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
     let path = files.user.ok_or_else(|| refused(&problems))?;
     let old = fs::read_to_string(&path);
     let ours = match &old {
-        Ok(old) => old.starts_with(OURS),
+        // Nothing is what an interrupted write may leave.
+        Ok(old) => old.starts_with(OURS) || old.trim().is_empty(),
         Err(error) => error.kind() == ErrorKind::NotFound,
     };
     let mut lacking = Vec::new();
+    let mut kept = None;
     if ours {
         let found = find(&servers, &mut lacking);
         if found.is_empty() {
             return Err(refused(&lacking));
         }
-        write(&path, old.ok().as_deref(), &text(&found)).map_err(|error| {
+        kept = write(&path, old.ok().as_deref(), &text(&found)).map_err(|error| {
             let message = format!("cannot write {}: {error}", path.display());
             failure(message)
         })?;
@@ -114,8 +116,12 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
         .map(|server| json!({"name": server.name, "executable": server.executable}))
         .collect();
     let problems: Vec<Value> = problems.iter().map(Problem::json).collect();
+    let mut config = json!({"path": path, "action": if ours { "written" } else { "kept" }});
+    if let Some(kept) = kept {
+        config["old"] = json!(kept);
+    }
     let result = json!({
-        "config": {"path": path, "action": if ours { "written" } else { "kept" }},
+        "config": config,
         "servers": servers,
         "problems": problems,
         "clients": clients,
@@ -441,17 +447,32 @@ fn typescript_options(executable: &Path) -> String {
     format!("\n[servers.typescript.initialization_options]\n{options}")
 }
 
-/// The `old` text is kept beside it: somebody may have added to it all the same.
-fn write(path: &Path, old: Option<&str>, text: &str) -> io::Result<()> {
+/// The `old` text is kept beside it, in the file that this gives: somebody may have added to it all the same.
+fn write(path: &Path, old: Option<&str>, text: &str) -> io::Result<Option<PathBuf>> {
     let text = format!("{OURS}{text}");
     if old == Some(text.as_str()) {
-        return Ok(());
+        return Ok(None);
     }
     fs::create_dir_all(path.parent().unwrap_or(path))?;
-    if let Some(old) = old {
-        fs::write(place_for(path, old), old)?;
+    let mut kept = None;
+    if let Some(old) = old.filter(|old| !old.trim().is_empty()) {
+        let place = place_for(path, old);
+        fs::write(&place, old)?;
+        kept = Some(place);
     }
-    fs::write(path, text)
+    // Half a file would be taken for its user's. What is only linked stays so.
+    match fs::canonicalize(path) {
+        Ok(file) => replace(&file, &text)?,
+        Err(_) if path.is_symlink() => fs::write(path, text)?,
+        Err(_) => replace(path, &text)?,
+    }
+    Ok(kept)
+}
+
+fn replace(file: &Path, text: &str) -> io::Result<()> {
+    let new = file.with_extension(format!("toml.{}", std::process::id()));
+    fs::write(&new, text)?;
+    fs::rename(new, file)
 }
 
 /// `config.toml.old`, or with a number where that holds another text, which may be the only copy.

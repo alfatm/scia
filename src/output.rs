@@ -1132,6 +1132,12 @@ fn set_up(text: &mut String, result: &Value) {
     let config = &result["config"];
     let shown = format!("{}  {}", word(&config["path"]), word(&config["action"]));
     line(text, &shown);
+    if let Some(old) = config["old"].as_str() {
+        line(
+            text,
+            &format!("  what it held before is in {old}: copy from there what you had added"),
+        );
+    }
     for server in list("servers") {
         let executable = word(&server["executable"]);
         let shown = format!("  server {}  {executable}", word(&server["name"]));

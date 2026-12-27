@@ -122,6 +122,7 @@ impl Occurrence {
             others: Vec::new(),
             searched: None,
             scripts: Vec::new(),
+            components: Vec::new(),
         };
         let mut uses = match uses {
             Ok(uses) => uses,
@@ -143,6 +144,7 @@ impl Occurrence {
             everywhere.answer = answer;
         }
         let files = everywhere.files();
+        everywhere.components = uses.half_known(&files);
         everywhere.others = uses.warn_of_others(session, self.name(), &files);
         // Of the projects of files that were shown later nothing is known, and at a position there may be a use or an alias
         // of what is defined elsewhere.
@@ -181,7 +183,11 @@ impl Occurrence {
                 .and_then(|path| path.strip_suffix("/constructor"));
             let class = class.and_then(|path| path.rsplit('/').next());
             let name = class.unwrap_or(used.name);
-            let untyped = untyped::of(session, name, &listed.scripts, &listed.spots)?;
+            let files = untyped::Files {
+                scripts: &listed.scripts,
+                components: &listed.components,
+            };
+            let untyped = untyped::of(session, name, &files, &listed.spots)?;
             return Ok(Unresolved::untyped(untyped));
         }
         // For a method in the impl of a trait the server would name the trait's.
@@ -279,6 +285,8 @@ pub struct Everywhere {
     pub searched: Option<Value>,
     /// The scripts that hold the name.
     scripts: Vec<String>,
+    /// The components with a listed use, in which the server may not know others.
+    components: Vec<String>,
 }
 
 impl Everywhere {
@@ -767,6 +775,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         others: _,
         searched,
         scripts: _,
+        components: _,
     } = everywhere;
     let total = spots.len();
     let unknown = total == 0 && place.is_unknown(session)?;

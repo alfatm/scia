@@ -34,17 +34,25 @@ pub struct Untyped {
     pub unasked: usize,
 }
 
+/// The files that hold the name.
+pub struct Files<'a> {
+    pub scripts: &'a [String],
+    /// The server that is asked about scripts gives no place in these, so what is not listed there is not asked about.
+    pub components: &'a [String],
+}
+
 struct Place {
     at: SourcePosition,
-    number: u32,
+    /// The column as the server counts it.
+    character: u32,
     text: String,
 }
 
-/// Of the scripts that hold the name, without the places in `listed`.
+/// Without the places in `listed`.
 pub fn of(
     session: &mut Session,
     name: &str,
-    scripts: &[String],
+    files: &Files,
     listed: &[Spot],
 ) -> Result<Untyped, Failure> {
     let listed: BTreeSet<(&str, u32, u32)> = listed
@@ -54,18 +62,27 @@ pub fn of(
             (&*spot.file, start.line, start.character)
         })
         .collect();
-    let mut found = Untyped::default();
-    let mut asked: Vec<(&str, Place)> = Vec::new();
-    let mut files = 0;
-    for file in scripts {
-        let bytes = std::fs::read(session.root().join(file)).unwrap_or_default();
+    let root = session.root().to_owned();
+    let unlisted = |file: &str| {
+        let bytes = std::fs::read(root.join(file)).unwrap_or_default();
         let mut places = places(&String::from_utf8_lossy(&bytes), name);
-        places.retain(|place| !listed.contains(&(file, place.at.line, place.at.column)));
+        places.retain(|place| !listed.contains(&(file, place.at.line, place.character)));
+        places
+    };
+    let mut found = Untyped::default();
+    for file in files.components {
+        let places = unlisted(file).into_iter();
+        found.lines.extend(places.map(|place| place.line_of(file)));
+    }
+    let mut asked: Vec<(&str, Place)> = Vec::new();
+    let mut opened = 0;
+    for file in files.scripts {
+        let places = unlisted(file);
         if places.is_empty() {
             continue;
         }
-        files += 1;
-        if files > MAX_FILES || asked.len() + places.len() > MAX_PLACES {
+        opened += 1;
+        if opened > MAX_FILES || asked.len() + places.len() > MAX_PLACES {
             found.unasked += places.len();
         } else {
             asked.extend(places.into_iter().map(|place| (&**file, place)));
@@ -86,7 +103,7 @@ pub fn of(
         // For the server an import that failed is defined where it stands.
         let here = |spot: &Spot| {
             let start = spot.name.start;
-            spot.file == file && (start.line, start.character) == (place.at.line, place.at.column)
+            spot.file == file && (start.line, start.character) == (place.at.line, place.character)
         };
         let defined = spots(session, &definition)?;
         if !defined.iter().all(here) {
@@ -106,17 +123,23 @@ pub fn of(
         let hover = hover_text(&hover.result)?;
         // The server inside TypeScript 7 says nothing of such an import.
         if hover.map_or(itself, |(_, text)| is_unknown(&text, name, itself)) {
-            found.lines.push(Line {
-                file: file.to_owned(),
-                number: place.number,
-                text: place.text,
-            });
+            found.lines.push(place.line_of(file));
         }
     }
     let same =
         |next: &mut Line, line: &mut Line| (&next.file, next.number) == (&line.file, line.number);
     found.lines.dedup_by(same);
     Ok(found)
+}
+
+impl Place {
+    fn line_of(self, file: &str) -> Line {
+        Line {
+            file: file.to_owned(),
+            number: self.at.line + 1,
+            text: self.text,
+        }
+    }
 }
 
 /// Whether the server knows no type: `any` alone for a member, `const name: any` for what is taken out of something, and
@@ -146,9 +169,11 @@ fn places(text: &str, name: &str) -> Vec<Place> {
     let mut start = 0;
     for (number, line) in (0..).zip(text.split_inclusive('\n')) {
         // The columns are counted from the name before, since a line may be long.
-        let (mut counted, mut column) = (0, 0);
+        let (mut counted, mut column, mut character) = (0, 0, 0);
         for (at, _) in line.match_indices(name) {
-            column += line[counted..at].chars().count();
+            let passed = &line[counted..at];
+            column += passed.chars().count();
+            character += passed.encode_utf16().count();
             counted = at;
             let after = line[at + name.len()..].chars().next();
             let before = last_part(&text[..start + at]);
@@ -159,7 +184,7 @@ fn places(text: &str, name: &str) -> Vec<Place> {
                         line: number,
                         column: u32::try_from(column).unwrap_or(u32::MAX),
                     },
-                    number: number + 1,
+                    character: u32::try_from(character).unwrap_or(u32::MAX),
                     text: line.trim().chars().take(MAX_LINE_CHARACTERS).collect(),
                 });
             }

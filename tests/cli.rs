@@ -874,6 +874,16 @@ fn a_rename_that_leaves_lines_is_confirmed_at_the_apply() {
     assert_eq!(read(), after);
     // The ID that the caller holds finds the receipt.
     fixture.scia(&["receipt", "show", id(&preview)]).ok();
+    // "Nothing was written" would be wrong now, and of an ID that nobody knows.
+    let again = fixture.scia(&["apply", id(&preview)]).ok();
+    assert_eq!(again["result"]["outcome"], "already_applied");
+    let unknown = format!("prv_{}-unchecked", "0".repeat(32));
+    let unknown = fixture.scia(&["apply", &unknown]);
+    assert!(
+        !unknown.stdout().contains("still_mentioned"),
+        "{}",
+        unknown.stdout()
+    );
 
     // Who has looked before is not asked again.
     let back = ["rename", "number", "count", "--file", "src/crlf.rs"];
@@ -3881,7 +3891,11 @@ for name in typescript-language-server svelteserver; do cp $0 .bin/$name; done";
     let edited = |note: &str| {
         let edited = format!("{complete}# {note}\n");
         std::fs::write(&config, &edited).unwrap();
-        setup_in(&home);
+        let old = setup_in(&home)["config"]["old"].take();
+        assert_eq!(
+            std::fs::read_to_string(old.as_str().unwrap()).unwrap(),
+            edited
+        );
         assert_eq!(text(), complete);
         edited
     };
@@ -3891,6 +3905,24 @@ for name in typescript-language-server svelteserver; do cp $0 .bin/$name; done";
     assert_eq!(kept("toml.old"), Some(first));
     assert_eq!(kept("toml.old.2"), Some(second));
     assert_eq!(kept("toml.old.3"), None);
+
+    // What an interrupted write may leave is nobody's.
+    std::fs::write(&config, "").unwrap();
+    let answer = setup_in(&home);
+    assert_eq!(
+        answer["config"],
+        json!({"path": config, "action": "written"})
+    );
+    assert_eq!(text(), complete);
+
+    // Who keeps the file elsewhere keeps the link to it.
+    let elsewhere = home.join("dotfiles.toml");
+    std::fs::rename(&config, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &config).unwrap();
+    std::fs::write(&config, format!("{complete}# linked\n")).unwrap();
+    setup_in(&home);
+    assert!(config.is_symlink());
+    assert_eq!(text(), complete);
 }
 
 #[cfg(unix)]

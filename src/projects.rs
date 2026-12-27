@@ -520,6 +520,12 @@ impl Uses {
         ))
     }
 
+    /// The components that hold a use in `known` for a symbol of a script, and may hold more that the server does not know.
+    pub fn half_known(&self, known: &BTreeSet<String>) -> Vec<String> {
+        let half = |file: &&String| has_extension(file, &COMPONENTS) && known.contains(*file);
+        self.others.iter().filter(half).cloned().collect()
+    }
+
     /// Warns of the files that hold `name`, are not in `known`, and which the server was not shown, and gives them.
     pub fn warn_of_others(
         &self,

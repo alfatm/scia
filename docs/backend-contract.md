@@ -161,9 +161,13 @@ import, or in `{ name }` that takes something out of a value) and asks about eac
 | `rename` | `still_mentioned`, and the preview is `-unchecked` |
 | `calls`, `implementations` | not named |
 
+In a component that has a listed use, and that `refs` cannot call checked, both name by the text alone the lines where another
+member of that name stands. A listed use says nothing of the others there. One without a listed use is named as a whole
+(`other_languages`).
+
 | Limit | Reason |
 |---|---|
-| not in components | the positions there [are misplaced](#typescript-and-svelte) |
+| in components the server is not asked | the positions there [are misplaced](#typescript-and-svelte) |
 | not for `a["name"]` and other names in strings, an attribute of a JSX element without a type, `({ name } = value)` into a variable that exists, or a member that overrides one of an unresolved base class | the server gives nothing there, or names something else |
 | 100 files, 1,000 places, and 200 of them without a definition | the backend keeps 128 files open, and answers for the last ones one by one. The rest is told as a number (`uses_not_searched`), and refuses no rename: only a very common name reaches it, and all its uses that have a type are listed |
 

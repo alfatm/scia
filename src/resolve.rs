@@ -560,16 +560,18 @@ fn defined_elsewhere(
     kind: Option<SymbolKind>,
 ) -> Option<String> {
     let search = search_workspace(session, selector.name(), Some(selector)).ok()?;
+    let not_served = search.not_served(|file| may_hold(session, file, selector));
     let names = files_naming(session, search.candidates, selector);
     let matches = matches_in(session, &names, selector, kind).ok()?;
     let files: BTreeSet<&str> = matches.iter().map(|(file, _)| file.file.as_str()).collect();
     let files: Vec<String> = files.into_iter().map(quoted).collect();
-    (!files.is_empty()).then(|| {
-        format!(
-            "; --file is the file of the definition, not of the uses: it is defined in {}",
-            files.join(", ")
-        )
-    })
+    if files.is_empty() {
+        return not_served.map(|not_served| format!("; {not_served}"));
+    }
+    Some(format!(
+        "; --file is the file of the definition, not of the uses: it is defined in {}",
+        files.join(", ")
+    ))
 }
 
 /// The one of several matches that stands in an impl block of the type itself, when all others are in impls of traits.

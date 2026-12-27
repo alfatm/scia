@@ -1059,6 +1059,32 @@ fn whatever_can_be_a_member_is_looked_for_in_values_without_a_type() {
     }
 }
 
+/// A use that the server lists in a component says nothing of the others there.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_component_with_a_known_use_may_have_others() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let mixed = "packages/ui/src/Mixed.svelte";
+    let text = |script: &str| {
+        format!(
+            "<script{script}>\n  import {{ UserService }} from \"../../api/src/service\";\n  const typed = new UserService(); let other = JSON.parse(\"\");\n  /* я𝒳 */ typed.create(\"a\");\n  other.create(\"b\");\n</script>\n"
+        )
+    };
+    fixture.write(mixed, &text(" lang=\"ts\""));
+    let rename = ["rename", "UserService/create", "make", "--file", SERVICE];
+    let rename = fixture.scia(&rename);
+    let told = rename["meta"]["warnings"].to_string();
+    assert!(told.contains(&format!("{mixed}:5  ")), "{rename}");
+    assert!(!told.contains(&format!("{mixed}:4  ")), "{rename}");
+    let id = rename["result"]["previewId"].as_str().unwrap();
+    assert!(id.ends_with("-unchecked"), "{rename}");
+
+    fixture.write(mixed, &text(""));
+    let uses = fixture.scia(&["refs", "UserService/create", "--file", SERVICE]);
+    let told = uses["meta"]["warnings"].to_string();
+    assert!(told.contains(&format!("{mixed}:5  ")), "{uses}");
+}
+
 /// The server keeps 128 files open and forgets the uses in a closed one of no project.
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]

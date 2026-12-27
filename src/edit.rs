@@ -95,7 +95,14 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
         } => {
             let id = own_id(given);
             if given != id && !mentions_checked {
-                return Err(unchecked(given));
+                let receipt = session.once(|backend| backend.receipt_show(id));
+                // Then the apply writes nothing, and says so.
+                let written = receipt.is_ok_and(|receipt| receipt["outcome"] == "applied");
+                if !written {
+                    let preview = session.once(|backend| backend.preview_show(id));
+                    preview.map_err(advised)?;
+                    return Err(unchecked(given));
+                }
             }
             let before = diagnostics.then(|| {
                 let files = previewed_files(session, id);

@@ -1064,7 +1064,8 @@
           "type": "object",
           "properties": {
             "path": {"type": "string"},
-            "action": {"enum": ["written", "kept"], "description": "one that setup did not write is kept"}
+            "action": {"enum": ["written", "kept"], "description": "one that setup did not write is kept"},
+            "old": {"type": "string", "description": "the file with the text that was replaced, when it was another one"}
           },
           "required": ["path", "action"],
           "additionalProperties": false

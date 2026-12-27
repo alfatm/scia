@@ -358,7 +358,7 @@ pub fn svelte_problem(
         return Some(Problem::new(
             "svelte_plugin_missing",
             format!(
-                "{} finds no uses in Svelte components without {SVELTE_PLUGIN}, so a rename in a script stops at each component that holds the name",
+                "{} finds no uses in Svelte components without {SVELTE_PLUGIN}, so a rename in a script leaves the uses there, and only lists the lines that hold the name",
                 scripts.name
             ),
             format!(

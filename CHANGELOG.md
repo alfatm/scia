@@ -15,6 +15,8 @@
   `server_not_updated`.
 - `scia setup` tells when the sources of the Rust standard library could not be installed (`rust_src_not_installed`), and
   keeps every earlier configuration, not only the last.
+- `scia setup` names the file with the text that it has replaced: copy from there what you had added. An empty configuration,
+  as an interrupted setup could leave, is written again.
 - TypeScript and Svelte need Node 22.22.2 or newer; it said 22.
 - **Long answers come in pages.** `refs`, `calls` and `outline` give 100 lines, or up to 150 when that is all; `refs` and
   `calls` gave 50 before, and `outline` everything. The first line says `NOT COMPLETE` and names the `--offset` of the next
@@ -30,7 +32,8 @@
   because it is written.
 - **`refs` and `rename` show the lines of scripts where a TypeScript value has no type**, such as `job.status()` with
   `job: any` or from an import that failed. The server leaves them out without a word. `refs` lists them under
-  `unresolved_uses`. `rename` lists them under `still_mentioned`, and `apply` then asks for `--mentions-checked`.
+  `unresolved_uses`. `rename` lists them under `still_mentioned`, and `apply` then asks for `--mentions-checked`. In a Svelte
+  component where the server knows one use, lines with other possible uses are listed too.
 - **`refs` and `rename` lose no uses in many files outside of a project.** With more than 128 such files that hold the name,
   a second `refs` left some out without a word, because the language server had closed them.
 - **`refs` on TypeScript says when nothing is left to search**: that the server has read every script and component in which git
