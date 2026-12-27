@@ -1,0 +1,34 @@
+{
+ "date": "2026-12-27",
+ "agent": "Claude Code 2.1.346",
+ "effort": "medium",
+ "otherServers": "typescript-language-server 6.1.0, TypeScript 6.0.3, typescript-svelte-plugin 0.3.56",
+ "prompts": "unseen-tasks.json",
+ "arms": {
+  "old": "6b61c8e: the components that the server has read are a warning",
+  "new": "the same, but they are told as checked"
+ },
+ "note": "All runs in one random order, three at a time.",
+ "runs": [
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "old", "run": 202, "ok": true, "why": "", "end": "success", "seconds": 34.6, "load": 22, "cost": 0.0078284, "inputTokens": 118992, "outputTokens": 3923, "toolCalls": 6, "tools": {"Grep": 4, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "old", "run": 201, "ok": true, "why": "", "end": "success", "seconds": 35.4, "load": 22, "cost": 0.009794830000000001, "inputTokens": 186027, "outputTokens": 3642, "toolCalls": 7, "tools": {"Read": 2, "ToolSearch": 1, "mcp__scia__refs": 1, "Grep": 3}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "new", "run": 201, "ok": true, "why": "", "end": "success", "seconds": 39.8, "load": 22, "cost": 0.00951099, "inputTokens": 130111, "outputTokens": 3767, "toolCalls": 5, "tools": {"Read": 1, "ToolSearch": 1, "mcp__scia__inspect": 1, "Bash": 2}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "new", "run": 202, "ok": true, "why": "", "end": "success", "seconds": 26.6, "load": 101, "cost": 0.00825248, "inputTokens": 161234, "outputTokens": 4187, "toolCalls": 8, "tools": {"Read": 2, "Grep": 4, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "old", "run": 203, "ok": true, "why": "", "end": "success", "seconds": 27.8, "load": 101, "cost": 0.007316390000000001, "inputTokens": 152082, "outputTokens": 3183, "toolCalls": 6, "tools": {"Read": 1, "Grep": 3, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "new", "run": 203, "ok": true, "why": "", "end": "success", "seconds": 24.4, "load": 94, "cost": 0.006913550000000001, "inputTokens": 122724, "outputTokens": 3281, "toolCalls": 6, "tools": {"ToolSearch": 1, "Read": 2, "mcp__scia__refs": 1, "Grep": 2}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "old", "run": 204, "ok": true, "why": "", "end": "success", "seconds": 18.4, "load": 67, "cost": 0.00728495, "inputTokens": 97156, "outputTokens": 4382, "toolCalls": 6, "tools": {"Read": 2, "Grep": 4}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "new", "run": 204, "ok": true, "why": "", "end": "success", "seconds": 27.7, "load": 67, "cost": 0.00736389, "inputTokens": 127612, "outputTokens": 3349, "toolCalls": 6, "tools": {"Read": 1, "Grep": 3, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "old", "run": 205, "ok": true, "why": "", "end": "success", "seconds": 35.5, "load": 67, "cost": 0.01096164, "inputTokens": 267323, "outputTokens": 5956, "toolCalls": 12, "tools": {"Read": 2, "Grep": 6, "Bash": 2, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "new", "run": 205, "ok": true, "why": "", "end": "success", "seconds": 36.7, "load": 56, "cost": 0.011692940000000002, "inputTokens": 252024, "outputTokens": 6504, "toolCalls": 12, "tools": {"Read": 2, "Grep": 8, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "old", "run": 206, "ok": true, "why": "", "end": "success", "seconds": 29.7, "load": 47, "cost": 0.01033215, "inputTokens": 200077, "outputTokens": 4520, "toolCalls": 7, "tools": {"Read": 1, "Grep": 1, "ToolSearch": 1, "mcp__scia__refs": 1, "Bash": 3}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "new", "run": 206, "ok": true, "why": "", "end": "success", "seconds": 23.0, "load": 45, "cost": 0.00671531, "inputTokens": 120830, "outputTokens": 3215, "toolCalls": 5, "tools": {"Read": 1, "Grep": 2, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "new", "run": 207, "ok": true, "why": "", "end": "success", "seconds": 21.3, "load": 36, "cost": 0.006540240000000001, "inputTokens": 121046, "outputTokens": 2753, "toolCalls": 5, "tools": {"Read": 1, "Grep": 2, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "old", "run": 207, "ok": true, "why": "", "end": "success", "seconds": 25.7, "load": 39, "cost": 0.009846700000000002, "inputTokens": 141938, "outputTokens": 5560, "toolCalls": 7, "tools": {"Read": 1, "Grep": 5, "Bash": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "new", "run": 208, "ok": true, "why": "", "end": "success", "seconds": 22.9, "load": 36, "cost": 0.00925419, "inputTokens": 161230, "outputTokens": 5307, "toolCalls": 8, "tools": {"Read": 1, "Grep": 7}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "new", "run": 209, "ok": true, "why": "", "end": "success", "seconds": 22.2, "load": 29, "cost": 0.0070964800000000005, "inputTokens": 123350, "outputTokens": 3105, "toolCalls": 6, "tools": {"Read": 1, "ToolSearch": 1, "mcp__scia__refs": 1, "Grep": 3}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "old", "run": 208, "ok": true, "why": "", "end": "success", "seconds": 26.3, "load": 30, "cost": 0.007640340000000001, "inputTokens": 152869, "outputTokens": 3765, "toolCalls": 7, "tools": {"Read": 1, "Grep": 4, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "old", "run": 209, "ok": true, "why": "", "end": "success", "seconds": 26.3, "load": 30, "cost": 0.0074198, "inputTokens": 122168, "outputTokens": 3944, "toolCalls": 6, "tools": {"Read": 1, "Grep": 3, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "new", "run": 210, "ok": true, "why": "", "end": "success", "seconds": 25.5, "load": 24, "cost": 0.009725220000000001, "inputTokens": 165908, "outputTokens": 5652, "toolCalls": 9, "tools": {"Read": 2, "Grep": 6, "Bash": 1}, "refusals": []},
+{"model": "claude-haiku-5-5", "scenario": "n5", "arm": "old", "run": 210, "ok": true, "why": "", "end": "success", "seconds": 29.0, "load": 24, "cost": 0.009311980000000001, "inputTokens": 221422, "outputTokens": 4587, "toolCalls": 10, "tools": {"Read": 2, "Grep": 6, "ToolSearch": 1, "mcp__scia__refs": 1}, "refusals": []}
+]
+}

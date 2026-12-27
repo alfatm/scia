@@ -129,7 +129,7 @@ answer again. That the server reads a component does not mean that it knows the 
 | `refs`, `calls` | `checked:` (`componentsRead`): the server has read it and knows no use there. After that, which uses are in no list: through `any` or a failed import, of a built copy, in a string, as an event, of another type of the same shape | `other_languages`: look there |
 | `rename`, `implementations` | as any other: a rename is written, and what is left out in silence breaks the program | the same; the rename is `-unchecked` |
 
-It is no warning because agents took one for a gap in the list, and searched the text after 10 of 10 answers.
+It is no warning because agents took one for a gap in the list, and gave it as the reason to search the text again.
 
 Rejected: to name in those components only the lines that may be uses, by the form of the text and by taking away the uses of all
 other definitions of the name. Each rule for that was found to leave out real uses in silence: in code without types, of a built

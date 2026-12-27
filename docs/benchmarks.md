@@ -192,6 +192,21 @@ version, in one random order. All 60 were right. Medians.
   seconds where it refused after 28 (`SidePaneStore/close`). The lists for the fifteen other symbols are still those of the compiler, and
   2 of them are sent to a component, not 14.
 
+On 2026-12-27 that line became one that begins with `checked:` and says that the server knows no use in those components. Ten runs of `n5`
+with each version, all right. Medians.
+
+| `n5` | Line as a warning, `6b61c8e` | As `checked:` |
+|---|---|---|
+| used scia | 8 of 10 | 8 of 10 |
+| searched the text after its answer | 7 of 8 | 6 of 8 |
+| input tokens | 152,000 | 129,000 |
+| output tokens | 4,200 | 3,600 |
+| seconds | 28 | 25 |
+
+- No agent names the line as its reason any more; before, most did. Yet they search all the same: three say that the server may not cover
+  markup or scripts outside the TypeScript project, which the task asks for and the answer does not speak of.
+- The differences in tokens and time are within chance: 15% fewer input tokens, 37% fewer to 19% more.
+
 ### Through MCP, version against version
 
 The same tasks with `scia mcp` in the settings that `scia setup` makes, and no other word about scia. "Before" is 1.1.2, "after"
@@ -269,6 +284,7 @@ about a method with 293 uses; the lists of the others fit one page, or nearly.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-27 | `6b61c8e` and after: read components as `checked:` | `n5` through MCP, Haiku 5.5, $0.17 | 20 in all | 22 to 101 | [checked](benchmarks/2026-12-27-checked.json) |
 | 2026-12-27 | after 1.1.2, `69d150d` and `04a4ea5` | long lists in pages, before and after, through MCP, Haiku 5.5, $3.93 | 312 in all | 12 to 591 | [pages](benchmarks/2026-12-27-pages.json) |
 | 2026-12-26 | `8a28c7c` and after: what the server has read | the two Svelte tasks, without scia and through MCP, Haiku 5.5, $0.51 | 60 in all | 13 to 33 | [svelte](benchmarks/2026-12-26-svelte.json) |
 | 2026-12-26 | after 1.1.2, `8a28c7c` | six new tasks in three projects, without scia and through MCP, Haiku 5.5, $1.42 | 144 in all | 14 to 589 | [unseen](benchmarks/2026-12-26-unseen.json) |
