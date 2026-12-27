@@ -12,6 +12,14 @@
 //! $ cargo run --release --locked --example measure -- memory REPOSITORY SYMBOL [REPOSITORY SYMBOL]… > memory.json
 //! ```
 //!
+//! How fast symbols are found in a project of any size, which is used where it stands. Prepare a copy for this with
+//! `cargo check`, so that its lock file is there and nothing is downloaded: the server builds in its `target`. A symbol that
+//! several have the name of needs its path, `Type/method`:
+//!
+//! ```console
+//! $ cargo run --release --locked --example measure -- project DIRECTORY SYMBOL [SYMBOL]… > project.json
+//! ```
+//!
 //! `--clone` is a git repository with a larger Rust workspace; it is cloned, never touched. The workspaces,
 //! the configuration and the state are temporary, and every Owner that was started is stopped at the end.
 
@@ -51,6 +59,8 @@ mod linux {
     use tempfile::TempDir;
 
     const SAMPLES: usize = 100;
+    /// Where a command may take a second.
+    const SAMPLES_OF_A_PROJECT: usize = 20;
     const COLD_STARTS: usize = 3;
     const RECORDS: usize = 1000;
     const SERVICE: &str = "src/service.rs";
@@ -60,6 +70,8 @@ mod linux {
     const REFERENCES: &str = "build-references";
     /// The word for the memory of every process behind an agent, and nothing else.
     const MEMORY: &str = "memory";
+    /// The word for the times in a project that is prepared already.
+    const PROJECT: &str = "project";
     /// How many agents work in one workspace, each with a `scia mcp` of its own.
     const AGENTS: usize = 8;
 
@@ -92,6 +104,19 @@ mod linux {
                     progress(symbol, || of_agents(&bench, repository.as_ref(), symbol))
                 })
                 .collect();
+            println!("{document}");
+            return;
+        }
+        if arguments.first().is_some_and(|word| word == PROJECT) {
+            let [directory, symbols @ ..] = &arguments[1..] else {
+                panic!("DIRECTORY SYMBOL");
+            };
+            let symbols: Vec<&str> = symbols.iter().map(|one| one.to_str().unwrap()).collect();
+            let bench = Bench::new(None);
+            let mut document = bench.versions();
+            document["loadBefore"] = load();
+            document["project"] = project(&bench, directory.as_ref(), &symbols);
+            document["loadAfter"] = load();
             println!("{document}");
             return;
         }
@@ -294,8 +319,12 @@ mod linux {
         }
 
         fn series(&self, arguments: &[&str]) -> Value {
+            self.samples(arguments, SAMPLES)
+        }
+
+        fn samples(&self, arguments: &[&str], count: usize) -> Value {
             let sample = |_| self.good(&self.bench.scia, arguments).milliseconds;
-            let samples = (0..SAMPLES).map(sample).collect();
+            let samples = (0..count).map(sample).collect();
             json!({
                 "command": arguments.join(" "),
                 "backendCalls": self.timings(arguments)["backendCalls"],
@@ -881,20 +910,54 @@ mod linux {
         ])
     }
 
+    fn rust_lines(root: &Path) -> u64 {
+        let mut count = Command::new("sh");
+        count.args(["-c", "git ls-files -z '*.rs' | xargs -0 cat | wc -l"]);
+        text(count.current_dir(root)).parse().unwrap()
+    }
+
+    /// What an agent waits for that gets to know a project: the first answer, and each question after it.
+    fn project(bench: &Bench, directory: &Path, symbols: &[&str]) -> Value {
+        let root = directory.canonicalize().unwrap();
+        let place = Place { bench, root };
+        let cold = progress("cold", || place.cold(&["find", symbols[0]]));
+        let of_symbol = |symbol: &&str| {
+            let commands: [&[&str]; 4] = [
+                &["find", symbol],
+                &["refs", symbol],
+                &["inspect", symbol, "--source", "--refs", "100"],
+                &["calls", symbol],
+            ];
+            let one = |command: &&[&str]| {
+                // The first asks the server what it has not worked out yet.
+                let patient = [command, &["--timeout", "10m"][..]].concat();
+                let first = place.good(&bench.scia, &patient).milliseconds;
+                let mut series = place.samples(command, SAMPLES_OF_A_PROJECT);
+                series["firstMs"] = json!(rounded(first));
+                series["peakKiB"] = place.peak(command)["peakKiB"].take();
+                series
+            };
+            progress(symbol, || {
+                let commands: Vec<Value> = commands.iter().map(one).collect();
+                let total = place.scia(&["refs", symbol])["result"]["total"].take();
+                json!({"symbol": symbol, "references": total, "commands": commands})
+            })
+        };
+        json!({
+            "commit": text(Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&place.root)),
+            "rustLines": rust_lines(&place.root),
+            "cold": cold,
+            "samplesOfEach": SAMPLES_OF_A_PROJECT,
+            "symbols": symbols.iter().map(of_symbol).collect::<Vec<_>>(),
+            "memory": place.memory(),
+        })
+    }
+
     /// The memory of each process while several agents work in one workspace over MCP.
     fn of_agents(bench: &Bench, repository: &Path, symbol: &str) -> Value {
         let place = bench.place(symbol);
         let commit = make_clone(&place, repository);
-        let sources = Command::new("sh")
-            .args(["-c", "git ls-files -z '*.rs' | xargs -0 cat | wc -l"])
-            .current_dir(&place.root)
-            .output()
-            .unwrap();
-        let lines: u64 = String::from_utf8(sources.stdout)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        let lines = rust_lines(&place.root);
         let alone = alone(bench, &place.root);
         // The answer comes when the index is complete.
         place.scia(&["find", symbol, "--timeout", "10m"]);

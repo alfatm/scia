@@ -79,6 +79,12 @@ TypeScript, and no less in Svelte.
 runs, and always with it. Without that list it is 65 of 65 against 64 of 65, for 56% fewer tokens, nearly all of them saved in the large
 workspace.
 
+**Large alone is not enough.** In [bevy](https://github.com/bevyengine/bevy), 590,000 lines that scia had never been tried on, the
+same model was right in 20 of 20 runs without scia and in 19 of 20 with it, on four tasks about methods of the same name. It took
+44% fewer input tokens and no less time. The lists themselves were right: of 1,723 uses of 16 methods that the compiler knows scia gave
+1,674, nothing wrong among them, and named the other 49 as lines to look at. scia itself answers there in 0.05 to 1.1 seconds, after 8 seconds for the start; the first
+question about a very common name takes half a minute, so give it `--timeout 5m`.
+
 ### Which tools matter most
 
 **Operational tools** work on your code: 18 of the 22. One is hot when agents call it often and it saves them much. Heat is one

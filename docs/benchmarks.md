@@ -332,6 +332,50 @@ said that there is no such symbol: 21 of its 39 refusals. Now it takes this for 
 `n4` such names stood in five, and none was refused; before, it was eleven refusals in fifteen runs. All twelve answers are right. What
 that does to tokens and time is not known: other work had the machine then.
 
+### A large project scia had never been tried on: bevy
+
+[bevy](https://github.com/bevyengine/bevy) 0.19.1, 590,000 lines of Rust with many macros, features and methods of the same name.
+The tasks were written before any run, and the answers come from the compiler. Qwen 4 as above, five runs of each, medians.
+
+| Task | Right, without and with | Input tokens without | With | | Seconds without | With |
+|---|---|---|---|---|---|---|
+| which functions call `World::despawn` (`b1`) | 5 and 5 | 909,000 | 379,000 | −58% | 34 | 44 |
+| the 81 calls of `EntityCommands::despawn`, by file (`b2`) | 5 and 5 | 1,089,000 | 636,000 | −42% | 34 | 63 |
+| whose method each of twelve calls reaches (`b3`) | 5 and **4** | 679,000 | 347,000 | −49% | 29 | 33 |
+| which functions call `GlobalTransform::transform_point` (`b4`) | 5 and 5 | 311,000 | 314,000 | +1% | 40 | 52 |
+| **all of them** | **20 and 19 of 20** | | | **−44%** of the sum | | **+40%** of the sum |
+
+- **scia brought no more right answers here.** The model found every call by text search too, in a project that is as large as the one
+  where it never got the 147 uses right. So the size alone does not decide it. There one call that reaches a trait's method misled it, and
+  here nothing did.
+- **The one wrong answer is with scia**, in two of the twelve places. The agent had not asked about them and took the type from the
+  text. Asked with `file` and `position`, `definition` names the right method for both.
+- **Tokens** are 44% fewer (95% range by bootstrap: 2 to 67%). **Time** is 40% more, which may be chance (16% less to 78% more); a cold
+  start of about eight seconds is part of each run with scia.
+- **The first version of one answer was wrong, and not scia.** The compiler had kept silent about one call of `b2`, which both arms
+  had named. It was asked again without the attribute that silenced it, and the first run of each arm was judged again.
+
+How fast scia is there, by `examples/measure.rs`, 20 samples of each warm command:
+
+| | First, s | p50, ms | p95, ms |
+|---|---|---|---|
+| `find` from nothing running, three starts | 8.0 to 8.3, of which 6.9 to 7.1 for the index | | |
+| `find` | 0.05 to 0.2 | 44 to 174 | 48 to 817 |
+| `refs`, 7 uses | 0.3 | 167 | 173 |
+| `refs`, 80 uses | 3.1 | 262 | 283 |
+| `refs`, 815 uses of `World::spawn` | **31.7** | 946 | 1,026 |
+| `inspect` of the same, with source and 100 uses | 1.0 | 908 | 1,031 |
+| `calls` of the same | 1.1 | 1,067 | 1,463 |
+
+- **The first question about a common name takes half a minute**, since rust-analyzer looks at every place that holds the word. Together
+  with a cold start it was over the 30 seconds that scia waits by default, and `--timeout 5m` did not help. Now it does: 41 seconds
+  for `refs` or `calls` from nothing running, and with the default the second call has the answer after 10.
+- **Memory**: scia's commands 10 to 28 MiB, its background process 44 MiB, rust-analyzer 6.7 GiB.
+- **What is listed is right.** For 16 methods of six common names the compiler knows 1,723 uses. scia lists 1,674 of them and nothing
+  that is no use. It names the other 49 as lines that the server does not know: they are in macros and in code of features that are
+  switched off. For `World::spawn` those are 31 among 413 such lines, most of them examples in the documentation, so an agent will
+  hardly read them all; `refs --all` gives them, and up to now only 20 were shown.
+
 ### Two tools at once instead of a search for them
 
 Claude Code shows the model only the names of the tools of a server, and the model has to look a tool up before it knows the
@@ -383,6 +427,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-27 | up to `d2b5f73`: questions that are asked again | four tasks in bevy, without scia and through MCP, Qwen 4 35B in OpenCode, free; speed in bevy | 40, and 1 of the speed | 8 to 142; speed 9 to 74 | [bevy](benchmarks/2026-12-27-bevy.json) |
 | 2026-12-27 | `4839905` and `1403a37`: two tools at once | `n5`, `n6`, `h9` and `h6` through MCP, Haiku 5.5, $0.51 | 80 in all | 9 to 213 | [hot](benchmarks/2026-12-27-hot.json) |
 | 2026-12-27 | 1.2.0, and `4839905`: `Type::method` | all fourteen tasks, without scia and through MCP, Qwen 4 35B in OpenCode, free | 152 in all | 15 to 732 | [qwen4](benchmarks/2026-12-27-qwen4.json) |
 | 2026-12-27 | `8a28c7c`, `6cbd419` and one not kept | `n3` and `n5` through MCP, and `n3` without scia, Haiku 5.5, $0.44 | 64 in all | 26 to 121 | [trust](benchmarks/2026-12-27-trust.json) |
@@ -405,6 +450,8 @@ runs stay.
 cargo build --release --locked
 # memory: any git repositories with a Rust workspace, each with a symbol that is defined there
 cargo run --release --locked --example measure -- memory REPOSITORY SYMBOL [REPOSITORY SYMBOL]… > memory.json
+# speed in a project of any size, prepared with cargo check
+cargo run --release --locked --example measure -- project DIRECTORY SYMBOL [SYMBOL]… > project.json
 # the rest: a release build of lspctl at the commit Cargo.toml pins, and a clone of lspctl at 931b30c
 cargo run --release --locked --example measure -- --lspctl PATH --clone REPOSITORY > full.json
 # agents, paid for with Claude Code: the tasks and the judge are in the script

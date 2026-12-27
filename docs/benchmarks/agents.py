@@ -6,9 +6,9 @@ run is paid for.
         --model claude-haiku-5-5 --tasks h1,h7,h9 --runs 1-5 --stop-at 2 --out runs.jsonl
 
 The prompts and the answers of the tasks `h…` are in ../agent-comparison.json, those of `n…` in unseen-tasks.json, those of
-`p…` in paged-tasks.json, the right changes in agents/. A clone must hold the commit of its repository in REPOS.
-Each run has a copy of the sources, a cold language server and a state directory of its own; the user's settings, memory and
-other MCP servers are left out. `--scia none=` is the same agent without scia. `RUSTUP_TOOLCHAIN` must be the toolchain that
+`p…` in paged-tasks.json, those of `b…` in bevy-tasks.json, the right changes in agents/. A clone must hold the commit of its
+repository in REPOS. Each run has a copy of the sources, a cold language server and a state directory of its own; the user's
+settings, memory and other MCP servers are left out. `--scia none=` is the same agent without scia. `RUSTUP_TOOLCHAIN` must be the toolchain that
 `rustc` in PATH belongs to, or unset: rust-analyzer cannot load the proc macros that another one has built, and then knows
 less. The variants run in a random order, `--jobs` at a time. After `--minutes` no run is started; the same command goes on with
 what `--out` does not hold yet.
@@ -30,9 +30,10 @@ recorded = json.loads((HERE.parent / "agent-comparison.json").read_text())
 unseen = json.loads((HERE / "unseen-tasks.json").read_text())
 TASKS = {**recorded["large"]["scenarios"], **recorded["largeSecondCycle"]["scenarios"]}
 TASKS = {name: {**TASKS[name], "repo": "rust-analyzer"} for name in ("h1", "h4", "h6", "h7", "h8", "h9")} | unseen["tasks"]
-TASKS |= json.loads((HERE / "paged-tasks.json").read_text())["tasks"]
+bevy = json.loads((HERE / "bevy-tasks.json").read_text())
+TASKS |= json.loads((HERE / "paged-tasks.json").read_text())["tasks"] | bevy["tasks"]
 CHECK = ["cargo", "check", "--workspace", "--tests"]
-REPOS = {"rust-analyzer": {"commit": "d62a2bf7df6be6a5af200f49a30055429cce1989", "prepare": [CHECK]}, **unseen["repos"]}
+REPOS = {"rust-analyzer": {"commit": "d62a2bf7df6be6a5af200f49a30055429cce1989", "prepare": [CHECK]}, **unseen["repos"], **bevy["repos"]}
 
 
 def sh(*command, cwd=None):

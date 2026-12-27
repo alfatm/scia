@@ -1,0 +1,195 @@
+{
+ "chosen": "2026-12-27, before any run: a large project that scia had never been tried on, whose types share the names of their methods",
+ "answers": "From the compiler, not from scia: each method called so was marked as deprecated with its type in the note, `cargo check --workspace --all-targets` ran with the default features and with all of them, and each message is a use. The places of `b3` were drawn at random, one for each method.",
+ "corrected": "2026-12-27, after the first run of each arm: the answer of `b2` lacked the call in crates/bevy_feathers/src/controls/listview.rs, since that module has `#![expect(deprecated)]`, which silences the marks. Both arms had named it. The compiler ran again without any such attribute in the sources and gave that call too, and no other change to these answers. Both runs were judged again.",
+ "repos": {
+  "bevy": {
+   "url": "https://github.com/bevyengine/bevy",
+   "commit": "b56fc29d3016e641754765244b5ba3f9cc504671",
+   "lines": 589997,
+   "prepare": [
+    [
+     "cargo",
+     "check",
+     "--workspace",
+     "--all-targets"
+    ]
+   ]
+  }
+ },
+ "tasks": {
+  "b1": {
+   "repo": "bevy",
+   "prompt": "Many types in this workspace have a method called `despawn`. Find every function that calls the one method `World::despawn`, defined in the `impl World` of crates/bevy_ecs/src/world/mod.rs, in the whole workspace: libraries, examples, benchmarks, unit tests and integration tests. Examples in doc comments do not count. A call of a `despawn` method of another type does not count. For a call in a closure or a nested function give the innermost named `fn` around it. Change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each file to the names of those functions, each once:\n```json\n{\"crates/x/src/file.rs\": [\"function_name\"]}\n```\n",
+   "expected": {
+    "benches/benches/bevy_ecs/world/despawn.rs": [
+     "world_despawn"
+    ],
+    "benches/benches/bevy_ecs/world/despawn_recursive.rs": [
+     "world_despawn_recursive"
+    ],
+    "crates/bevy_ecs/src/bundle/tests.rs": [
+     "component_hook_order_spawn_despawn",
+     "component_hook_order_spawn_despawn_with_macro_hooks"
+    ],
+    "crates/bevy_ecs/src/lib.rs": [
+     "changed_trackers",
+     "changed_trackers_sparse",
+     "despawn_mixed_storage",
+     "despawn_table_storage",
+     "query_get",
+     "spawning_with_manual_entity_allocation"
+    ],
+    "crates/bevy_ecs/src/observer/mod.rs": [
+     "observer_despawn",
+     "observer_despawn_archetype_flags",
+     "observer_multiple_events",
+     "observer_on_remove_during_despawn_spawn_empty",
+     "observer_order_spawn_despawn"
+    ],
+    "crates/bevy_ecs/src/relationship/mod.rs": [
+     "component_hooks_compatibility",
+     "relationship_with_missing_target_fails"
+    ],
+    "crates/bevy_ecs/src/world/entity_access/mod.rs": [
+     "caller_despawn",
+     "spawned_by_set_before_flush"
+    ],
+    "crates/bevy_ecs/src/world/mod.rs": [
+     "entity_spawn_despawn_tracking",
+     "iterate_entities"
+    ],
+    "crates/bevy_pbr/src/render/light.rs": [
+     "despawn_entities"
+    ],
+    "crates/bevy_render/src/sync_world.rs": [
+     "despawn_temporary_render_entities",
+     "sync_world"
+    ],
+    "crates/bevy_transform/src/systems.rs": [
+     "correct_children"
+    ],
+    "crates/bevy_ui/src/layout/mod.rs": [
+     "changes_to_children_of_a_ui_entity_change_its_corresponding_ui_nodes_children",
+     "despawning_a_ui_entity_should_remove_its_corresponding_ui_node",
+     "no_viewport_node_leak_on_root_despawned",
+     "ui_surface_tracks_ui_entities"
+    ],
+    "crates/bevy_world_serialization/src/serde.rs": [
+     "should_roundtrip_with_later_generations_and_obsolete_references"
+    ],
+    "examples/no_std/library/src/lib.rs": [
+     "unwrap"
+    ]
+   }
+  },
+  "b2": {
+   "repo": "bevy",
+   "prompt": "Many types in this workspace have a method called `despawn`. List every call of the one method `EntityCommands::despawn`, defined in crates/bevy_ecs/src/system/commands/mod.rs, in the whole workspace: libraries, examples, benchmarks, unit tests and integration tests. Examples in doc comments do not count. Examples that need a feature of the workspace count too. A call of a `despawn` method of another type does not count. Change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each file to the number of such calls in it:\n```json\n{\"crates/x/src/file.rs\": 2}\n```\n",
+   "expected": {
+    "benches/benches/bevy_ecs/world/commands.rs": 1,
+    "crates/bevy_app/src/app.rs": 1,
+    "crates/bevy_audio/src/audio_output.rs": 2,
+    "crates/bevy_camera_controller/src/pan_camera.rs": 1,
+    "crates/bevy_ecs/examples/change_detection.rs": 1,
+    "crates/bevy_ecs/src/relationship/mod.rs": 4,
+    "crates/bevy_ecs/src/system/commands/mod.rs": 3,
+    "crates/bevy_ecs/src/world/entity_access/mod.rs": 2,
+    "crates/bevy_ecs/src/world/error.rs": 1,
+    "crates/bevy_ecs/src/world/mod.rs": 2,
+    "crates/bevy_feathers/src/controls/listview.rs": 1,
+    "crates/bevy_pbr/src/render/light.rs": 2,
+    "crates/bevy_picking/src/input.rs": 1,
+    "crates/bevy_render/src/view/window/screenshot.rs": 2,
+    "crates/bevy_time/src/delayed_commands.rs": 1,
+    "crates/bevy_window/src/system.rs": 1,
+    "crates/bevy_winit/src/system.rs": 1,
+    "crates/bevy_world_serialization/src/world_asset_spawner.rs": 1,
+    "examples/2d/dynamic_mip_generation.rs": 1,
+    "examples/3d/anisotropy.rs": 2,
+    "examples/3d/clustered_decal_maps.rs": 1,
+    "examples/3d/order_independent_transparency.rs": 1,
+    "examples/3d/pbr.rs": 1,
+    "examples/3d/reflection_probes.rs": 2,
+    "examples/3d/solari.rs": 1,
+    "examples/3d/tonemapping.rs": 1,
+    "examples/animation/animated_mesh_events.rs": 1,
+    "examples/asset/asset_saving_with_subassets.rs": 2,
+    "examples/asset/multi_asset_sync.rs": 1,
+    "examples/async_tasks/external_source_external_thread.rs": 1,
+    "examples/audio/soundtrack.rs": 1,
+    "examples/ecs/component_hooks.rs": 1,
+    "examples/ecs/contiguous_query.rs": 1,
+    "examples/ecs/fallible_params.rs": 1,
+    "examples/ecs/generic_system.rs": 1,
+    "examples/ecs/hierarchy.rs": 2,
+    "examples/ecs/observer_propagation.rs": 1,
+    "examples/ecs/observers.rs": 1,
+    "examples/gltf/gltf_extension_animation_graph.rs": 1,
+    "examples/large_scenes/bevy_city/src/main.rs": 2,
+    "examples/large_scenes/bevy_city/src/settings.rs": 1,
+    "examples/large_scenes/bistro/src/main.rs": 2,
+    "examples/math/random_sampling.rs": 1,
+    "examples/picking/dragdrop_picking.rs": 2,
+    "examples/showcase/alien_cake_addict.rs": 2,
+    "examples/showcase/breakout.rs": 1,
+    "examples/showcase/loading_screen.rs": 1,
+    "examples/state/computed_states.rs": 1,
+    "examples/state/custom_transitions.rs": 2,
+    "examples/state/states.rs": 1,
+    "examples/state/sub_states.rs": 1,
+    "examples/stress_tests/many_buttons.rs": 1,
+    "examples/stress_tests/many_morph_targets.rs": 1,
+    "examples/stress_tests/many_text.rs": 1,
+    "examples/ui/scroll_and_overflow/scroll.rs": 1,
+    "examples/ui/widgets/standard_widgets.rs": 2,
+    "examples/usage/context_menu.rs": 1,
+    "examples/window/monitor_info.rs": 2,
+    "tests/3d/test_invalid_skinned_mesh.rs": 1,
+    "tests/how_to_test_systems.rs": 1
+   }
+  },
+  "b3": {
+   "repo": "bevy",
+   "prompt": "Many types in this workspace have methods with the same names. For each of these calls find out which method it calls, and name the type or the trait that the called method belongs to, without its parameters. Change no file.\n\n- `trigger` in crates/bevy_ecs/src/bundle/insert.rs:116\n- `get_entity` in crates/bevy_ecs/src/entity/clone_entities.rs:603\n- `trigger` in crates/bevy_ecs/src/event/mod.rs:1136\n- `trigger` in crates/bevy_ecs/src/observer/mod.rs:1348\n- `despawn` in crates/bevy_ecs/src/system/system_registry.rs:543\n- `get_entity` in crates/bevy_ecs/src/world/mod.rs:771\n- `transform_point` in crates/bevy_gizmos/src/gizmos.rs:644\n- `transform_point` in crates/bevy_sprite/src/picking_backend.rs:275\n- `spawn` in examples/large_scenes/bevy_city/src/generate_city.rs:219\n- `despawn` in examples/large_scenes/bevy_city/src/settings.rs:157\n- `despawn` in examples/no_std/library/src/lib.rs:135\n- `spawn` in examples/usage/context_menu.rs:159\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each place to the name of the type or trait:\n```json\n{\"crates/x/src/file.rs:12\": \"TypeName\"}\n```\n",
+   "expected": {
+    "crates/bevy_ecs/src/bundle/insert.rs:116": "DeferredWorld",
+    "crates/bevy_ecs/src/entity/clone_entities.rs:603": "UnsafeWorldCell",
+    "crates/bevy_ecs/src/event/mod.rs:1136": "EntityWorldMut",
+    "crates/bevy_ecs/src/observer/mod.rs:1348": "World",
+    "crates/bevy_ecs/src/system/system_registry.rs:543": "EntityWorldMut",
+    "crates/bevy_ecs/src/world/mod.rs:771": "World",
+    "crates/bevy_gizmos/src/gizmos.rs:644": "TransformPoint",
+    "crates/bevy_sprite/src/picking_backend.rs:275": "GlobalTransform",
+    "examples/large_scenes/bevy_city/src/generate_city.rs:219": "RelatedSpawnerCommands",
+    "examples/large_scenes/bevy_city/src/settings.rs:157": "EntityCommands",
+    "examples/no_std/library/src/lib.rs:135": "World",
+    "examples/usage/context_menu.rs:159": "RelatedSpawner"
+   }
+  },
+  "b4": {
+   "repo": "bevy",
+   "prompt": "Many types and a trait in this workspace have a method called `transform_point`. Find every function that calls the one method `GlobalTransform::transform_point`, defined in crates/bevy_transform/src/components/global_transform.rs, in the whole workspace: libraries, examples, benchmarks, unit tests and integration tests. Examples in doc comments do not count. Examples that need a feature of the workspace count too. A call of a `transform_point` method of another type or of the trait does not count. For a call in a closure or a nested function give the innermost named `fn` around it. Change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, that maps each file to the names of those functions, each once:\n```json\n{\"crates/x/src/file.rs\": [\"function_name\"]}\n```\n",
+   "expected": {
+    "crates/bevy_audio/src/audio_output.rs": [
+     "get"
+    ],
+    "crates/bevy_sprite/src/picking_backend.rs": [
+     "sprite_picking"
+    ],
+    "crates/bevy_transform/src/components/global_transform.rs": [
+     "mul"
+    ],
+    "crates/bevy_transform/src/traits.rs": [
+     "transform_point"
+    ],
+    "examples/3d/irradiance_volumes.rs": [
+     "create_cubes"
+    ],
+    "examples/tools/scene_viewer/main.rs": [
+     "setup_scene_after_load"
+    ]
+   }
+  }
+ }
+}
