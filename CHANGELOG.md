@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.2.1
 
 - **A symbol may be written as the language writes it**: `Type::method` and `Type.method` are the same as `Type/method`. Agents
-  write it so, and were told that there is no such symbol.
+  write it so, and were told that there is no such symbol. A function in TypeScript's `namespace A.B` is found as `A.B.f` too. When
+  such a name fits two symbols, the answer names both and takes neither.
 
 ## 1.2.0
 
