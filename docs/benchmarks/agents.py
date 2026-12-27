@@ -222,7 +222,7 @@ class Bench:
             if arm in given.hint:
                 plugin = state / "opencode/config/opencode/plugins/scia-hint"
                 plugin.mkdir(parents=True)
-                shutil.copy(HERE / "opencode-hint.js", plugin / "server.js")
+                shutil.copy(HERE.parent.parent / "assets/opencode-hint/server.js", plugin)
         load, began = os.getloadavg()[0], time.time()
         log = self.logs / f"{name}.jsonl"
         with open(log, "w") as output:

@@ -1298,22 +1298,21 @@ fn set_up(text: &mut String, result: &Value) {
         if action == "failed" {
             block(text, &word(&client["said"]));
         }
-    }
-    let hint = &result["hint"];
-    if hint.is_object() {
-        let (action, directory) = (word(&hint["action"]), word(&hint["directory"]));
-        line(
-            text,
-            &format!(
-                "hint after a text search, in claude  {action}  {directory}{}",
-                word(&hint["said"])
-            ),
-        );
-        if action != "failed" {
+        let hint = &client["hint"];
+        if hint.is_object() {
+            let (action, directory) = (word(&hint["action"]), word(&hint["directory"]));
+            let said = word(&hint["said"]);
             line(
                 text,
-                "  off with `claude plugin disable scia-hint@skills-dir`",
+                &format!("  hint after a text search  {action}  {directory}{said}"),
             );
+            let off = match name.as_str() {
+                "claude" => "`claude plugin disable scia-hint@skills-dir`",
+                _ => "`\"plugins\": [\"-scia-hint\"]` in opencode.json",
+            };
+            if action != "failed" {
+                line(text, &format!("    off with {off}"));
+            }
         }
     }
     line(text, &format!("next: {}", word(&result["next"])));

@@ -7,11 +7,12 @@
 - **More names lead to their symbol.** `Type/new` is found however many types have a `new`; before, scia read 20 of the files and
   refused when there were more. `width(` is the function where a field has the same name. A constant that a macro writes, such as
   a flag of `bitflags!`, can be asked for by name in `refs` and `definition`.
-- **Claude Code is reminded of scia when it searches for a symbol with `grep`.** Agents that knew the tools did not use them. After
-  such a search one line now names the question to `refs` that answers it, for a subagent and for another worktree too, and with
-  the type when `registers.push(` or the other names tell which `push` is meant. At most three times for each agent, not after
-  it has asked scia, only for symbols that the project defines, and without starting a server. Run `scia setup` again
-  to get it; `claude plugin disable scia-hint@skills-dir` turns it off.
+- **Claude Code and OpenCode are reminded of scia when they search for a symbol with `grep`.** Agents that knew the tools did
+  not use them. After such a search one line now names the question to `refs` that answers it, for a subagent and for another
+  worktree too, and with the type when `registers.push(` or the other names tell which `push` is meant. At most three times for
+  each agent, not after it has asked scia, only for symbols that the project defines, and without starting a server. Run `scia
+  setup` again to get it. `claude plugin disable scia-hint@skills-dir` turns it off, and `"plugins": ["-scia-hint"]` in
+  `opencode.json`.
 
 ## 1.3.0
 

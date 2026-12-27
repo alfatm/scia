@@ -1222,22 +1222,22 @@
               "client": {"enum": ["claude", "opencode"]},
               "action": {"enum": ["connected", "kept", "failed"]},
               "command": {"type": "string", "description": "the client's own command that was run"},
-              "said": {"type": "string", "description": "what the client answered"}
+              "said": {"type": "string", "description": "what the client answered"},
+              "hint": {
+                "type": "object",
+                "description": "the plugin that tells an agent of scia after a text search for the name of a symbol; not there when the client was not connected",
+                "properties": {
+                  "action": {"enum": ["written", "kept", "failed"]},
+                  "directory": {"type": "string"},
+                  "said": {"type": "string", "description": "why it failed"}
+                },
+                "required": ["action"],
+                "additionalProperties": false
+              }
             },
             "required": ["client", "action", "command", "said"],
             "additionalProperties": false
           }
-        },
-        "hint": {
-          "type": "object",
-          "description": "the plugin that tells Claude Code of scia after a text search for the name of a symbol; not there without Claude Code",
-          "properties": {
-            "action": {"enum": ["written", "kept", "failed"]},
-            "directory": {"type": "string"},
-            "said": {"type": "string", "description": "why it failed"}
-          },
-          "required": ["action"],
-          "additionalProperties": false
         },
         "next": {"type": "string"}
       },

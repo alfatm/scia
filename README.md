@@ -39,7 +39,7 @@ or newer for TypeScript and Svelte. With [mise](https://mise.jdx.dev): `mise use
 | installs the language servers | rust-analyzer as a component of rustup; those of TypeScript and Svelte with npm, 60 MB, into `~/.local/share/scia` and nowhere else |
 | configures them | writes `~/.config/lspctl/config.toml`. One that you wrote yourself is left as it is |
 | connects Claude Code and OpenCode, for all projects | by their own command, `claude mcp add` and `opencode mcp add`. T3 Code runs these two, so it has scia as well |
-| reminds Claude Code of them | an agent that knows the tools still goes on with `grep`. When it has searched the code for a symbol that the project defines, one line tells it which question to `refs` answers that, at most three times for each agent. It is a plugin in `~/.claude/skills/scia-hint`, which blocks nothing and starts no server; `claude plugin disable scia-hint@skills-dir` turns it off |
+| reminds both of them | an agent that knows the tools still goes on with `grep`. When it has searched the code for a symbol that the project defines, one line tells it which question to `refs` answers that, at most three times for each agent. It blocks nothing and starts no server. It is a plugin: in `~/.claude/skills/scia-hint`, off with `claude plugin disable scia-hint@skills-dir`, and in `~/.config/opencode/plugins/scia-hint`, off with `"plugins": ["-scia-hint"]` in `opencode.json` |
 
 Run it again after a change of the Rust toolchain or an update of scia, or to get what was missing the first time. A server that
 works stays when a newer one cannot be had. `scia doctor --start --format compact` in a project tells whether everything works there.

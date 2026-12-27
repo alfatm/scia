@@ -4341,13 +4341,10 @@ fn setup_makes_scia_ready_for_all_projects_in_one_step() {
         &lacks("typescript-language-server", "typescript"),
         &lacks("svelteserver", "svelte"),
         &format!("claude  connected  {CLAUDE}"),
+        &format!("  hint after a text search  written  {}", plugin.display()),
+        "    off with `claude plugin disable scia-hint@skills-dir`",
         &format!("opencode  failed  {OPENCODE}"),
         "broken",
-        &format!(
-            "hint after a text search, in claude  written  {}",
-            plugin.display()
-        ),
-        "  off with `claude plugin disable scia-hint@skills-dir`",
         "next: start a new session of your agent, in any project",
     ];
     assert_eq!(shown.lines().collect::<Vec<_>>(), expected);
@@ -4382,10 +4379,13 @@ done",
     let actions = answer["clients"].as_array().unwrap().iter();
     let actions: Vec<&Value> = actions.map(|client| &client["action"]).collect();
     assert_eq!(actions, ["kept", "connected"]);
-    assert_eq!(
-        answer["hint"],
-        json!({"action": "kept", "directory": plugin})
-    );
+    let hint = |answer: &Value, client: usize| answer["clients"][client]["hint"].clone();
+    let expected = json!({"action": "kept", "directory": plugin});
+    assert_eq!(hint(&answer, 0), expected);
+    let for_opencode = home.join(".config/opencode/plugins/scia-hint");
+    let expected = json!({"action": "written", "directory": for_opencode});
+    assert_eq!(hint(&answer, 1), expected);
+    assert!(for_opencode.join("server.js").is_file());
     // What its user has changed there stays.
     std::fs::write(plugin.join("hooks/hooks.json"), "{}").unwrap();
     let modules = own.join("node_modules");
@@ -4420,7 +4420,8 @@ done",
     std::fs::rename(programs.join("npm"), home.join("npm")).unwrap();
     let answer = setup(&json).ok()["result"].take();
     assert_eq!(answer["problems"], json!([]));
-    assert_eq!(answer["hint"]["action"], "failed", "{answer}");
+    assert_eq!(hint(&answer, 0)["action"], "failed", "{answer}");
+    assert_eq!(hint(&answer, 1)["action"], "kept", "{answer}");
     let hooks = std::fs::read_to_string(plugin.join("hooks/hooks.json"));
     assert_eq!(hooks.unwrap(), "{}");
     assert_eq!(text(), complete);

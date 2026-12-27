@@ -121,8 +121,6 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
         .into_iter()
         .filter_map(connected)
         .collect();
-    let claude = |client: &&Value| client["client"] == "claude" && client["action"] != "failed";
-    let hint = clients.iter().find(claude).map(|_| hinted());
     let next = if clients.iter().any(|client| client["action"] != "failed") {
         "start a new session of your agent, in any project"
     } else {
@@ -137,16 +135,13 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
     if let Some(kept) = kept {
         config["old"] = json!(kept);
     }
-    let mut result = json!({
+    let result = json!({
         "config": config,
         "servers": servers,
         "problems": problems,
         "clients": clients,
         "next": next,
     });
-    if let Some(hint) = hint {
-        result["hint"] = hint;
-    }
     Ok((result, Meta::without_server()))
 }
 
@@ -166,8 +161,8 @@ fn refused(problems: &[Problem]) -> Failure {
 }
 
 /// Without the hook all tools are there, so what comes in its way is told and no failure.
-fn hinted() -> Value {
-    match install_hint() {
+fn hinted(client: Client) -> Value {
+    match install_hint(client) {
         Ok((directory, true)) => json!({"action": "written", "directory": directory}),
         Ok((directory, false)) => json!({"action": "kept", "directory": directory}),
         Err(failure) => json!({"action": "failed", "said": failure.message}),
@@ -188,7 +183,12 @@ fn connected(client: Client) -> Option<Value> {
         false if said.contains("already exists") => "kept",
         false => "failed",
     };
-    Some(json!({"client": client.name(), "action": action, "command": line, "said": said}))
+    let mut told =
+        json!({"client": client.name(), "action": action, "command": line, "said": said});
+    if action != "failed" {
+        told["hint"] = hinted(client);
+    }
+    Some(told)
 }
 
 /// Each server with its program, installed if need be. `before` are those of the configuration that is replaced: one that

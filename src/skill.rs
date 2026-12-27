@@ -32,7 +32,7 @@ const FILES: [File; 3] = [
 
 /// The plugin whose hook runs `scia hint`. In the directory of the skills Claude Code loads it by itself, so nothing is
 /// written into the settings of its user, and `claude plugin disable` turns it off.
-const HINT: [File; 2] = [
+const CLAUDE_HINT: [File; 2] = [
     (
         ".claude-plugin/plugin.json",
         include_str!("../assets/claude-hint/.claude-plugin/plugin.json"),
@@ -42,6 +42,15 @@ const HINT: [File; 2] = [
         include_str!("../assets/claude-hint/hooks/hooks.json"),
     ),
 ];
+
+/// The same for OpenCode, which loads what lies in the directory of its plugins.
+///
+/// Read on 2026-12-27 (<https://opencode.ai/docs/build/plugins/server>): `execute.after` may be asynchronous and change the
+/// result. Version 1 looks there for files only, and passes over a directory.
+const OPENCODE_HINT: [File; 1] = [(
+    "server.js",
+    include_str!("../assets/opencode-hint/server.js"),
+)];
 
 /// For the file an agent always has in its context: with it, ordinary work needs no skill to be loaded.
 const INSTRUCTIONS: &str = include_str!("../skills/instructions.md");
@@ -93,10 +102,17 @@ pub fn install(
     Ok((result, Meta::without_server()))
 }
 
-/// For all sessions of this user in Claude Code. Gives the directory, and whether something in it is new.
-pub fn install_hint() -> Result<(PathBuf, bool), Failure> {
-    let directory = user_skills(Client::Claude)?.join("scia-hint");
-    let files = put(&directory, &HINT, false)?;
+/// For all sessions of this user. Gives the directory, and whether something in it is new.
+pub fn install_hint(client: Client) -> Result<(PathBuf, bool), Failure> {
+    let skills = user_skills(client)?;
+    let (directory, files) = match client {
+        Client::Claude => (skills.join("scia-hint"), &CLAUDE_HINT[..]),
+        Client::Opencode => {
+            let plugins = skills.with_file_name("plugins");
+            (plugins.join("scia-hint"), &OPENCODE_HINT[..])
+        }
+    };
+    let files = put(&directory, files, false)?;
     let is_new = files.iter().any(|file| file["action"] == "written");
     Ok((directory, is_new))
 }
