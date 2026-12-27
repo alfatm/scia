@@ -34,6 +34,9 @@ pub struct Loaded {
     unknown: bool,
     /// One holds what may be a copy, or is loaded without its types.
     unsound: bool,
+    /// The files that were shown and whose projects lack the definition. They may still use it, through an interface or as
+    /// a global of a plain script, and the server does not say so.
+    pub outside: Vec<String>,
 }
 
 impl Loaded {
@@ -61,6 +64,7 @@ impl Loaded {
             projects: Vec::new(),
             unknown: false,
             unsound: false,
+            outside: Vec::new(),
         }
     }
 
@@ -83,8 +87,11 @@ impl Loaded {
         let untyped = project["languageServiceDisabled"] == true;
         let unsound = untyped || self.has_copy(session.root(), &files);
         self.unsound |= unsound;
-        let trusted = !unsound && files.contains(&self.definition);
-        if let Some(directory) = directory.filter(|_| trusted) {
+        let knows = files.contains(&self.definition);
+        if !knows {
+            self.outside.push(file.to_owned());
+        }
+        if let Some(directory) = directory.filter(|_| knows && !unsound) {
             self.projects.push((directory, files));
         }
     }

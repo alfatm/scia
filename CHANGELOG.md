@@ -12,10 +12,11 @@
 - **Far fewer false alarms about Svelte components and large TypeScript projects.** `refs` and `calls` sent the agent to
   every component and to all files over 100 that hold the name, although the server had read them. Now they do so only for
   those that it has not read, cannot parse or that are written without types. For the others `checked:` says in one line
-  which uses the server cannot know. In scripts that it has read, such uses are not told. `rename` still lists every line,
+  which uses the server cannot know. In scripts they are told of only where the next line applies. `rename` still lists every line,
   because it is written.
-- **`refs` on TypeScript says when nothing is left to search**: that the server has read every script and component in which git finds
-  the name, and which uses no server can know. In JSON `searched`.
+- **`refs` on TypeScript says when nothing is left to search**: that the server has read every script and component in which git
+  finds the name, which of them to look into because their project does not know the definition, and which uses no server
+  can know. In JSON `searched`.
 - **`Class/member` without a file is found faster in a project with components**: only files that name the class are read. In
   one project a question took 1 second instead of 15, and one that was refused because too many files held the name is answered.
 

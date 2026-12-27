@@ -139,8 +139,12 @@ impl Occurrence {
         }
         let files = everywhere.files();
         everywhere.others = uses.warn_of_others(session, self.name(), &files);
-        // Of the projects of files that were shown later nothing is known.
-        let whole = !more && everywhere.whole_page() && everywhere.answer.gap.is_none();
+        // Of the projects of files that were shown later nothing is known, and at a position there may be a use or an alias
+        // of what is defined elsewhere.
+        let whole = !more
+            && self.path.is_some()
+            && everywhere.whole_page()
+            && everywhere.answer.gap.is_none();
         everywhere.searched = uses.searched(session, self.name(), &files, whole);
         everywhere.unsearched = uses.unsearched(self.name(), &files);
         if let Some(message) = &everywhere.unsearched {

@@ -783,6 +783,36 @@ fn a_rename_does_not_trust_what_the_server_makes_of_a_component() {
     assert!(told.contains(&format!("{any}:3")), "{rename}");
 }
 
+/// That all was read is told only where no use can be missing in silence.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn files_of_a_project_without_the_definition_are_pointed_to() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let port = "packages/ui/src/port.ts";
+    let text = "export interface Port {\n  send(): void;\n}\nexport class Tcp implements Port {\n  send() {}\n}\n";
+    fixture.write(port, text);
+    let whole = |arguments: &[&str]| -> bool {
+        let answer = fixture.scia(arguments);
+        answer["result"]["searched"]["whole"] == true
+    };
+    assert!(whole(&["refs", "Tcp/send"]));
+    // A position may be that of a use, and the project of a use says nothing of the others.
+    assert!(!whole(&["refs", "--file", port, "--position", "5:3"]));
+    assert!(!whole(&["calls", "Tcp/send"]));
+
+    // It imports the interface alone, so its project knows nothing of the class.
+    fixture.write("packages/ui/src/port.ts", "import type { Port } from \"./types\";\nexport class Tcp implements Port {\n  send() {}\n}\n");
+    fixture.write(
+        "packages/ui/src/types.ts",
+        "export interface Port {\n  send(): void;\n}\n",
+    );
+    let outside = "packages/tool/run.ts";
+    fixture.write(outside, "import type { Port } from \"../ui/src/types\";\nexport const run = (port: Port) => port.send();\n");
+    let answer = fixture.scia(&["refs", "Tcp/send"]);
+    let outside_the_project = &answer["result"]["searched"]["outside"]["files"];
+    assert_eq!(*outside_the_project, json!([outside]), "{answer}");
+}
+
 /// The server takes the built declaration for another method.
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]

@@ -353,6 +353,8 @@ pub struct Uses {
     read: Vec<String>,
     /// It tells which files it reads, and nothing keeps it from knowing the uses in them.
     sound: bool,
+    /// Files that it has read in projects without the definition.
+    outside: Vec<String>,
     /// Files of the server that it was not shown.
     unshown: Vec<String>,
     /// Files that other servers answer for, or none.
@@ -375,6 +377,7 @@ pub fn show_uses(
         server: None,
         read: Vec::new(),
         sound: false,
+        outside: Vec::new(),
         unshown: Vec::new(),
         others: Vec::new(),
         elsewhere: Vec::new(),
@@ -462,6 +465,7 @@ pub fn show_uses(
     });
     uses.read = read;
     uses.sound = trust && !component && loaded.is_sound();
+    uses.outside = loaded.outside;
     uses.others = others;
     uses.server = Some((server, backend));
     Ok(uses)
@@ -536,17 +540,25 @@ impl Uses {
         whole: bool,
     ) -> Option<Value> {
         let (server, _) = self.server.as_ref()?;
-        let unlisted = |files: &[String], known| self.unlisted(session.root(), files, known);
-        let read = unlisted(&self.read, known);
+        let unlisted = |files: &[String]| self.unlisted(session.root(), files, known);
+        let read = unlisted(&self.read);
         // A component that the server does not understand may have more uses than those that it lists.
         let others = [&self.others[..], &self.elsewhere[..]].concat();
         let shown = self.unshown.iter().all(|file| known.contains(file));
         let whole = whole && shown && self.sound;
-        let whole = whole && unlisted(&others, &BTreeSet::new()).is_empty();
+        let others = self.unlisted(session.root(), &others, &BTreeSet::new());
+        let whole = whole && others.is_empty();
         let mut searched = json!({"name": name, "server": server, "whole": whole});
+        let first = |files: &[String]| {
+            let first = &files[..files.len().min(MAX_NAMED)];
+            json!({"total": files.len(), "files": first})
+        };
         if !read.is_empty() {
-            let first = &read[..read.len().min(MAX_NAMED)];
-            searched["components"] = json!({"total": read.len(), "files": first});
+            searched["components"] = first(&read);
+        }
+        let outside = unlisted(&self.outside);
+        if whole && !outside.is_empty() {
+            searched["outside"] = first(&outside);
         }
         (whole || !read.is_empty()).then_some(searched)
     }

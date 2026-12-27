@@ -1193,7 +1193,8 @@ fn count_line(result: &Value, listed: u64) -> String {
     };
     let here = count(&result["total"], listed);
     // What a server lists is what it knows of. That says nothing where it has read all.
-    let scope = if result["searched"]["whole"] == true {
+    let searched = &result["searched"];
+    let scope = if searched["whole"] == true && searched["outside"].is_null() {
         ""
     } else {
         " (LSP scope)"
@@ -1269,25 +1270,20 @@ fn searched(text: &mut String, searched: &Value) {
     let whole = searched["whole"] == true;
     if whole {
         told.push(format!(
-            "{server} has read every script and component in which git finds `{name}`, with tests, markup and scripts that no project includes."
+            "{server} has read every script and component of this workspace in which git finds `{name}`, with tests and markup."
         ));
     }
-    let components = &searched["components"];
-    if let Some(total) = components["total"].as_u64() {
-        let files = components["files"].as_array().into_iter().flatten();
-        let files: Vec<&str> = files.filter_map(Value::as_str).collect();
-        let more = total - files.len() as u64;
-        let more = if more > 0 {
-            format!(" and {more} more")
-        } else {
-            String::new()
-        };
-        let files = files.join(", ");
+    if let Some((_, files)) = some_of(&searched["outside"]) {
+        told.push(format!(
+            "But the projects of these do not know the definition, so look there with `rg -w {name}`: {files}."
+        ));
+    }
+    if let Some((total, files)) = some_of(&searched["components"]) {
         told.push(if whole {
-            format!("In {total} components it is no use of this symbol: {files}{more}.")
+            format!("It is no use of this symbol in the other components that hold it, {total} in all: {files}.")
         } else {
             format!(
-                "{server} has read the other components that hold `{name}` too, {files}{more}, and knows no use of this symbol there: do not count them."
+                "{server} has read the other components that hold `{name}` too, {files}, and knows no use of this symbol there: do not count them."
             )
         });
     }
@@ -1298,9 +1294,22 @@ fn searched(text: &mut String, searched: &Value) {
     line(
         text,
         &format!(
-            "checked: {told} No list of uses has those through `any` or a failed import, of a built copy, by the name in a string or as an event, or of another type of the same shape"
+            "checked: {told} No list of uses has those through `any` or a failed import, of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape"
         ),
     );
+}
+
+/// How many files there are, and the first of them.
+fn some_of(some: &Value) -> Option<(u64, String)> {
+    let total = some["total"].as_u64()?;
+    let files = some["files"].as_array().into_iter().flatten();
+    let files: Vec<&str> = files.filter_map(Value::as_str).collect();
+    let mut named = files.join(", ");
+    let more = total - files.len() as u64;
+    if more > 0 {
+        named.push_str(&format!(" and {more} more"));
+    }
+    Some((total, named))
 }
 
 /// How many uses each file has.
@@ -2117,7 +2126,7 @@ mod tests {
             ),
             ("calls", calls),
         ];
-        let read = "ts has read the other components that hold `view` too, A.svelte, B.svelte, C.svelte and 1 more,";
+        let read = "ts has read the other components that hold `view` too, A.svelte, B.svelte, C.svelte and 1 more, and";
         let shown = |command: &'static str, result: Value| {
             let mut success = success(result);
             success.command = command;
@@ -2134,12 +2143,20 @@ mod tests {
         let whole = shown("refs", result);
         let (head, told) = whole.split_once('\n').unwrap();
         assert_eq!(head, "0 references");
-        let start = "checked: ts has read every script and component in which git finds `view`";
+        let start = "checked: ts has read every script and component of this workspace in which git finds `view`";
         assert!(told.starts_with(start), "{whole}");
-        let components =
-            "In 4 components it is no use of this symbol: A.svelte, B.svelte, C.svelte and 1 more.";
+        let components = "It is no use of this symbol in the other components that hold it, 4 in all: A.svelte, B.svelte, C.svelte and 1 more.";
         assert!(told.contains(components), "{whole}");
         assert!(told.contains("through `any`"), "{whole}");
+
+        let mut some = searched(true);
+        some["outside"] = json!({"total": 1, "files": ["run.ts"]});
+        let some = shown("refs", json!({"total": 0, "items": [], "searched": some}));
+        assert!(some.starts_with("0 references (LSP scope)\n"), "{some}");
+        assert!(
+            some.contains("look there with `rg -w view`: run.ts."),
+            "{some}"
+        );
     }
 
     #[test]

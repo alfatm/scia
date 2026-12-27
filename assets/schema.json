@@ -417,23 +417,24 @@
       "required": ["total", "unknown", "namesakes"],
       "additionalProperties": false
     },
+    "someFiles": {
+      "type": "object",
+      "properties": {
+        "total": {"type": "integer", "minimum": 1},
+        "files": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "string"}, "description": "the first of them"}
+      },
+      "required": ["total", "files"],
+      "additionalProperties": false
+    },
     "searched": {
       "type": "object",
-      "description": "TypeScript: what the server has read. A use through `any` or a failed import, of a built copy, by the name in a string or as an event, or of another type of the same shape is in no list",
+      "description": "TypeScript: what the server has read. A use through `any` or a failed import, of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape is in no list",
       "properties": {
         "name": {"type": "string"},
         "server": {"type": "string"},
-        "whole": {"type": "boolean", "description": "every script and component in which git finds the name; always false for calls"},
-        "components": {
-          "type": "object",
-          "description": "Svelte: those that hold the name and in which the server knows no use",
-          "properties": {
-            "total": {"type": "integer", "minimum": 1},
-            "files": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "string"}, "description": "the first of them"}
-          },
-          "required": ["total", "files"],
-          "additionalProperties": false
-        }
+        "whole": {"type": "boolean", "description": "every script and component of the workspace in which git finds the name; always false for calls and at a position"},
+        "components": {"$ref": "#/$defs/someFiles", "description": "Svelte: those that hold the name and in which the server knows no use"},
+        "outside": {"$ref": "#/$defs/someFiles", "description": "with `whole`: those of projects that do not know the definition. A use there through an interface, a base class or a global is in no list"}
       },
       "required": ["name", "server", "whole"],
       "additionalProperties": false
