@@ -241,13 +241,13 @@ class Bench:
         row = {"model": given.model, "scenario": task, "arm": arm, "run": number, "ok": ok, "why": why,
             "end": end.get("subtype", "timeout"), "seconds": seconds, "load": round(load), "cost": end.get("total_cost_usd") or 0,
             "inputTokens": sum(usage.get(key) or 0 for key in read_from), "outputTokens": usage.get("output_tokens"),
-            "toolCalls": len(calls), "hints": log.read_text().count(HINT), "tools": tools, "sciaCalls": scia_calls(calls), "refusals": refusals(calls, results)}
-        self.clean(directory, wrapper, env)
+            "toolCalls": len(calls), "hints": sum(HINT in line for line in log.read_text().splitlines()), "tools": tools, "sciaCalls": scia_calls(calls), "refusals": refusals(calls, results)}
         with self.lock:
             self.spent += row["cost"]
             with open(given.out, "a") as out:
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
             print(name, "right" if ok else f"WRONG {why[:200]}", f"{seconds} s", f"${self.spent:.2f} so far", flush=True)
+        self.clean(directory, wrapper, env)
 
     def opencode(self, task, wrapper, workspace, state, env):
         """The command, for an OpenCode that finds nothing of the user's but the provider of the model."""
@@ -277,7 +277,8 @@ class Bench:
         for server in ("rust", "typescript", "svelte"):
             stop = [str(wrapper), "backend", "session", "stop", "--workspace", str(directory), "--server", server]
             subprocess.run(stop, env=env, capture_output=True)
-        shutil.rmtree(directory)
+        # What the server has started may still be writing.
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def main():

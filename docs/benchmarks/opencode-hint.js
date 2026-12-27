@@ -7,7 +7,7 @@ export default {
   id: "scia-hint",
   async setup(ctx) {
     await ctx.tool.hook("execute.after", (event) => {
-      const asksScia = event.tool === "execute" && String(event.input?.code).includes("tools.scia.")
+      const asksScia = event.tool === "execute" && /scia\W+(refs|inspect|calls|find|definition)\b/.test(event.input?.code)
       const tool = asksScia ? "mcp__scia__refs" : names[event.tool]
       if (!tool || event.status !== "completed") return
       const content = event.result.content ?? []

@@ -385,6 +385,27 @@ How fast scia is there, by `examples/measure.rs`, 20 samples of each warm comman
   switched off. For `World::spawn` those are 31 among 413 such lines, most of them examples in the documentation, so an agent will
   hardly read them all; `refs --all` gives them, and up to now only 20 were shown.
 
+### Several symbols at once, and the reminder after a text search
+
+Two questions as in the brief of a real piece of work, each with the calls of four methods of common names (`push`, `write`,
+`remove`), a word in the documentation and a text in the code, in [helix](https://github.com/helix-editor/helix), 108,000 lines of
+Rust. The answers come from the compiler. Qwen 4 through OpenCode, where a plugin stands for the hook of Claude Code.
+
+| Task | Right, 1.3.0 and now | Tool calls, mean | Input tokens, mean |
+|---|---|---|---|
+| calls of four methods of `Registers` (`m1`) | 5 of 5, 19 of 19 | 16.4, 12.8 | 217,000, 173,000 |
+| calls of four methods of `Compositor` and `Editor` (`m2`) | 5 of 5, 20 of 20 | 15.6, 11.6 | 102,000, 110,000 |
+
+- **It takes fewer calls. That it takes fewer tokens is not shown**: the runs of one version differ by more than the versions do.
+- **What the reminder brings is not measured.** This model used scia in 48 of the 49 runs anyway, and the reminder is for agents
+  that do not. It came before the first call of scia in only two runs, and in both the next calls were to scia.
+- **After a call of scia it only cost tokens**, so it is silent then: 6 such reminders in ten runs before that, none in
+  ten after.
+- **The names it gives are right.** Of 359 that it gave in helix `refs` refused 11, nearly all in code that is not compiled. Before
+  the names were checked so, it refused 64 of 349, and most of those were faults of `refs` itself.
+- **It costs the agent nothing to notice**: 1 ms in the median and 0.7 s at most in 1,628 real searches of agents, and it spoke
+  after 197 of them.
+
 ### Two tools at once instead of a search for them
 
 Claude Code shows the model only the names of the tools of a server, and the model has to look a tool up before it knows the
@@ -427,6 +448,7 @@ such as the 44% of the README, would be wrong in both.
 
 | What | Why |
 |---|---|
+| whether the reminder brings agents in Claude Code to scia | needs paid runs, or some days of ordinary work with it |
 | Opus without scia beside Opus with MCP | needs paid runs; the table of 2026-12-25 is of scia as a command |
 | other tools on the same tasks | needs paid runs |
 | times on an idle machine | the machine has not been idle |
@@ -436,6 +458,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-27 | 1.3.0, and up to `8ab0662`: several symbols and the reminder | two mixed tasks in helix through MCP, Qwen 4 35B in OpenCode, free | 49 in all | 1 to 46 | [mixed](benchmarks/2026-12-27-mixed.json) |
 | 2026-12-27 | `d269c8e` | `b1` in bevy through MCP, Opus 5.5, $0.66 | 5 | 9 to 17 | [bevy](benchmarks/2026-12-27-bevy.json), `claude-opus-5-5` |
 | 2026-12-27 | `7272075` and after: whose method a call calls | the four tasks in bevy through MCP, Qwen 4 35B in OpenCode, free | 35 | 10 to 184 | [bevy](benchmarks/2026-12-27-bevy.json), `whose` |
 | 2026-12-27 | up to `d2b5f73`: questions that are asked again | four tasks in bevy, without scia and through MCP, Qwen 4 35B in OpenCode, free; speed in bevy | 40, and 1 of the speed | 8 to 142; speed 9 to 74 | [bevy](benchmarks/2026-12-27-bevy.json) |
