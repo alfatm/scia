@@ -32,6 +32,11 @@ pub struct Loaded {
     projects: Vec<(String, BTreeSet<String>)>,
     /// The server does not tell.
     unknown: bool,
+    /// One holds what may be a copy, or is loaded without its types.
+    unsound: bool,
+    /// The files that were shown and whose projects lack the definition. They may still use it, through an interface or as
+    /// a global of a plain script, and the server does not say so.
+    pub outside: Vec<String>,
 }
 
 impl Loaded {
@@ -58,6 +63,8 @@ impl Loaded {
             sources,
             projects: Vec::new(),
             unknown: false,
+            unsound: false,
+            outside: Vec::new(),
         }
     }
 
@@ -72,16 +79,26 @@ impl Loaded {
         let project = answer.unwrap_or_default();
         let root = path(session, "");
         let inside = |name: &Value| Some(name.as_str()?.strip_prefix(&root)?.to_owned());
-        // One that is too large is loaded without its types.
-        let with_types = project["languageServiceDisabled"] != true;
-        let configuration = inside(&project["configFileName"]).filter(|_| with_types);
+        let configuration = inside(&project["configFileName"]);
         let names = project["fileNames"].as_array().into_iter().flatten();
         let files: BTreeSet<String> = names.filter_map(inside).collect();
         let directory = configuration.as_deref().and_then(directory_of);
-        let sound = files.contains(&self.definition) && !self.has_copy(session.root(), &files);
-        if let Some(directory) = directory.filter(|_| sound) {
+        // One that is too large is loaded without its types.
+        let untyped = project["languageServiceDisabled"] == true;
+        let unsound = untyped || self.has_copy(session.root(), &files);
+        self.unsound |= unsound;
+        let knows = files.contains(&self.definition);
+        if !knows {
+            self.outside.push(file.to_owned());
+        }
+        if let Some(directory) = directory.filter(|_| knows && !unsound) {
             self.projects.push((directory, files));
         }
+    }
+
+    /// Whether nothing is known that would keep the server from tying a use in a file that it has read to the definition.
+    pub fn is_sound(&self) -> bool {
+        !self.unknown && !self.unsound
     }
 
     /// Whether a declaration file, or a script that git does not know, defines the same, by its name and that of its class.

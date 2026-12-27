@@ -119,7 +119,7 @@ impl Occurrence {
             spots,
             unsearched: None,
             others: Vec::new(),
-            components: None,
+            searched: None,
         };
         let mut uses = match uses {
             Ok(uses) => uses,
@@ -139,7 +139,13 @@ impl Occurrence {
         }
         let files = everywhere.files();
         everywhere.others = uses.warn_of_others(session, self.name(), &files);
-        everywhere.components = uses.components_read(session, self.name(), &files);
+        // Of the projects of files that were shown later nothing is known, and at a position there may be a use or an alias
+        // of what is defined elsewhere.
+        let whole = !more
+            && self.path.is_some()
+            && everywhere.whole_page()
+            && everywhere.answer.gap.is_none();
+        everywhere.searched = uses.searched(session, self.name(), &files, whole);
         everywhere.unsearched = uses.unsearched(self.name(), &files);
         if let Some(message) = &everywhere.unsearched {
             session.warn(PROJECTS_NOT_SEARCHED, message.clone());
@@ -228,8 +234,8 @@ pub struct Everywhere {
     pub unsearched: Option<String>,
     /// Files that hold the name and that the server does not look into.
     pub others: Vec<String>,
-    /// The components that it has read and that hold the name too.
-    pub components: Option<Value>,
+    /// What it has read and knows no use in.
+    pub searched: Option<Value>,
 }
 
 impl Everywhere {
@@ -716,9 +722,8 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         mut spots,
         unsearched,
         others: _,
-        components,
+        searched,
     } = everywhere;
-    let components = components.filter(|_| first);
     let total = spots.len();
     let unknown = total == 0 && place.is_unknown(session)?;
     if unknown {
@@ -730,6 +735,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     }
     unresolved.warn(session, place.name());
     let known = !unknown && whole_page && unsearched.is_none() && answer.gap.is_none();
+    let searched = searched.filter(|_| first && !unknown);
     let known = known.then_some(total);
     if let Some(path) = &options.within {
         spots.retain(|spot| !spot.external && is_in(path, &spot.file));
@@ -761,7 +767,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         let mut result = json!({"total": known, "files": by_file(&spots)});
         add(&mut result, "in", within);
         add(&mut result, "elsewhere", elsewhere);
-        add(&mut result, "componentsRead", components);
+        add(&mut result, "searched", searched);
         let part = Part::new(result, Completeness::Unknown, &answer);
         return Ok(lacks(part, false));
     }
@@ -808,7 +814,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     let mut result = json!({"total": known, "items": items.items, "page": page});
     add(&mut result, "in", within);
     add(&mut result, "elsewhere", elsewhere);
-    add(&mut result, "componentsRead", components);
+    add(&mut result, "searched", searched);
     let mut part = Part::new(result, Completeness::Unknown, &answer);
     part.take_state(&items);
     if !grouped {

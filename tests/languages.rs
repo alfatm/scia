@@ -351,12 +351,15 @@ fn uses_are_found_in_projects_that_were_not_opened() {
         assert_eq!(warnings(&answer), ["other_languages"]);
         let told = answer["meta"]["warnings"][0]["message"].as_str().unwrap();
         assert!(told.contains(APP), "{told}");
+        assert_ne!(answer["result"]["searched"]["whole"], true, "{answer}");
     }
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     let app = [format!("{APP}:4"), format!("{APP}:6")];
     let all = [&scripts[..1], &app[..], &scripts[1..]].concat();
     assert_eq!(fixture.places(&create), all);
-    assert_eq!(warnings(&fixture.scia(&create)), [""; 0]);
+    let answer = fixture.scia(&create);
+    assert_eq!(warnings(&answer), [""; 0]);
+    assert_eq!(answer["result"]["searched"]["whole"], true, "{answer}");
 }
 
 #[test]
@@ -767,8 +770,9 @@ fn what_the_server_reads_is_not_warned_of() {
     let answer = fixture.scia(&create);
     // `create` stands in the component as text, which is said and asks for nothing.
     assert_eq!(warnings(&answer), [""; 0], "{answer}");
-    let read = &answer["result"]["componentsRead"];
-    assert_eq!(read["files"], json!([other]), "{answer}");
+    let searched = &answer["result"]["searched"];
+    assert_eq!(searched["components"]["files"], json!([other]), "{answer}");
+    assert_eq!(searched["whole"], true, "{answer}");
     let uses = [
         format!("{TEST}:2"),
         format!("{APP}:4"),
@@ -805,6 +809,7 @@ fn a_component_without_types_is_pointed_to() {
 
     let told = told_of_others(&uses);
     assert!(told.contains(untyped), "{uses}");
+    assert_ne!(uses["result"]["searched"]["whole"], true, "{uses}");
 }
 
 /// That the server reads a component does not mean that it knows the type of everything there, and a rename is written.
@@ -818,13 +823,13 @@ fn a_rename_does_not_trust_what_the_server_makes_of_a_component() {
 
     let uses = fixture.scia(&["refs", "UserService/create", "--file", SERVICE]);
     assert_eq!(
-        uses["result"]["componentsRead"]["files"],
+        uses["result"]["searched"]["components"]["files"],
         json!([any]),
         "{uses}"
     );
     let calls = fixture.scia(&["calls", "UserService/create", "--file", SERVICE]);
     assert_eq!(
-        calls["result"]["componentsRead"]["files"],
+        calls["result"]["searched"]["components"]["files"],
         json!([any]),
         "{calls}"
     );
@@ -835,6 +840,36 @@ fn a_rename_does_not_trust_what_the_server_makes_of_a_component() {
     assert!(id.ends_with("-unchecked"), "{rename}");
     let told = rename["meta"]["warnings"].to_string();
     assert!(told.contains(&format!("{any}:3")), "{rename}");
+}
+
+/// That all was read is told only where no use can be missing in silence.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn files_of_a_project_without_the_definition_are_pointed_to() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let port = "packages/ui/src/port.ts";
+    let text = "export interface Port {\n  send(): void;\n}\nexport class Tcp implements Port {\n  send() {}\n}\n";
+    fixture.write(port, text);
+    let whole = |arguments: &[&str]| -> bool {
+        let answer = fixture.scia(arguments);
+        answer["result"]["searched"]["whole"] == true
+    };
+    assert!(whole(&["refs", "Tcp/send"]));
+    // A position may be that of a use, and the project of a use says nothing of the others.
+    assert!(!whole(&["refs", "--file", port, "--position", "5:3"]));
+    assert!(!whole(&["calls", "Tcp/send"]));
+
+    // It imports the interface alone, so its project knows nothing of the class.
+    fixture.write("packages/ui/src/port.ts", "import type { Port } from \"./types\";\nexport class Tcp implements Port {\n  send() {}\n}\n");
+    fixture.write(
+        "packages/ui/src/types.ts",
+        "export interface Port {\n  send(): void;\n}\n",
+    );
+    let outside = "packages/tool/run.ts";
+    fixture.write(outside, "import type { Port } from \"../ui/src/types\";\nexport const run = (port: Port) => port.send();\n");
+    let answer = fixture.scia(&["refs", "Tcp/send"]);
+    let outside_the_project = &answer["result"]["searched"]["outside"]["files"];
+    assert_eq!(*outside_the_project, json!([outside]), "{answer}");
 }
 
 /// The server takes the built declaration for another method.
@@ -851,6 +886,12 @@ fn uses_of_a_built_copy_are_pointed_to() {
     let modules = fixture.path("mono/packages/ui/node_modules/@m");
     std::fs::create_dir(&modules).unwrap();
     std::os::unix::fs::symlink(fixture.path("mono/packages/api"), modules.join("api")).unwrap();
+    let script = "import { UserService } from \"@m/api\";\nnew UserService().create(\"b\");\n";
+    fixture.write("packages/ui/src/built.ts", script);
+    let refs = ["refs", "UserService/create", "--file", SERVICE];
+    let uses = fixture.scia(&refs);
+    assert_ne!(uses["result"]["searched"]["whole"], true, "{uses}");
+
     let built = "packages/ui/src/Built.svelte";
     let text = "<script lang=\"ts\">\n  import { UserService } from \"@m/api\";\n  new UserService().create(\"b\");\n</script>\n";
     fixture.write(built, text);
