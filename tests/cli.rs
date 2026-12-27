@@ -3785,7 +3785,7 @@ fn several_symbols_are_answered_as_each_alone() {
         let of: Vec<&Value> = groups.iter().map(|group| &group["symbol"]).collect();
         assert_eq!(of, names);
     }
-    for command in ["read", "calls"] {
+    for command in ["read", "calls", "definition", "hover"] {
         let refused = fixture.scia(&[command, "UserService|OrderService"]);
         let refused = refused.refused(2, "invalid_arguments");
         let message = refused["message"].as_str().unwrap();
@@ -3871,6 +3871,10 @@ fn an_agent_is_told_of_refs_after_a_text_search_and_not_for_ever() {
     assert_eq!(hint(Some("a1"), "", ""), Value::Null);
     asked_with.set("Bash");
     assert_eq!(hint(Some("a1"), search.0, search.1), Value::Null);
+    assert_eq!(hint(Some("a2"), "ls; scia refs create", ""), Value::Null);
+    assert_eq!(hint(Some("a2"), search.0, search.1), Value::Null);
+    assert_eq!(hint(Some("a3"), "ls scia", ""), Value::Null);
+    assert_ne!(hint(Some("a3"), search.0, search.1), Value::Null);
 }
 
 #[test]

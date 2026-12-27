@@ -168,7 +168,7 @@ pub fn run() -> Option<Value> {
         return None;
     }
     let asked = input["tool_name"].as_str().unwrap_or_default();
-    if asked.starts_with("mcp__scia__") {
+    if asked.starts_with("mcp__scia__") || runs_scia(&input) {
         // Who asks scia needs no reminder. Without the file it only gets one.
         let _ = OpenOptions::new().write(true).create_new(true).open(last);
         return None;
@@ -188,6 +188,13 @@ pub fn run() -> Option<Value> {
     Some(
         json!({"hookSpecificOutput": {"hookEventName": input["hook_event_name"], "additionalContext": said}}),
     )
+}
+
+/// Whether the command of a shell asks scia.
+fn runs_scia(input: &Value) -> bool {
+    let command = input["tool_input"]["command"].as_str().unwrap_or_default();
+    let mut commands = simple_commands(command).into_iter();
+    commands.any(|(words, _)| words.first().is_some_and(|program| program == "scia"))
 }
 
 fn directory_of(input: &Value) -> PathBuf {
@@ -872,7 +879,8 @@ fn type_of(line: &str) -> Option<&str> {
     };
     let named = named.trim_start();
     let end = named.find(|character| !is_of_name(character) && character != ':');
-    let name = last(&named[..end.unwrap_or(named.len())]);
+    // Of `trait Item: Sync` without the colon.
+    let name = last(named[..end.unwrap_or(named.len())].trim_end_matches(':'));
     starts_upper(name).then_some(name)
 }
 
@@ -1044,6 +1052,9 @@ impl HeadMove {
     fn wide_px(&self) {}
 }
 fn twice_here() {}
+trait Shown: Sync {
+    fn shown(&self) {}
+}
 fn other() {
     fn twice_here() {}
 }
@@ -1076,6 +1087,7 @@ fn other() {
                 "Exit::Wrong, Exit::Input(1)",
                 "Exit::Wrong|Exit::Input",
             ),
+            ("Shown::shown", "Shown::shown(one)", "Shown::shown"),
             (
                 r"TreeView::(new|from)",
                 "TreeView::new(TreeView::from(1))",

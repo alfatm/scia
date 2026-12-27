@@ -774,6 +774,21 @@ fn refused_symbols(command: &Command) -> Option<String> {
         | Command::Calls {
             target: PlaceArgs { symbol: target, .. },
             ..
+        }
+        | Command::Definition {
+            target: PlaceArgs { symbol: target, .. },
+        }
+        | Command::Declaration {
+            target: PlaceArgs { symbol: target, .. },
+        }
+        | Command::TypeDefinition {
+            target: PlaceArgs { symbol: target, .. },
+        }
+        | Command::Implementations {
+            target: PlaceArgs { symbol: target, .. },
+        }
+        | Command::Hover {
+            target: PlaceArgs { symbol: target, .. },
         } => {
             let name = command.name();
             let several = target.symbol.as_deref().and_then(names_in);
