@@ -55,7 +55,7 @@ mcp-language-server 1,6, cclsp 0,7, agent-lsp 0,2 тыс.; CodeScout 28, Leta 13
 |---|---|---|
 | [oh-my-pi](https://github.com/can1357/oh-my-pi) | агент с 55 встроенными описаниями языковых серверов | ближе всех по устройству: перенос файла через сервер; сверка ответа с текстом, но только числом и пятью примерами |
 | [GitNexus](https://github.com/abhigyanpatwari/GitNexus) | граф по tree-sitter, MCP и CLI; лицензия некоммерческая | `rename` применяет ровно показанную правку; изменения относительно git по символам |
-| [codegraph](https://github.com/colbymchenry/codegraph), [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | индексы по tree-sitter, самые популярные | код за выключенным `cfg` они видят наравне с остальным, но связи имён угадывают |
+| [codegraph](https://github.com/colbymchenry/codegraph), [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | индексы по tree-sitter, самые популярные | код за выключенным `cfg` они видят наравне с остальным, но связи имён угадывают; codebase-memory-mcp для 12 языков выводит типы сам |
 
 ## 2. Что не сделано и стоит делать
 
