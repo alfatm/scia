@@ -16,7 +16,6 @@
 - `scia setup` tells when the sources of the Rust standard library could not be installed (`rust_src_not_installed`), and
   keeps every earlier configuration, not only the last.
 - TypeScript and Svelte need Node 22.22.2 or newer; it said 22.
-
 - **Long answers come in pages.** `refs`, `calls` and `outline` give 100 lines, or up to 150 when that is all; `refs` and
   `calls` gave 50 before, and `outline` everything. The first line says `NOT COMPLETE` and names the `--offset` of the next
   page, for `find` and a long `read` too. A page of a list that has changed is refused (`list_changed`). In JSON `page`
