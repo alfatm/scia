@@ -116,7 +116,7 @@ impl Occurrence {
         call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
     ) -> Result<Everywhere, Failure> {
         let uses = projects::show_uses(session, &self.file, self.name(), trust);
-        let answer = self.ask(session, &call)?;
+        let answer = session.patiently(|session| self.ask(session, &call))?;
         let spots = spots(session, &answer.result.result)?;
         let mut everywhere = Everywhere {
             answer,
@@ -140,7 +140,7 @@ impl Occurrence {
         }
         let more = uses.show_more(session, &everywhere.files());
         if more {
-            let mut answer = self.ask(session, &call)?;
+            let mut answer = session.patiently(|session| self.ask(session, &call))?;
             // The server has closed files to open those, and forgets the uses in a closed one of no project.
             keep_places_of(&everywhere.answer.result, &mut answer.result);
             everywhere.spots = self::spots(session, &answer.result.result)?;
@@ -781,7 +781,10 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     // The first page has told it, and nothing has changed since.
     let first = options.page.is_first();
     let unresolved = first.then(|| place.unresolved(session, &everywhere));
-    let unresolved = unresolved.transpose()?.unwrap_or_default();
+    let mut unresolved = unresolved.transpose()?.unwrap_or_default();
+    if let Some(path) = &options.within {
+        unresolved.keep_within(path);
+    }
     let whole_page = everywhere.whole_page();
     let Everywhere {
         answer,
@@ -801,7 +804,8 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         );
         session.warn("definition_unknown", message);
     }
-    unresolved.warn(session, place.name());
+    let all = options.page.limit == usize::MAX;
+    unresolved.warn_with(session, place.name(), all);
     let known = !unknown && whole_page && unsearched.is_none() && answer.gap.is_none();
     let searched = searched.filter(|_| first && !unknown);
     let known = known.then_some(total);

@@ -99,7 +99,7 @@ impl Calls {
             if part.truncated.is_some() {
                 break;
             }
-            let answer = self.ask(session, &node);
+            let answer = session.patiently(|session| self.ask(session, &node));
             let answer = match answer {
                 // What was found before is worth having.
                 Err(failure) if failure.code == "timeout" && questions > 0 => {

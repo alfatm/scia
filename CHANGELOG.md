@@ -12,6 +12,12 @@
 - **Claude Code has `refs` and `inspect` at once**, without a search for tools first. The others are found by that search as
   before. It costs about 1,000 tokens in each request; `"alwaysLoad": false` in the entry of the server turns it off.
 
+- **The first question about a common name in a large project gets its answer**, when `--timeout` leaves the time. `refs`, `calls`
+  and `inspect` gave up after 30 seconds whatever `--timeout` said, and said not to try again. Now they ask again by themselves,
+  for example with `--timeout 5m`, and a refusal says that the same call may be repeated.
+- **Lines that the language server knows nothing about are told in a useful order**: code first, examples in doc comments last.
+  `refs --all` shows all of them and not only 20, and `refs --in PATH` those below the path, with the number of the others.
+
 ## 1.2.1
 
 - **A symbol may be written as the language writes it**: `Type::method` and `Type.method` are the same as `Type/method`. Agents

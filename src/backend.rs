@@ -26,6 +26,9 @@ const PARTLY_LOADED_CHARACTERS: usize = 200;
 /// Kept back from the time limit when waiting for the index, for the answer itself.
 const RESERVE: Duration = Duration::from_secs(1);
 
+const TOO_SLOW: &str = "the language server did not answer in the time that the backend gives it for one question. Make the same call again: what the server has worked out by now it often keeps";
+const WITH_MORE_TIME: &str = "With `--timeout 5m` scia asks again by itself";
+
 pub struct Session {
     backend: lspctl::Backend,
     /// Canonical.
@@ -582,6 +585,30 @@ impl Session {
         Instant::now() + RESERVE < self.deadline
     }
 
+    /// The answer to a question that may take long in a large project, as the first one about a common name does. When
+    /// the backend waits no longer, it is asked again: rust-analyzer keeps what it has worked out. Not when there is less
+    /// time left than the last try took, because a command that ends in the middle of a question loses all it has.
+    pub fn patiently(
+        &mut self,
+        ask: impl Fn(&mut Self) -> Result<Answer, Failure>,
+    ) -> Result<Answer, Failure> {
+        let mut began = Instant::now();
+        let mut answer = ask(self);
+        while is_slow(&answer) && self.time_left() > began.elapsed() {
+            began = Instant::now();
+            answer = ask(self);
+        }
+        let slow = is_slow(&answer);
+        answer.map_err(|failure| {
+            let message = if slow {
+                format!("{}. {WITH_MORE_TIME}", failure.message)
+            } else {
+                failure.message
+            };
+            Failure { message, ..failure }
+        })
+    }
+
     /// The time for work before the answer.
     pub fn time_left(&self) -> Duration {
         let left = self.deadline.saturating_duration_since(Instant::now());
@@ -682,10 +709,20 @@ impl Session {
         }
         let answer = answer.map_err(|failure| {
             let lost = failure.code == "transport_failed";
+            let slow = failure.code == "request_timeout";
             let failure = Failure::from(failure);
             // The backend cannot know that the lost request only read.
-            let retry = if lost { "safe" } else { failure.retry };
-            Failure { retry, ..failure }
+            let retry = if lost || slow { "safe" } else { failure.retry };
+            let message = if slow {
+                TOO_SLOW.to_owned()
+            } else {
+                failure.message
+            };
+            Failure {
+                retry,
+                message,
+                ..failure
+            }
         })?;
         self.server = Some(answer.evidence.server.clone());
         self.generation = Some(answer.evidence.owner_generation.clone());
@@ -795,6 +832,12 @@ fn source_changed(message: String) -> Failure {
         retry: "safe",
         ..Failure::new("source_changed", Exit::Conflict, message)
     }
+}
+
+/// Whether the server had no answer in the time of one question, see `call`.
+fn is_slow(answer: &Result<Answer, Failure>) -> bool {
+    let slow = |failure: &Failure| failure.code == "timeout" && failure.retry == "safe";
+    answer.as_ref().is_err_and(slow)
 }
 
 fn is_transient<T>(answer: &Result<T, lspctl::Failure>) -> bool {

@@ -742,6 +742,57 @@ fn a_place_without_an_answer_leaves_the_others_theirs() {
     assert!(cut.starts_with("2 more places"), "{cut}");
 }
 
+/// In a large project there are hundreds of them, and most are in the examples of the documentation.
+#[test]
+fn unresolved_lines_of_code_come_first_and_can_all_be_had() {
+    let text = "fn target() {}\n";
+    let examples = format!(
+        "/// ```\n{}/// ```\nfn example() {{}}\n",
+        "/// target();\n".repeat(3)
+    );
+    let calls = format!("fn caller() {{\n{}}}\n", "    target();\n".repeat(21));
+    let mut fake = Fake::new(&[
+        (LIB, text),
+        ("src/a.rs", &examples),
+        ("src/z/calls.rs", &calls),
+    ]);
+    fake.capabilities["definitionProvider"] = json!(true);
+    let target = symbol(text, "target", FUNCTION, text.trim_end(), json!([]));
+    fake.answers(&json!({
+        fake.symbols_of(LIB): {"result": [target]},
+        REFERENCES: {"result": [{"uri": fake.uri(LIB), "range": range(text, "target")}]},
+        "textDocument/definition": {"result": []},
+    }));
+    let told = |more: &[&str]| -> Vec<String> {
+        let refs = [&["refs", "target", "--file", LIB], more].concat();
+        let refs = fake.scia(&refs).ok();
+        let mut warnings = refs["meta"]["warnings"].as_array().unwrap().iter();
+        let told = warnings.find(|one| one["code"] == "unresolved_uses");
+        let told = told.unwrap_or_else(|| panic!("{refs}"))["message"].as_str();
+        told.unwrap().lines().map(str::to_owned).collect()
+    };
+    let code = (2..23).map(|line| format!("src/z/calls.rs:{line}  target();"));
+    let documentation = (2..5).map(|line| format!("src/a.rs:{line}  /// target();"));
+    let every: Vec<String> = code.chain(documentation).collect();
+
+    let first = told(&[]);
+    assert!(first[0].starts_with("24 lines hold"), "{first:?}");
+    assert_eq!(first[1..21], every[..20]);
+    let more = "and 4 more, 3 of them in doc comments: `refs --all` lists them all, `refs --in PATH` those of one file or directory";
+    assert_eq!(first[21..], [more]);
+
+    assert_eq!(told(&["--all"])[1..], every);
+
+    let below = told(&["--in", "src/a.rs"]);
+    assert!(below[0].starts_with("3 lines hold"), "{below:?}");
+    assert_eq!(below[1..4], every[21..]);
+    let outside = "and 21 outside of the path: `refs` without `--in` shows them";
+    assert_eq!(below[4..], [outside]);
+
+    let nothing_there = told(&["--in", LIB, "--count"]);
+    assert!(nothing_there[0].starts_with("24 lines outside of the path hold `target`"));
+}
+
 /// `target` in one file, and `count` uses of it in the one function of another file.
 fn used(count: usize) -> Fake {
     let text = "fn target() {}\n";
@@ -921,7 +972,8 @@ fn each_part_of_inspect_fails_alone() {
     let inspect = |fake: &Fake, answers: &Value| {
         fake.asked();
         fake.answers(answers);
-        let answer = fake.scia(&INSPECT).ok();
+        let answer = fake.scia(&[&INSPECT[..], &["--timeout", "8s"]].concat());
+        let answer = answer.ok();
         let statuses = statuses(&answer);
         let good = statuses.iter().all(|(status, _)| status == "ok");
         assert_eq!(
@@ -942,6 +994,9 @@ fn each_part_of_inspect_fails_alone() {
             (1, 1),
             "{requests:?}"
         );
+        // Only a question that is late is asked again.
+        let is_late = answers[REFERENCES]["silent"] == "until_cancelled";
+        assert_eq!(count(REFERENCES) > 1, is_late, "{requests:?}");
         statuses
     };
     let whole = inspectable(&fake);
@@ -994,6 +1049,64 @@ fn each_part_of_inspect_fails_alone() {
     fake.capabilities["diagnosticProvider"] = Value::Null;
     let unknown = not("partial", "diagnostics_unknown");
     assert_eq!(inspect(&fake, &whole), [ok(), ok(), unknown]);
+}
+
+/// The first question about a common name in a large project takes a server longer than the backend waits.
+#[test]
+fn uses_that_are_not_ready_are_asked_for_again() {
+    let fake = Fake::new(&[(LIB, ITSELF)]);
+    fake.configure("1s");
+    let mut answers = inspectable(&fake);
+    late_once(&fake, &answers, REFERENCES);
+    let answer = fake.scia(&["refs", "itself"]).ok();
+    assert_eq!(answer["result"]["total"], 1, "{answer}");
+
+    answers[REFERENCES] = json!({"silent": "until_cancelled"});
+    fake.answers(&answers);
+    let refused = fake.scia(&["refs", "itself", "--timeout", "3s"]);
+    let refused = refused.refused(4, "timeout");
+    assert_eq!(refused["retry"], "safe");
+    assert!(refused["message"].as_str().unwrap().contains("--timeout"));
+
+    let (fake, answers) = hierarchy(&["target", "alpha"], &[("alpha", "target")]);
+    fake.configure("1s");
+    late_once(&fake, &answers, &format!("{INCOMING} target"));
+    let calls = fake.scia(&["calls", "target", "--file", LIB]).ok();
+    assert_eq!(levels(&calls), ["1 alpha"]);
+}
+
+/// Has the server leave the first question of this kind without an answer, and answer all that come after it.
+fn late_once(fake: &Fake, answers: &Value, question: &str) {
+    let then = json!({"capabilities": fake.capabilities, "answers": answers}).to_string();
+    let write = json!({"file": fake.path("script.json"), "text": then});
+    let mut first = answers.clone();
+    first[question] = json!({"silent": "until_cancelled", "write": write});
+    fake.answers(&first);
+}
+
+/// Another try would last until the command is ended from outside, and with it the parts that are there.
+#[test]
+fn a_slow_question_is_not_repeated_without_the_time_for_it() {
+    let fake = Fake::new(&[(LIB, ITSELF)]);
+    fake.configure("6s");
+    let mut answers = inspectable(&fake);
+    answers[REFERENCES] = json!({"silent": "until_cancelled"});
+    fake.answers(&answers);
+    let inspect = fake.scia(&[&INSPECT[..], &["--timeout", "9s"]].concat());
+    let of_references = fake.asked().into_iter();
+    let of_references = of_references.filter(|(method, _)| method == REFERENCES);
+    assert_eq!(of_references.count(), 1);
+    let statuses = statuses(&inspect.ok());
+    let ok = || ("ok".to_owned(), String::new());
+    let late = ("unavailable".to_owned(), "timeout".to_owned());
+    assert_eq!(statuses, [ok(), late, ok()]);
+
+    // The command is ended before the backend gives the question up.
+    let refused = fake.scia(&["refs", "itself", "--timeout", "1s"]);
+    let refused = refused.refused(4, "timeout");
+    assert_eq!(refused["retry"], "safe");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("same call again"), "{message}");
 }
 
 /// The answer to `apply --diagnostics` of a new text for `ITSELF`, which is written whatever the diagnostics do.
@@ -1826,6 +1939,8 @@ fn callers_that_were_found_before_the_time_was_over_are_given() {
         "target",
         "--file",
         LIB,
+        "--timeout",
+        "4s",
         "--depth",
         "2",
         "--max-output-bytes",
@@ -1836,7 +1951,7 @@ fn callers_that_were_found_before_the_time_was_over_are_given() {
     assert!(shown < 30, "{first}");
     let next = first["result"]["page"]["next"].as_str().unwrap();
     let second = fake
-        .scia(&[&command[..6], &["--offset", next]].concat())
+        .scia(&[&command[..8], &["--offset", next]].concat())
         .ok();
     assert_eq!(levels(&second).len(), 30 - shown);
     assert_eq!(second["meta"]["truncationReason"], "time_limit");
@@ -1937,7 +2052,7 @@ fn a_question_that_takes_too_long_costs_only_what_is_behind_it() {
     fake.configure("1s");
     answers[format!("{INCOMING} alpha")] = json!({"silent": "until_cancelled"});
     fake.answers(&answers);
-    let command = ["calls", "target", "--file", LIB];
+    let command = ["calls", "target", "--file", LIB, "--timeout", "3s"];
     let answer = fake.scia(&[&command[..], &["--depth", "2"]].concat()).ok();
     assert_eq!(levels(&answer), ["1 alpha"]);
     assert_eq!(answer["meta"]["truncationReason"], "time_limit");

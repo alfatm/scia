@@ -1074,8 +1074,13 @@ fn uses_through_a_value_without_a_type_are_told() {
         let shown = told(&uses, "unresolved_uses");
         assert_eq!(shown[..20], expected[..20], "{uses}");
         assert_eq!(shown.len(), 21, "{uses}");
-        let more = format!("and {} more: `rg -w create`", expected.len() - 20);
+        let more = format!(
+            "and {} more: `refs --all` lists them all, `refs --in PATH` those of one file or directory",
+            expected.len() - 20
+        );
         assert_eq!(shown[20], more);
+        let all = ["refs", "UserService/create", "--file", SERVICE, "--all"];
+        assert_eq!(told(&fixture.scia(&all), "unresolved_uses"), expected);
 
         let rename = ["rename", "UserService/create", "make", "--file", SERVICE];
         let rename = fixture.scia(&rename);

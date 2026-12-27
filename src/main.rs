@@ -118,7 +118,7 @@ fn watched(cli: Cli) -> Report {
             ..Failure::new(
                 "timeout",
                 Exit::Unavailable,
-                "the backend did not answer in time",
+                "the backend did not answer in time. Make the same call again, with a longer `--timeout` if that is refused too: what the server has worked out by now it often keeps",
             )
         },
         Err(RecvTimeoutError::Disconnected) => Failure::new(

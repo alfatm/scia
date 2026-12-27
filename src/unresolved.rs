@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::backend::Session;
 use crate::navigation::{Spot, spots};
 use crate::output::Failure;
+use crate::pages::is_in;
 use crate::resolve::Namesake;
 use crate::rust_text::{Candidate, Used, candidates};
 use crate::untyped::Untyped;
@@ -23,6 +24,8 @@ const SHOWN_NAMESAKES: usize = 5;
 #[derive(Default)]
 pub struct Unresolved {
     pub lines: Vec<Line>,
+    /// How many more there are outside of the path that was asked for.
+    outside: usize,
     /// Why there may be more.
     pub cut: Option<String>,
     /// How many places of plain code were left out.
@@ -186,8 +189,7 @@ impl Unresolved {
             .take(SHOWN_NAMESAKES)
             .map(namesake)
             .collect();
-        let mut elsewhere =
-            json!({"total": self.others, "unknown": self.lines.len(), "namesakes": shown});
+        let mut elsewhere = json!({"total": self.others, "unknown": self.lines.len() + self.outside, "namesakes": shown});
         if self.namesakes.len() > SHOWN_NAMESAKES {
             elsewhere["namesakesTruncated"] = json!(true);
         }
@@ -200,21 +202,60 @@ impl Unresolved {
     }
 
     pub fn warn(&self, session: &mut Session, name: &str) {
-        if !self.lines.is_empty() {
-            let mut message = format!(
-                "{} lines hold `{name}` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:",
-                self.lines.len()
-            );
-            for line in self.lines.iter().take(SHOWN) {
-                message.push_str(&format!("\n{}:{}  {}", line.file, line.number, line.text));
-            }
-            let more = self.lines.len().saturating_sub(SHOWN);
-            if more > 0 {
-                message.push_str(&format!("\nand {more} more: `rg -w {name}`"));
-            }
+        self.warn_with(session, name, false);
+    }
+
+    /// Leaves the other lines to their count.
+    pub fn keep_within(&mut self, path: &str) {
+        let all = self.lines.len();
+        self.lines.retain(|line| is_in(path, &line.file));
+        self.outside = all - self.lines.len();
+    }
+
+    /// With all of the lines, or the first; those in the examples of the documentation come last.
+    pub fn warn_with(&self, session: &mut Session, name: &str, all: bool) {
+        let count = self.lines.len();
+        if count + self.outside > 0 {
+            let message = self.message(name, if all { count } else { SHOWN });
             session.warn("unresolved_uses", message);
         }
         self.warn_of_unasked(session);
+    }
+
+    fn message(&self, name: &str, shown: usize) -> String {
+        const REASON: &str = "and are in no list of uses, because the server does not know what it is there or has left them out";
+        if self.lines.is_empty() {
+            return format!(
+                "{} lines outside of the path hold `{name}` {REASON}: `refs` without `--in` shows them",
+                self.outside
+            );
+        }
+        let (code, examples): (Vec<&Line>, Vec<&Line>) = self
+            .lines
+            .iter()
+            .partition(|line| !line.text.starts_with("//"));
+        let count = self.lines.len();
+        let mut message = format!("{count} lines hold `{name}` {REASON}; look at each:");
+        for line in code.iter().chain(&examples).take(shown) {
+            message.push_str(&format!("\n{}:{}  {}", line.file, line.number, line.text));
+        }
+        let more = count.saturating_sub(shown);
+        if more > 0 {
+            let of_examples = match more.min(examples.len()) {
+                0 => String::new(),
+                examples => format!(", {examples} of them in doc comments"),
+            };
+            message.push_str(&format!(
+                "\nand {more} more{of_examples}: `refs --all` lists them all, `refs --in PATH` those of one file or directory"
+            ));
+        }
+        if self.outside > 0 {
+            message.push_str(&format!(
+                "\nand {} outside of the path: `refs` without `--in` shows them",
+                self.outside
+            ));
+        }
+        message
     }
 
     /// Tells of the places that the server was not asked about.
