@@ -493,7 +493,7 @@ Default refs — locations; context/snippets/enclosing grouping по запро�
 
 ### 12.3. Limits и lifecycle
 
-Начальные бюджеты: compact 16 KiB, JSON 1 MiB, max 20 grouped files, warm timeout 30 с (настраиваемые, подтверждаются baseline). Ограничивать также upstream payload/IPC, чтение файлов и result items; при переполнении structured error или честная truncation. `--timings`: backend calls, queue/time, output bytes, file count; без telemetry.
+Начальные бюджеты: compact 16 KiB, JSON 1 MiB, max 20 grouped files, timeout всей команды 110 с (было 30: в проекте на 590 тыс. строк первый ответ идёт около 40; настраиваемые, подтверждаются baseline). Ограничивать также upstream payload/IPC, чтение файлов и result items; при переполнении structured error или честная truncation. `--timings`: backend calls, queue/time, output bytes, file count; без telemetry.
 
 Один Owner по workspace/server/effective config, serial requests; параллельность только независимых Owners, существующие lifecycle/idle policies. Проверить 1/4/8 agents и разные worktrees; не запускать LSP заранее, не создавать собственный пул/daemon. При реальном узком месте — минимальный fork patch с измерениями.
 

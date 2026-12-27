@@ -278,7 +278,7 @@ fn parameters(command: &str, argument: &clap::Arg) -> Vec<Parameter> {
     // Short, because so many tools repeat them.
     let help = match id {
         "server" => "Language server to ask, by its configured name".to_owned(),
-        "timeout" => "Such as 2m".to_owned(),
+        "timeout" => "As 5m".to_owned(),
         "max_output_bytes" => {
             format!("[default: {}]", default_bytes(Format::Compact, command))
         }

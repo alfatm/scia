@@ -47,8 +47,8 @@ pub struct GlobalOptions {
     /// Language server to ask, by its name in the backend's configuration
     #[arg(long, global = true, value_name = "NAME")]
     pub server: Option<String>,
-    /// Time limit of the whole command, except of `apply` and `setup`: 500ms, 30s, 2m
-    #[arg(long, global = true, value_name = "DURATION", default_value = "30s", value_parser = parse_duration)]
+    /// Time limit of the whole command, except of `apply` and `setup`: 500ms, 30s, 5m
+    #[arg(long, global = true, value_name = "DURATION", default_value = "110s", value_parser = parse_duration)]
     pub timeout: Duration,
     /// One JSON object, or lines for reading, which `setup` and `gain` give unless told otherwise
     #[arg(long, global = true, value_enum, default_value = "json")]
@@ -305,7 +305,7 @@ pub enum Command {
         #[command(flatten)]
         page: PageArgs,
     },
-    /// Show where a symbol is defined
+    /// Show where a symbol is defined, or, with the file and position of a call, whose method it calls
     #[command(group = one_place())]
     Definition {
         #[command(flatten)]
