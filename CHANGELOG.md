@@ -5,10 +5,11 @@
 **Run `scia setup` again after the update**: the first two changes are in the configuration that it writes.
 
 - **A TypeScript project is read with its own TypeScript**, and with that of scia only when it has none. Before, 6.0.3 was
-  used everywhere, and told of errors that the project's build does not have, such as `Cannot find name 'process'`.
+  used everywhere, and told of errors that the project's build does not have, such as `Cannot find name 'process'`. The
+  `typescript` in the `node_modules` of a project is code that runs, as its `build.rs` and `svelte.config.js` did before.
 - **`.jsx` files are served.** Before, `find` did not know what they define, and a `rename` that touched one was refused.
 - `find` names the files that may define the name and that no language server is configured for, such as `.vue`, instead of
-  answering only `no symbols`. A `symbol_not_found` names them too.
+  answering only `no symbols`. A `symbol_not_found` names them too. Not with Rust alone configured, where no text is searched.
 - **`scia setup` loses nothing that worked.** Without npm in `PATH`, or when npm could not get newer servers, it took those of
   TypeScript and Svelte out of the configuration, and the second case deleted them. Now they stay, and the answer says
   `server_not_updated`.

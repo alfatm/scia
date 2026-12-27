@@ -153,6 +153,7 @@ pub fn servers_for(session: &mut Session, name: &str, exact: bool) -> Result<Ser
     let mut unserved = by_server.remove(&None).unwrap_or_default();
     unserved.retain(|file| {
         only.is_none()
+            && !name.is_empty()
             && std::fs::read(session.root().join(file))
                 .is_ok_and(|text| may_define(&String::from_utf8_lossy(&text), name, exact))
     });

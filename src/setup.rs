@@ -159,41 +159,34 @@ fn connected(client: Client) -> Option<Value> {
 /// Each server with its program, installed if need be. `before` are those of the configuration that is replaced: one that
 /// works is not lost because its installer is not there now. `lacking` gets what could not be had, and why.
 fn find(before: &[Server], lacking: &mut Vec<Problem>) -> Vec<(&'static Language, String)> {
-    let kept = |language: &Language| {
-        let mut working = before.iter().filter(|server| server.refusal.is_none());
-        let server = working.find(|server| server.name == language.name)?;
-        server.executable.as_ref()?.to_str().map(str::to_owned)
-    };
-    let rust = from_rustup(lacking)
-        .or_else(|| program(RUST.program))
-        .or_else(|| kept(&RUST));
+    let rust = from_rustup(lacking).or_else(|| program(RUST.program));
     let own = own_directory();
     let not_installed = own
         .as_ref()
         .map_or_else(|why| Some((*why).to_owned()), |own| from_npm(own).err());
-    // Before those in PATH: together they are the versions that were tested, with the plugin for Svelte. An earlier set is
-    // that too.
-    let on_node = |language: &Language| {
-        let own = own.as_ref().ok().filter(|_| not_installed.is_none());
-        own.and_then(|own| {
-            real(&program_in(own, language))?
-                .to_str()
-                .map(str::to_owned)
-        })
-        .or_else(|| kept(language))
-        .or_else(|| program(language.program))
+    // Before those in PATH: together they are the versions that were tested, with the plugin for Svelte. An earlier set
+    // is that too.
+    let own = own.ok().filter(|own| is_installed(own));
+    let in_own = |language: &Language| {
+        let program = real(&program_in(own.as_ref()?, language))?;
+        program.to_str().map(str::to_owned)
     };
     let mut found = Vec::new();
-    for (language, program) in [
-        (&RUST, rust),
-        (&TYPESCRIPT, on_node(&TYPESCRIPT)),
-        (&SVELTE, on_node(&SVELTE)),
-    ] {
+    for language in [&RUST, &TYPESCRIPT, &SVELTE] {
+        let is_rust = language.name == RUST.name;
         let why = match &not_installed {
-            Some(why) if language.name != RUST.name => why.as_str(),
+            Some(why) if !is_rust => why.as_str(),
             _ => "rustup is not there, or could not add it",
         };
-        let Some(program) = program else {
+        let own = if is_rust { None } else { in_own(language) };
+        let earlier_set = own.is_some() && not_installed.is_some();
+        let now = if is_rust {
+            rust.clone()
+        } else {
+            own.or_else(|| program(language.program))
+        };
+        let stays = earlier_set || now.is_none();
+        let Some(program) = now.or_else(|| working(before, language)) else {
             lacking.push(Problem::new(
                 "server_not_installed",
                 format!("no {} for {}: {why}", language.program, language.name),
@@ -201,21 +194,23 @@ fn find(before: &[Server], lacking: &mut Vec<Problem>) -> Vec<(&'static Language
             ));
             continue;
         };
-        let own = own.as_ref().ok().and_then(|own| own.canonicalize().ok());
-        let earlier = own.is_some_and(|own| Path::new(&program).starts_with(own));
-        if earlier && not_installed.is_some() {
+        if stays {
             lacking.push(Problem::new(
                 "server_not_updated",
-                format!(
-                    "{} stays in the version of an earlier scia: {why}",
-                    language.program
-                ),
+                format!("{program} stays, which may be an old one: {why}"),
                 AGAIN,
             ));
         }
         found.push((language, program));
     }
     found
+}
+
+/// The program of the language's server, when it can be started.
+fn working(servers: &[Server], language: &Language) -> Option<String> {
+    let mut working = servers.iter().filter(|server| server.refusal.is_none());
+    let server = working.find(|server| server.name == language.name)?;
+    server.executable.as_ref()?.to_str().map(str::to_owned)
 }
 
 /// In PATH, or behind a shim of mise.
@@ -257,19 +252,28 @@ fn program_in(directory: &Path, language: &Language) -> PathBuf {
     directory.join("node_modules/.bin").join(language.program)
 }
 
-/// Whether npm has put there all that this scia asks for. It writes its own list last.
+/// Whether npm has finished there, whatever it was asked for: it writes its own list last.
+fn is_installed(directory: &Path) -> bool {
+    directory.join("node_modules/.package-lock.json").is_file()
+}
+
+/// Whether all is there that this scia asks for.
 fn is_complete(directory: &Path) -> bool {
     let same = |(name, text): (&str, &str)| {
         fs::read_to_string(directory.join(name)).is_ok_and(|present| present == text)
     };
     let mut programs = [&TYPESCRIPT, &SVELTE].into_iter();
     NODE_SERVERS.into_iter().all(same)
-        && directory.join("node_modules/.package-lock.json").is_file()
+        && is_installed(directory)
         && programs.all(|language| program_in(directory, language).is_file())
 }
 
 /// Puts the servers of TypeScript and Svelte into `own`; or says why it could not, and then leaves there what was.
 fn from_npm(own: &Path) -> Result<(), String> {
+    if !own.exists() {
+        // Another run may have ended between the two steps of `put_in_place`.
+        let _ = fs::rename(own.with_extension("old"), own);
+    }
     if is_complete(own) {
         return Ok(());
     }
@@ -333,7 +337,7 @@ fn put_in_place(new: &Path, own: &Path) -> io::Result<()> {
         fs::rename(&old, own)?;
     }
     placed?;
-    // What is left is deleted the next time.
+    // What is left is deleted by the next installation.
     let _ = fs::remove_dir_all(&old);
     Ok(())
 }

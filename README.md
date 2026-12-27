@@ -203,7 +203,7 @@ args = ["--stdio"]
 | Choice | What it means |
 |---|---|
 | `typescript-svelte-plugin` | without it, uses in components are missing from every answer about a `.ts` file, scia warns of it (`other_languages`), and a rename leaves them as they are and asks you to look (`still_mentioned`). It works only in a project with `svelte` in its `node_modules`. `scia doctor` tells when either is missing |
-| `fallbackPath` | the TypeScript for a workspace without one that the server can use in the `node_modules` of its root. A project with its own is read with that, so its types and errors are those of its build. `path` would put this one before it |
+| `fallbackPath` | the TypeScript for a workspace that has none the server can use in the `node_modules` of its root, or of a directory above. A project with its own is read with that, so its types and errors are those of its build; it is code of the project that runs, as its `build.rs` and `svelte.config.js` do. `path` instead puts this one before it |
 | TypeScript 7 instead: `executable = "/path/to/tsc"`, `args = ["--lsp", "--stdio"]` | faster, with diagnostics that are certain, but it takes no plugin: for projects without components |
 | `default_server` | only decides who is asked first; a name is looked for with every server whose files hold it. In a project without a file of the default one, the server with the most files takes its place |
 

@@ -3840,9 +3840,42 @@ for name in typescript-language-server svelteserver; do cp $0 .bin/$name; done";
     assert_eq!(codes(&setup_in(&home)), ["rust_src_not_installed"]);
     std::fs::create_dir_all(toolchain.join("lib/rustlib/src/rust/library")).unwrap();
     assert_eq!(codes(&setup_in(&home)), [""; 0]);
-    std::fs::remove_file(program("rustup")).unwrap();
+    // One that nobody could look for now may be of an old toolchain.
+    std::fs::rename(program("rustup"), home.join("rustup")).unwrap();
+    assert_eq!(codes(&setup_in(&home)), ["server_not_updated"]);
+    assert_eq!(text(), complete);
+    std::fs::rename(home.join("rustup"), program("rustup")).unwrap();
+
+    // A run that was stopped while it replaced the set.
+    std::fs::rename(&own, own.with_extension("old")).unwrap();
+    std::fs::rename(program("npm"), home.join("npm")).unwrap();
     assert_eq!(codes(&setup_in(&home)), [""; 0]);
     assert_eq!(text(), complete);
+
+    // Without a set of its own it takes the server that is in PATH now, not the one that was.
+    std::fs::rename(&own, home.join("set")).unwrap();
+    for version in ["first", "second"] {
+        let server = home.join(version).join("typescript-language-server");
+        put_program(&server, "");
+        let link = program("typescript-language-server");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&server, &link).unwrap();
+        assert_eq!(codes(&setup_in(&home)), ["server_not_installed"]);
+        assert!(text().contains(server.to_str().unwrap()), "{}", text());
+    }
+    std::fs::remove_file(program("typescript-language-server")).unwrap();
+
+    // An npm that says it did it, and did not.
+    put_program(&program("npm"), "");
+    std::fs::remove_file(&config).unwrap();
+    let answer = setup_in(&home);
+    assert_eq!(codes(&answer), ["server_not_installed"; 2]);
+    let message = answer["problems"][0]["message"].as_str().unwrap();
+    assert!(message.contains("npm says"), "{message}");
+    std::fs::rename(home.join("set"), &own).unwrap();
+    for extension in ["toml.old", "toml.old.2", "toml.old.3"] {
+        let _ = std::fs::remove_file(config.with_extension(extension));
+    }
 
     // Each text that somebody may have written is kept once.
     let edited = |note: &str| {
