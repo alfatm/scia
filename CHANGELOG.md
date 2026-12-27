@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - **`scia changes` finds the uses that a change has forgotten**, also as a tool of `scia mcp`. It reads from git which definitions
   were removed, moved to another file or got another signature or type, and lists the uses that were not touched. A method with
