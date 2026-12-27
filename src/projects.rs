@@ -11,6 +11,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use serde_json::{Value, json};
+
 use crate::backend::{Session, SourceFile};
 use crate::mentions::mentions;
 use crate::output::{Exit, Failure};
@@ -500,21 +502,9 @@ impl Uses {
         let Some((server, _)) = &self.server else {
             return Vec::new();
         };
-        let root = session.root().to_owned();
-        // Git finds the name inside longer words too.
-        let holds = |file: &String| {
-            let text = std::fs::read(root.join(file)).unwrap_or_default();
-            let text = String::from_utf8_lossy(&text);
-            let mut names = self.names.iter();
-            text.is_empty() || names.any(|name| !mentions(&text, name, None).is_empty())
-        };
-        let unknown = |files: &[String]| -> Vec<String> {
-            let unknown = files
-                .iter()
-                .filter(|file| !known.contains(*file) && holds(file));
-            unknown.cloned().collect()
-        };
+        let unknown = |files: &[String]| self.unlisted(session.root(), files, known);
         let unread = unknown(&self.others);
+        let elsewhere = unknown(&self.elsewhere);
         if !unread.is_empty() {
             let message = format!(
                 "{server} names no use in {}, where {name} stands too and which it does not answer for: look there with `rg -w {name}`",
@@ -522,15 +512,6 @@ impl Uses {
             );
             session.warn("other_languages", message);
         }
-        let read = unknown(&self.read);
-        if !read.is_empty() {
-            let message = format!(
-                "{name} also stands in {}, which {server} has read, and it ties none of these to the symbol. It cannot do so for a use through `any`, an import that does not resolve, a built copy, the name in a string or as an event, or another type of the same shape: if it may be used so, `rg -w {name}`",
-                named(&read)
-            );
-            session.warn("other_mentions", message);
-        }
-        let elsewhere = unknown(&self.elsewhere);
         if !elsewhere.is_empty() {
             let message = format!(
                 "{server} looks for uses only in the project of the file, and {name} stands too in {}: look there with `rg -w {name}`",
@@ -539,6 +520,36 @@ impl Uses {
             session.warn("other_projects", message);
         }
         [unread, elsewhere].concat()
+    }
+
+    /// The components that hold `name`, that the server has read and in which it knows no use. It is no warning: an agent
+    /// takes one for a gap in the list, and searches the text again.
+    pub fn components_read(
+        &self,
+        session: &Session,
+        name: &str,
+        known: &BTreeSet<String>,
+    ) -> Option<Value> {
+        let (server, _) = self.server.as_ref()?;
+        let read = self.unlisted(session.root(), &self.read, known);
+        let first = &read[..read.len().min(MAX_NAMED)];
+        (!read.is_empty())
+            .then(|| json!({"name": name, "server": server, "total": read.len(), "files": first}))
+    }
+
+    /// Those of the files that hold one of the names and are not in `known`.
+    fn unlisted(&self, root: &Path, files: &[String], known: &BTreeSet<String>) -> Vec<String> {
+        // Git finds the name inside longer words too.
+        let holds = |file: &String| {
+            let text = std::fs::read(root.join(file)).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            let mut names = self.names.iter();
+            text.is_empty() || names.any(|name| !mentions(&text, name, None).is_empty())
+        };
+        let files = files
+            .iter()
+            .filter(|file| !known.contains(*file) && holds(file));
+        files.cloned().collect()
     }
 }
 

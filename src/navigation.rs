@@ -119,6 +119,7 @@ impl Occurrence {
             spots,
             unsearched: None,
             others: Vec::new(),
+            components: None,
         };
         let mut uses = match uses {
             Ok(uses) => uses,
@@ -138,6 +139,7 @@ impl Occurrence {
         }
         let files = everywhere.files();
         everywhere.others = uses.warn_of_others(session, self.name(), &files);
+        everywhere.components = uses.components_read(session, self.name(), &files);
         everywhere.unsearched = uses.unsearched(self.name(), &files);
         if let Some(message) = &everywhere.unsearched {
             session.warn(PROJECTS_NOT_SEARCHED, message.clone());
@@ -226,6 +228,8 @@ pub struct Everywhere {
     pub unsearched: Option<String>,
     /// Files that hold the name and that the server does not look into.
     pub others: Vec<String>,
+    /// The components that it has read and that hold the name too.
+    pub components: Option<Value>,
 }
 
 impl Everywhere {
@@ -712,7 +716,9 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         mut spots,
         unsearched,
         others: _,
+        components,
     } = everywhere;
+    let components = components.filter(|_| first);
     let total = spots.len();
     let unknown = total == 0 && place.is_unknown(session)?;
     if unknown {
@@ -755,6 +761,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         let mut result = json!({"total": known, "files": by_file(&spots)});
         add(&mut result, "in", within);
         add(&mut result, "elsewhere", elsewhere);
+        add(&mut result, "componentsRead", components);
         let part = Part::new(result, Completeness::Unknown, &answer);
         return Ok(lacks(part, false));
     }
@@ -801,6 +808,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     let mut result = json!({"total": known, "items": items.items, "page": page});
     add(&mut result, "in", within);
     add(&mut result, "elsewhere", elsewhere);
+    add(&mut result, "componentsRead", components);
     let mut part = Part::new(result, Completeness::Unknown, &answer);
     part.take_state(&items);
     if !grouped {

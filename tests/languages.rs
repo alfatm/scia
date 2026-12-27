@@ -707,7 +707,9 @@ fn what_the_server_reads_is_not_warned_of() {
 
     let answer = fixture.scia(&create);
     // `create` stands in the component as text, which is said and asks for nothing.
-    assert_eq!(warnings(&answer), ["other_mentions"], "{answer}");
+    assert_eq!(warnings(&answer), [""; 0], "{answer}");
+    let read = &answer["result"]["componentsRead"];
+    assert_eq!(read["files"], json!([other]), "{answer}");
     let uses = [
         format!("{TEST}:2"),
         format!("{APP}:4"),
@@ -756,11 +758,17 @@ fn a_rename_does_not_trust_what_the_server_makes_of_a_component() {
     fixture.write(any, text);
 
     let uses = fixture.scia(&["refs", "UserService/create", "--file", SERVICE]);
-    assert_eq!(warnings(&uses), ["other_mentions"], "{uses}");
-    let told = uses["meta"]["warnings"].to_string();
-    assert!(told.contains(any), "{uses}");
-    // Only the first files are named.
-    assert!(told.contains("`rg -w create`"), "{uses}");
+    assert_eq!(
+        uses["result"]["componentsRead"]["files"],
+        json!([any]),
+        "{uses}"
+    );
+    let calls = fixture.scia(&["calls", "UserService/create", "--file", SERVICE]);
+    assert_eq!(
+        calls["result"]["componentsRead"]["files"],
+        json!([any]),
+        "{calls}"
+    );
 
     let rename = ["rename", "UserService/create", "make", "--file", SERVICE];
     let rename = fixture.scia(&rename);

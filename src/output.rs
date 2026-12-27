@@ -1179,6 +1179,7 @@ fn references(text: &mut String, result: &Value) {
         files_not_shown(text, left);
     }
     elsewhere(text, &result["elsewhere"]);
+    components_read(text, &result["componentsRead"]);
     for item in items {
         line(text, &format!("  {}", location_line(item)));
     }
@@ -1254,12 +1255,36 @@ fn elsewhere(text: &mut String, elsewhere: &Value) {
     }
 }
 
+/// Which components are looked into already. What no language server can know is said after that, since it is rare.
+fn components_read(text: &mut String, components: &Value) {
+    let Some(total) = components["total"].as_u64() else {
+        return;
+    };
+    let field = |name: &str| components[name].as_str().unwrap_or_default();
+    let files = components["files"].as_array().into_iter().flatten();
+    let files: Vec<&str> = files.filter_map(Value::as_str).collect();
+    let more = total - files.len() as u64;
+    let more = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    let checked = format!(
+        "checked: {} has read the other components that hold `{}` too, {}{more}, and knows no use of this symbol there: do not count them. No list of uses has those through `any` or a failed import, of a built copy, by the name in a string or as an event, or of another type of the same shape",
+        field("server"),
+        field("name"),
+        files.join(", ")
+    );
+    line(text, &checked);
+}
+
 /// How many uses each file has.
 fn counts(text: &mut String, result: &Value) {
     let files = result["files"].as_array().map_or(&[][..], Vec::as_slice);
     let listed: u64 = files.iter().filter_map(|file| file["count"].as_u64()).sum();
     line(text, &count_line(result, listed));
     elsewhere(text, &result["elsewhere"]);
+    components_read(text, &result["componentsRead"]);
     for file in files {
         line(
             text,
@@ -1282,6 +1307,7 @@ fn calls(text: &mut String, result: &Value) {
         (true, true) => format!("! the server knows of nothing that {symbol} calls"),
     };
     line(text, &head);
+    components_read(text, &result["componentsRead"]);
     for item in items {
         let mut shown = format!("  {}  {}  at", item["depth"], location_line(item));
         let lines = item["callLines"].as_array().into_iter().flatten();
@@ -2048,6 +2074,34 @@ mod tests {
         assert_eq!(lines[4], "  a.rs  1");
         success.result["elsewhere"] = json!({"total": 0, "unknown": 2, "namesakes": []});
         assert!(!success_compact(&success).contains("checked"));
+    }
+
+    #[test]
+    fn compact_answers_tell_which_components_were_read() {
+        let read = json!({"name": "view", "server": "ts", "total": 4, "files": ["A.svelte", "B.svelte", "C.svelte"]});
+        let results = [
+            (
+                "refs",
+                json!({"total": 0, "items": [], "componentsRead": read}),
+            ),
+            (
+                "refs",
+                json!({"total": 0, "files": [], "componentsRead": read}),
+            ),
+            (
+                "calls",
+                json!({"symbol": "view", "direction": "incoming", "items": [], "componentsRead": read}),
+            ),
+        ];
+        for (command, result) in results {
+            let mut success = success(result);
+            success.command = command;
+            let whole = success_compact(&success);
+            let told = whole.lines().nth(1).unwrap();
+            let start = "checked: ts has read the other components that hold `view` too, A.svelte, B.svelte, C.svelte and 1 more,";
+            assert!(told.starts_with(start), "{whole}");
+            assert!(told.contains("through `any`"), "{whole}");
+        }
     }
 
     #[test]

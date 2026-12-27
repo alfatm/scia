@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 use crate::backend::{Answer, Session, SourceFile};
 use crate::navigation::{
-    Everywhere, Found, Items, Location, Occurrence, PAGE, Part, Spot, lsp_range, malformed, place,
+    Everywhere, Found, Items, Location, Occurrence, PAGE, Part, Spot, add, lsp_range, malformed,
+    place,
 };
 use crate::output::{Completeness, Exit, Failure};
 use crate::pages::{Known, Page};
@@ -49,7 +50,8 @@ struct Node {
 impl Calls {
     pub fn of(&self, session: &mut Session, target: &Occurrence) -> Result<Part, Failure> {
         // First, because it lets the server load the projects that may hold a caller.
-        let uses = self.uses(session, target)?;
+        let mut uses = self.uses(session, target)?;
+        let components = uses.as_mut().and_then(|uses| uses.components.take());
         let answer = target.ask(session, lspctl::Backend::call_hierarchy)?;
         let roots = functions(session, &answer.result.result, None)?;
         if roots.is_empty() {
@@ -185,6 +187,8 @@ impl Calls {
         };
         part.result =
             json!({"symbol": symbol, "direction": direction, "items": items, "page": page});
+        let components = components.filter(|_| self.page.is_first());
+        add(&mut part.result, "componentsRead", components);
         Ok(part)
     }
 
