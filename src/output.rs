@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::edit::UNCHECKED;
 use crate::gain::rounded;
 use crate::pages::shortened;
+use crate::unresolved::{UNRESOLVED, shown_of_each};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -354,16 +355,36 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
     if whole.len() <= max_bytes {
         return Ok(whole);
     }
-    let shorter = without_extras(&success).or_else(|| without_lines(&success));
+    // Of the lines that may be no uses, what is more than an answer has unasked is given up before any use.
+    let among = success.result["symbols"].as_array().map_or(1, Vec::len);
+    let least = shown_of_each(among);
+    let more = most_lines(&success).saturating_sub(least);
+    if more > 0 {
+        let with = |more: usize| {
+            let fewer = with_lines(&success, least + more);
+            render(fewer.as_ref().unwrap_or(&success))
+        };
+        let more = largest(more, |more| with(more).len() <= max_bytes);
+        let text = with(more);
+        if text.len() <= max_bytes {
+            return Ok(text);
+        }
+        success = with_lines(&success, least).unwrap_or(success);
+    }
+    let quieter =
+        without_extras(&success).or_else(|| with_lines(&success, most_lines(&success) / 2));
+    // A source is worth more than what is said beside the uses, and is cut after it.
+    let parts = [
+        ("refs", "items"),
+        ("refs", "files"),
+        ("diagnostics", "items"),
+        ("source", "source"),
+    ];
+    let parts = &parts[..if quieter.is_some() { 3 } else { 4 }];
+    let shorter = quieter.or_else(|| with_fewer_candidates(&success));
     success.meta.truncate("max_output_bytes");
     let kept = if success.result.get("target").is_some() {
-        let parts = [
-            ("refs", "items"),
-            ("refs", "files"),
-            ("diagnostics", "items"),
-            ("source", "source"),
-        ];
-        shrink_parts(&mut success, &parts, max_bytes, render)
+        shrink_parts(&mut success, parts, max_bytes, render)
     } else if success.command == "apply" {
         let parts = ["gone", "unchecked", "new"].map(|field| ("diagnostics", field));
         shrink_parts(&mut success, &parts, max_bytes, render)
@@ -377,19 +398,7 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
         });
         counts.find(|text| text.len() <= max_bytes)
     } else if let Some(Value::Array(groups)) = success.result.get("symbols").cloned() {
-        let sizes = groups.iter().map(|group| {
-            let lists = ["items", "files"].map(|field| entries(&group["refs"][field]));
-            lists.into_iter().flatten().sum::<usize>()
-        });
-        let total = sizes.sum();
-        let mut with = |count: usize| {
-            success.result["symbols"] = json!(share_uses(&groups, count, "max_output_bytes"));
-            render(&success)
-        };
-        // Even with no use shown: how many each has, and what failed, is worth an answer.
-        let count = largest(total, |count| with(count).len() <= max_bytes);
-        let text = with(count);
-        (text.len() <= max_bytes).then_some(text)
+        shrink_groups(&mut success, groups, parts, max_bytes, render)
     } else if let Some(Value::Array(items)) = success.result.get("items").cloned() {
         let whole = (json!(items), success.result["page"].clone());
         shrink(items.len(), max_bytes, |count| {
@@ -440,25 +449,83 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
     })
 }
 
-/// The answer about several symbols without the lines that its warnings show; `None` when they show none.
-fn without_lines(success: &Success) -> Option<Success> {
-    let mut shorter = success.clone();
-    let groups = shorter.result["symbols"].as_array_mut()?;
-    let warnings = groups
-        .iter_mut()
-        .filter_map(|group| group["meta"]["warnings"].as_array_mut())
-        .flatten();
-    let mut cut = false;
-    for warning in warnings {
-        let message = warning["message"].as_str().unwrap_or_default();
-        let Some((first, _)) = message.split_once('\n') else {
-            continue;
-        };
-        let told = format!("{first} call `refs` with this symbol alone to see them");
-        warning["message"] = json!(told);
-        cut = true;
+/// The most lines that one of the warnings shows, of those that the server does not know.
+fn most_lines(success: &Success) -> usize {
+    let own = success.meta.warnings.iter();
+    let own = own.filter(|warning| warning.code == UNRESOLVED);
+    let own = own.map(|warning| &*warning.message);
+    let groups = success.result["symbols"].as_array().into_iter().flatten();
+    let theirs = groups.filter_map(|group| group["meta"]["warnings"].as_array());
+    let theirs = theirs
+        .flatten()
+        .filter(|warning| warning["code"] == UNRESOLVED);
+    let theirs = theirs.filter_map(|warning| warning["message"].as_str());
+    let counts = own.chain(theirs).map(|message| places_in(message).0.len());
+    counts.max().unwrap_or_default()
+}
+
+/// The places in the warning of them, and what it says after them.
+fn places_in(message: &str) -> (Vec<&str>, Vec<&str>) {
+    let lines = message.lines().skip(1);
+    lines.partition(|line| !line.starts_with("and "))
+}
+
+/// The answer with at most `shown` of the lines in each of these warnings; `None` when none has more.
+fn with_lines(success: &Success, shown: usize) -> Option<Success> {
+    let cut = |message: &str| {
+        let (places, after) = places_in(message);
+        let left = places.len().saturating_sub(shown);
+        let first = message.lines().next().filter(|_| left > 0)?;
+        const REST: &str = "`refs --in PATH` lists those of one file or directory";
+        if shown == 0 {
+            return Some(format!("{first} they do not fit here, {REST}"));
+        }
+        let rest = format!("and {left} more that do not fit here: {REST}");
+        let lines = [&[first], &places[..shown], &[&*rest], &after].concat();
+        Some(lines.join("\n"))
+    };
+    let mut fewer = success.clone();
+    let mut any = false;
+    let own = fewer.meta.warnings.iter_mut();
+    for warning in own.filter(|warning| warning.code == UNRESOLVED) {
+        let shorter = cut(&warning.message);
+        any |= shorter.is_some();
+        warning.message = shorter.unwrap_or(std::mem::take(&mut warning.message));
     }
-    cut.then_some(shorter)
+    let groups = fewer
+        .result
+        .get_mut("symbols")
+        .and_then(Value::as_array_mut);
+    let theirs = groups
+        .into_iter()
+        .flatten()
+        .filter_map(|group| group.get_mut("meta")?.get_mut("warnings")?.as_array_mut())
+        .flatten();
+    for warning in theirs.filter(|warning| warning["code"] == UNRESOLVED) {
+        let shorter = warning["message"].as_str().and_then(cut);
+        any |= shorter.is_some();
+        if let Some(shorter) = shorter {
+            warning["message"] = json!(shorter);
+        }
+    }
+    any.then_some(fewer)
+}
+
+/// The answer with half of the candidates of each symbol that has failed; `None` when there are none.
+fn with_fewer_candidates(success: &Success) -> Option<Success> {
+    let mut fewer = success.clone();
+    let groups = fewer.result.get_mut("symbols")?.as_array_mut()?;
+    let mut any = false;
+    for group in groups {
+        let count = group["error"]["candidates"].as_array().map_or(0, Vec::len);
+        if count > 0 {
+            let error = &mut group["error"];
+            error["candidates"] = first(&error["candidates"], count / 2);
+            error["candidatesTruncated"] = json!(true);
+            any = true;
+        }
+    }
+    any.then_some(fewer)
 }
 
 /// The answer without what it says of places that are no uses, and of the files the rest is in; `None` when it says
@@ -498,29 +565,52 @@ pub fn share(groups: &[Value], count: usize, reason: &str) -> Vec<Value> {
     groups
 }
 
-/// The same for the uses of several symbols, whose lists have pages.
-fn share_uses(groups: &[Value], count: usize, reason: &str) -> Vec<Value> {
-    let field = |group: &Value| {
-        if group["refs"]["files"].is_array() {
-            "files"
-        } else {
-            "items"
+/// The answer about several symbols: the uses of all are cut first, then the diagnostics, then the sources.
+fn shrink_groups(
+    success: &mut Success,
+    mut groups: Vec<Value>,
+    parts: &[(&str, &str)],
+    max_bytes: usize,
+    render: impl Fn(&Success) -> String,
+) -> Option<String> {
+    for &(part, field) in parts {
+        let sizes = groups
+            .iter()
+            .filter_map(|group| entries(&group[part][field]));
+        let total = sizes.sum();
+        let mut with = |count: usize| {
+            let shared = share_part(&groups, (part, field), count);
+            success.result["symbols"] = json!(shared);
+            render(success)
+        };
+        // Even with no use shown: how many each has, and what failed, is worth an answer.
+        let count = largest(total, |count| with(count).len() <= max_bytes);
+        let text = with(count);
+        if text.len() <= max_bytes {
+            return Some(text);
         }
-    };
-    let size = |group: &Value| entries(&group["refs"][field(group)]).unwrap_or_default();
+        groups = share_part(&groups, (part, field), 0);
+    }
+    None
+}
+
+/// The same as `share` for one part of what is said of several symbols, whose lists have pages.
+fn share_part(groups: &[Value], (part, field): (&str, &str), count: usize) -> Vec<Value> {
+    let size = |group: &Value| entries(&group[part][field]).unwrap_or_default();
     let sizes: Vec<usize> = groups.iter().map(size).collect();
     let kept = even_parts(&sizes, count);
     let mut groups = groups.to_vec();
     for ((group, kept), size) in groups.iter_mut().zip(kept).zip(sizes) {
         if kept < size {
-            let field = field(group);
-            let refs = &mut group["refs"];
-            let whole = (refs[field].clone(), refs["page"].clone());
-            keep_first(refs, field, &whole, kept);
-            if field == "files" {
-                refs["filesTruncated"] = json!(true);
+            let list = &mut group[part];
+            let whole = (list[field].clone(), list["page"].clone());
+            keep_first(list, field, &whole, kept);
+            if list["status"].is_string() {
+                mark_cut(list);
+            } else if field == "files" {
+                list["filesTruncated"] = json!(true);
             }
-            mark_group_cut(group, reason);
+            mark_group_cut(group, "max_output_bytes");
         }
     }
     groups
@@ -911,9 +1001,10 @@ fn success_compact(success: &Success) -> String {
     // Agents read a long answer through `head`, and a warning at its end cost them another step.
     meta_lines(&mut text, &meta_json(&success.meta));
     match success.command {
-        "refs" if result["symbols"].is_array() => {
+        "refs" | "inspect" if result["symbols"].is_array() => {
             let groups = result["symbols"].as_array();
-            uses_of_each(&mut text, groups.map_or(&[][..], Vec::as_slice));
+            let groups = groups.map_or(&[][..], Vec::as_slice);
+            each_symbol(&mut text, success.command, groups);
         }
         "refs" if result["files"].is_array() => counts(&mut text, result),
         "refs" => references(&mut text, result),
@@ -1061,10 +1152,10 @@ fn meta_lines(text: &mut String, meta: &Value) {
     }
 }
 
-/// How the uses of one of several symbols begin.
+/// How what is said of one of several symbols begins.
 const ONE_SYMBOL: &str = "symbol ";
 
-fn uses_of_each(text: &mut String, groups: &[Value]) {
+fn each_symbol(text: &mut String, command: &str, groups: &[Value]) {
     for group in groups {
         let field = |value: &Value| value.as_str().unwrap_or_default().to_owned();
         line(text, &format!("{ONE_SYMBOL}{}", field(&group["symbol"])));
@@ -1085,6 +1176,12 @@ fn uses_of_each(text: &mut String, groups: &[Value]) {
             continue;
         }
         let (refs, meta) = (&group["refs"], &group["meta"]);
+        if command == "inspect" {
+            page_lines(text, command, group, None, "");
+            meta_lines(text, meta);
+            inspected(text, group);
+            continue;
+        }
         let reason = meta["truncationReason"].as_str();
         let alone = "call `refs` with this symbol alone and";
         page_lines(text, "refs", refs, reason, alone);

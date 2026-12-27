@@ -234,8 +234,9 @@ in each is refused (`ambiguous_file`): begin it with `./` for the current direct
 `result.workspaces`: one that fails is marked `failed` and costs the others nothing. `--limit`, `--timeout` and
 `--max-output-bytes` are for the whole answer. Every other command works in one workspace.
 
-`refs 'a|Type/b'` is the same for symbols: `result.symbols` has an entry for each with its own `status`, and there `--limit`
-is for each of them.
+`refs 'a|Type/b'` and `inspect 'a|Type/b'` are the same for up to 20 symbols: `result.symbols` has an entry for each with its
+own `status`, and there `--limit` and `--refs` are for each of them. What does not fit is cut from all of them alike, the uses
+first and the sources last, and each tells how to get the rest.
 
 The default output is one JSON object. A name that fits several symbols is refused with the candidates, never guessed.
 Only a question about a Rust `Type/method` takes the type's own method before those of its traits, as a call does, and

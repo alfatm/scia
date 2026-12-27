@@ -371,7 +371,7 @@ pub enum Command {
         #[arg(long, value_name = "N", default_value = "50", value_parser = parse_items)]
         limit: u16,
     },
-    /// Show a symbol with its source, uses and diagnostics in one answer
+    /// Show a symbol, or several (a|Type/b), with source, uses and diagnostics
     #[command(group = one_symbol())]
     Inspect {
         #[command(flatten)]
@@ -391,6 +391,9 @@ pub enum Command {
         /// Add the diagnostics in the definition
         #[arg(long)]
         diagnostics: bool,
+        /// As that of `refs`.
+        #[arg(skip = 1_usize)]
+        among: usize,
     },
     /// List what the language server offers to do with a piece of code: fixes, imports, extractions and the like
     #[command(group = one_range())]
@@ -762,18 +765,32 @@ fn refused_workspaces(cli: &Cli, arguments: &[OsString]) -> Option<String> {
 
 /// Why the command cannot answer for all the symbols it was given.
 fn refused_symbols(command: &Command) -> Option<String> {
-    let Command::Refs { target, page, .. } = command else {
-        return None;
+    let (symbol, offset) = match command {
+        Command::Refs { target, page, .. } => (&target.symbol.symbol, page.offset),
+        Command::Inspect { target, .. } => (&target.symbol, None),
+        Command::Read { target, .. }
+        | Command::Calls {
+            target: PlaceArgs { symbol: target, .. },
+            ..
+        } => {
+            let name = command.name();
+            let several = target.symbol.as_deref().and_then(names_in);
+            return several.map(|_| {
+                format!("{name} takes one symbol; `inspect` and `refs` take several, as a|b")
+            });
+        }
+        _ => return None,
     };
-    let count = names_in(target.symbol.symbol.as_deref()?)?.len();
-    if page.offset.is_some() {
+    let count = names_in(symbol.as_deref()?)?.len();
+    if offset.is_some() {
         return Some("--offset goes on with the uses of one symbol: ask for it alone".to_owned());
     }
     match count {
         0 => Some("no symbol stands around the `|`".to_owned()),
         1..=MAX_SYMBOLS => None,
         _ => Some(format!(
-            "refs takes at most {MAX_SYMBOLS} symbols, not {count}"
+            "{} takes at most {MAX_SYMBOLS} symbols, not {count}",
+            command.name()
         )),
     }
 }

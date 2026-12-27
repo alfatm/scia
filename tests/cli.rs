@@ -3763,6 +3763,35 @@ fn several_symbols_are_answered_as_each_alone() {
         assert_eq!(answer["meta"]["warnings"][0]["code"], "symbols_failed");
     }
 
+    for more in [
+        &[][..],
+        &["--source", "--refs", "1", "--diagnostics"],
+        &["--count"],
+    ] {
+        let answer = fixture.scia(&[&["inspect", asked], more].concat()).ok();
+        let groups = answer["result"]["symbols"].as_array().unwrap();
+        for (group, name) in groups.iter().zip(names) {
+            let alone = fixture.scia(&[&["inspect", name], more].concat());
+            if group["status"] == "failed" {
+                let code = group["error"]["code"].as_str().unwrap();
+                alone.refused(3, code);
+                continue;
+            }
+            let alone = alone.ok()["result"].take();
+            for part in ["target", "source", "refs", "diagnostics"] {
+                assert_eq!(group[part], alone[part], "{name} {more:?}");
+            }
+        }
+        let of: Vec<&Value> = groups.iter().map(|group| &group["symbol"]).collect();
+        assert_eq!(of, names);
+    }
+    for command in ["read", "calls"] {
+        let refused = fixture.scia(&[command, "UserService|OrderService"]);
+        let refused = refused.refused(2, "invalid_arguments");
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.contains("`inspect`"), "{message}");
+    }
+
     let none = fixture.scia(&["refs", "NoSuchThing|create"]);
     let none = none.refused(3, "symbols_failed");
     assert!(
@@ -3776,6 +3805,7 @@ fn several_symbols_are_answered_as_each_alone() {
         &["refs", "|"][..],
         &["refs", "a|b", "--offset", "100"],
         &["refs", &many.join("|")],
+        &["inspect", &many.join("|")],
     ] {
         fixture.scia(refused).refused(2, "invalid_arguments");
     }

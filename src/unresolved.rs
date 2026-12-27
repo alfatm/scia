@@ -18,8 +18,15 @@ use crate::rust_text::{Candidate, Used, candidates};
 use crate::untyped::Untyped;
 
 /// How many lines a warning shows.
-pub const SHOWN: usize = 20;
+const SHOWN: usize = 20;
+/// The code of the warning about them.
+pub const UNRESOLVED: &str = "unresolved_uses";
 const SHOWN_NAMESAKES: usize = 5;
+
+/// How many lines the warning about each of `among` symbols shows.
+pub fn shown_of_each(among: usize) -> usize {
+    (SHOWN / among.max(1)).max(3)
+}
 
 #[derive(Default)]
 pub struct Unresolved {
@@ -216,7 +223,7 @@ impl Unresolved {
     pub fn warn_with(&self, session: &mut Session, name: &str, shown: usize) {
         if self.lines.len() + self.outside > 0 {
             let message = self.message(name, shown);
-            session.warn("unresolved_uses", message);
+            session.warn(UNRESOLVED, message);
         }
         self.warn_of_unasked(session);
     }

@@ -437,7 +437,7 @@ fn count(session: &Session, request: &Value, answer: &Value, tools: &[Tool]) -> 
     };
     let result = &answer["result"];
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
-    let names = names_in(symbol).filter(|_| tool.command == "refs");
+    let names = names_in(symbol).filter(|_| tool.command != "calls");
     let names = names.unwrap_or_else(|| vec![symbol.to_owned()]);
     let texts = of_each_symbol(text);
     for (at, name) in names.iter().enumerate() {

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::backend::{canonical_root, text_of, workspace_root};
-use crate::cli::{Cli, Command};
+use crate::cli::{Cli, Command, PlaceArgs};
 use crate::commands::{Answer, in_one_workspace};
 use crate::output::{
     Completeness, Exit, Failure, Meta, Warning, first, meta_json, share, without_middle,
@@ -81,21 +81,31 @@ pub fn find(cli: &Cli, limit: usize) -> Answer {
     Ok((json!({"workspaces": groups}), meta))
 }
 
-/// `--limit` is for each symbol.
-pub fn refs(cli: &Cli, names: &[String], workspace: &mut Option<String>) -> Answer {
+/// What `refs` or `inspect` says of each. `--limit` is for each symbol.
+pub fn symbols(cli: &Cli, names: &[String], workspace: &mut Option<String>) -> Answer {
     let root = workspace_root(&cli.options)?;
     *workspace = Some(text_of(&root)?.to_owned());
     let questions = names.iter().map(|name| {
         let mut alone = cli.clone();
-        if let Command::Refs { target, among, .. } = &mut alone.command {
-            target.symbol.symbol = Some(name.clone());
+        if let Command::Refs {
+            target: PlaceArgs { symbol: target, .. },
+            among,
+            ..
+        }
+        | Command::Inspect { target, among, .. } = &mut alone.command
+        {
+            target.symbol = Some(name.clone());
             *among = names.len();
         }
         (name.clone(), Ok(alone))
     });
     let mut asked = ask(questions.collect(), cli.options.timeout);
     let common = take_common(&mut asked);
-    let (groups, mut meta) = grouped(&SYMBOLS, asked, |result| json!({"refs": result}))?;
+    let (groups, mut meta) = grouped(&SYMBOLS, asked, |result| match cli.command {
+        Command::Refs { .. } => json!({"refs": result}),
+        // Its parts have names of their own.
+        _ => result,
+    })?;
     meta.warnings.splice(0..0, common);
     sum_up(&mut meta, &groups);
     Ok((json!({"symbols": groups}), meta))

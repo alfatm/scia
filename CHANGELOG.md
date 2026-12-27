@@ -4,6 +4,10 @@
 
 - **`refs` takes several symbols at once**, as a text search does: `refs 'follow_move|Order/create'`, in the MCP tool too. Each has
   its own list, count and warnings, and a name that is not found or fits several symbols costs the others nothing.
+- **`inspect` takes several symbols at once too.** `inspect 'follow_move|Order/create' --source` gives the definitions that agents
+  read with `grep -A30` and `sed`. What does not fit is cut from all of them alike, and the sources last.
+- **An answer is cut where it was refused for its size.** `refs --all` for a common name was `output_too_large` when the lines that
+  may be no uses did not fit. Now it shows as many of them as fit and says how many more there are.
 - **More names lead to their symbol.** `Type/new` is found however many types have a `new`; before, scia read 20 of the files and
   refused when there were more. `width(` is the function where a field has the same name. A constant that a macro writes, such as
   a flag of `bitflags!`, can be asked for by name in `refs` and `definition`.

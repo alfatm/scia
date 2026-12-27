@@ -890,6 +890,79 @@ fn the_warnings_of_several_symbols_leave_room_for_an_answer() {
     assert_eq!(warned(&[]), [12, 12]);
     assert_eq!(warned(&["--all"]), [31, 31]);
     assert_eq!(warned(&["--max-output-bytes", "1800"]), [1, 1]);
+
+    // With `--all` as many as fit, before a use is left out; of one symbol, too.
+    let alone = ["--file", LIB, "--all", "--max-output-bytes", "1700"];
+    let alone = fake.scia(&[&["refs", "target"][..], &alone].concat());
+    assert!(alone.stdout().len() <= 1700);
+    let alone = alone.ok();
+    let mut warnings = alone["meta"]["warnings"].as_array().unwrap().iter();
+    let lines = warnings.find(|one| one["code"] == "unresolved_uses");
+    let message = lines.unwrap()["message"].as_str().unwrap();
+    let shown = message.lines().count() - 2;
+    assert!((20..30).contains(&shown), "{message}");
+    let left = format!("\nand {} more that do not fit here: ", 30 - shown);
+    assert!(message.contains(&left), "{message}");
+    assert_eq!(alone["meta"]["truncated"], false);
+}
+
+#[test]
+fn the_sources_of_several_symbols_are_cut_last_and_in_equal_parts() {
+    let body = "    target(1);\n".repeat(40);
+    let long = format!("fn target() {{\n{body}}}");
+    let text = format!("{long}\nfn other() {{\n    1;\n}}\n");
+    let fake = Fake::new(&[(LIB, &text)]);
+    let whole = |name: &str, source: &str| {
+        let mut symbol = symbol(&text, name, FUNCTION, source, json!([]));
+        let lines = source.lines().count();
+        let start = symbol["range"]["start"]["line"].as_u64().unwrap();
+        symbol["range"]["end"] = json!({"line": start + lines as u64 - 1, "character": 1});
+        symbol
+    };
+    let uses: Vec<Value> = (1..=40)
+        .map(|line| {
+            let range = json!({"start": {"line": line, "character": 4}, "end": {"line": line, "character": 10}});
+            json!({"uri": fake.uri(LIB), "range": range})
+        })
+        .collect();
+    fake.answers(&json!({
+        REFERENCES: {"result": uses},
+        fake.symbols_of(LIB): {"result": [
+            whole("target", &long),
+            whole("other", "fn other() {\n    1;\n}"),
+        ]},
+    }));
+    let ask = |bytes: &str| {
+        let asked = ["inspect", "target|other|gone", "--file", LIB, "--source"];
+        let limits = ["--refs", "100", "--max-output-bytes", bytes];
+        let answer = fake.scia(&[&asked[..], &limits].concat());
+        assert!(answer.stdout().len() <= bytes.parse().unwrap());
+        let answer = answer.ok();
+        let groups = answer["result"]["symbols"].as_array().unwrap().clone();
+        assert_eq!(groups[2]["error"]["code"], "symbol_not_found");
+        let sizes = |group: &Value| {
+            let source = group["source"]["source"].as_str().unwrap();
+            let uses = group["refs"]["items"].as_array().unwrap();
+            (source.lines().count(), uses.len())
+        };
+        ([sizes(&groups[0]), sizes(&groups[1])], groups)
+    };
+    assert_eq!(ask("100000").0, [(42, 40), (3, 40)]);
+    let (sizes, groups) = ask("6000");
+    let [(42, first), (3, second)] = sizes else {
+        panic!("{sizes:?}");
+    };
+    assert!((1..40).contains(&first) && first - second <= 1, "{sizes:?}");
+    assert_eq!(groups[0]["refs"]["reason"], "output_budget");
+    let (sizes, groups) = ask("2200");
+    let [(lines, 0), (3, 0)] = sizes else {
+        panic!("{sizes:?}");
+    };
+    assert!((3..42).contains(&lines), "{sizes:?}");
+    let next = groups[0]["source"]["page"]["next"].as_str().unwrap();
+    let rest = fake.scia(&["read", "target", "--file", LIB, "--offset", next]);
+    let rest = rest.ok()["result"]["source"].take();
+    assert_eq!(rest.as_str().unwrap().lines().count(), 42 - lines);
 }
 
 #[test]

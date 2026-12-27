@@ -350,6 +350,18 @@
         }
       ]
     },
+    "symbolFailure": {
+      "type": "object",
+      "properties": {
+        "code": {"type": "string"},
+        "message": {"type": "string"},
+        "retry": {"enum": ["never", "safe", "after_change"]},
+        "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
+        "candidatesTruncated": {"type": "boolean"}
+      },
+      "required": ["code", "message", "retry"],
+      "additionalProperties": false
+    },
     "usesOfSymbol": {
       "type": "object",
       "properties": {
@@ -357,18 +369,7 @@
         "status": {"enum": ["ok", "partial", "failed"]},
         "refs": {"$ref": "#/$defs/uses"},
         "meta": {"$ref": "#/$defs/meta"},
-        "error": {
-          "type": "object",
-          "properties": {
-            "code": {"type": "string"},
-            "message": {"type": "string"},
-            "retry": {"enum": ["never", "safe", "after_change"]},
-            "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
-            "candidatesTruncated": {"type": "boolean"}
-          },
-          "required": ["code", "message", "retry"],
-          "additionalProperties": false
-        }
+        "error": {"$ref": "#/$defs/symbolFailure"}
       },
       "required": ["symbol", "status"],
       "oneOf": [{"required": ["refs", "meta"]}, {"required": ["error"]}],
@@ -632,80 +633,117 @@
       "additionalProperties": false
     },
     "inspect": {
-      "type": "object",
-      "properties": {
-        "target": {
+      "oneOf": [
+        {"$ref": "#/$defs/inspected"},
+        {
           "type": "object",
           "properties": {
-            "path": {"type": "string"},
-            "kind": {"$ref": "#/$defs/symbolKind"},
-            "file": {"type": "string"},
-            "startLine": {"type": "integer", "minimum": 1},
-            "endLine": {"type": "integer", "minimum": 1},
-            "detail": {"type": "string"},
-            "locator": {"$ref": "#/$defs/sourceLocator"}
+            "symbols": {
+              "type": "array",
+              "description": "for several symbols, as `a|b`: one entry for each",
+              "items": {"$ref": "#/$defs/inspectedOfSymbol"}
+            }
           },
-          "required": ["path", "kind", "file"],
+          "required": ["symbols"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "inspectedOfSymbol": {
+      "type": "object",
+      "properties": {
+        "symbol": {"type": "string", "description": "as it was asked for"},
+        "status": {"enum": ["ok", "partial", "failed"]},
+        "target": {"$ref": "#/$defs/inspectedTarget"},
+        "source": {"$ref": "#/$defs/inspectedSource"},
+        "refs": {"$ref": "#/$defs/inspectedRefs"},
+        "diagnostics": {"$ref": "#/$defs/inspectedDiagnostics"},
+        "meta": {"$ref": "#/$defs/meta"},
+        "error": {"$ref": "#/$defs/symbolFailure"}
+      },
+      "required": ["symbol", "status"],
+      "oneOf": [{"required": ["target", "meta"]}, {"required": ["error"]}],
+      "additionalProperties": false
+    },
+    "inspectedTarget": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "kind": {"$ref": "#/$defs/symbolKind"},
+        "file": {"type": "string"},
+        "startLine": {"type": "integer", "minimum": 1},
+        "endLine": {"type": "integer", "minimum": 1},
+        "detail": {"type": "string"},
+        "locator": {"$ref": "#/$defs/sourceLocator"}
+      },
+      "required": ["path", "kind", "file"],
+      "additionalProperties": false
+    },
+    "inspectedSource": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source": {"type": "string"},
+            "page": {"$ref": "#/$defs/page"},
+            "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
+            "reason": {"type": "string", "description": "why the status is not ok"}
+          },
+          "required": ["source", "status"],
           "additionalProperties": false
         },
-        "source": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "source": {"type": "string"},
-                "page": {"$ref": "#/$defs/page"},
-                "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
-                "reason": {"type": "string", "description": "why the status is not ok"}
-              },
-              "required": ["source", "status"],
-              "additionalProperties": false
+        {"$ref": "#/$defs/failedPart"}
+      ]
+    },
+    "inspectedRefs": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "total": {"type": ["integer", "null"], "description": "null when the server did not list all"},
+            "items": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}},
+            "files": {
+              "type": "array",
+              "description": "with --count instead of `items`: how many uses each file has",
+              "items": {"$ref": "#/$defs/fileCount"}
             },
-            {"$ref": "#/$defs/failedPart"}
-          ]
+            "page": {"$ref": "#/$defs/page"},
+            "elsewhere": {"$ref": "#/$defs/elsewhere"},
+            "searched": {"$ref": "#/$defs/searched"},
+            "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
+            "reason": {"type": "string", "description": "why the status is not ok"}
+          },
+          "required": ["total", "status"],
+          "oneOf": [{"required": ["items"]}, {"required": ["files"]}],
+          "additionalProperties": false
         },
-        "refs": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "total": {"type": ["integer", "null"], "description": "null when the server did not list all"},
-                "items": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}},
-                "files": {
-                  "type": "array",
-                  "description": "with --count instead of `items`: how many uses each file has",
-                  "items": {"$ref": "#/$defs/fileCount"}
-                },
-                "page": {"$ref": "#/$defs/page"},
-                "elsewhere": {"$ref": "#/$defs/elsewhere"},
-                "searched": {"$ref": "#/$defs/searched"},
-                "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
-                "reason": {"type": "string", "description": "why the status is not ok"}
-              },
-              "required": ["total", "status"],
-              "oneOf": [{"required": ["items"]}, {"required": ["files"]}],
-              "additionalProperties": false
-            },
-            {"$ref": "#/$defs/failedPart"}
-          ]
+        {"$ref": "#/$defs/failedPart"}
+      ]
+    },
+    "inspectedDiagnostics": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "freshness": {"enum": ["fresh", "stale", "unknown"]},
+            "source": {"type": ["string", "null"], "description": "how the server gave them"},
+            "items": {"type": "array", "items": {"$ref": "#/$defs/diagnosticItem"}},
+            "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
+            "reason": {"type": "string", "description": "why the status is not ok"}
+          },
+          "required": ["freshness", "source", "items", "status"],
+          "additionalProperties": false
         },
-        "diagnostics": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "freshness": {"enum": ["fresh", "stale", "unknown"]},
-                "source": {"type": ["string", "null"], "description": "how the server gave them"},
-                "items": {"type": "array", "items": {"$ref": "#/$defs/diagnosticItem"}},
-                "status": {"enum": ["ok", "partial", "stale", "unsupported", "unavailable"]},
-                "reason": {"type": "string", "description": "why the status is not ok"}
-              },
-              "required": ["freshness", "source", "items", "status"],
-              "additionalProperties": false
-            },
-            {"$ref": "#/$defs/failedPart"}
-          ]
-        }
+        {"$ref": "#/$defs/failedPart"}
+      ]
+    },
+    "inspected": {
+      "type": "object",
+      "properties": {
+        "target": {"$ref": "#/$defs/inspectedTarget"},
+        "source": {"$ref": "#/$defs/inspectedSource"},
+        "refs": {"$ref": "#/$defs/inspectedRefs"},
+        "diagnostics": {"$ref": "#/$defs/inspectedDiagnostics"}
       },
       "required": ["target"],
       "additionalProperties": false

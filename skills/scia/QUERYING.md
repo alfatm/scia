@@ -60,7 +60,8 @@ scia type-definition --file src/api.rs --position 4:5
 `--position LINE:COLUMN` asks about what stands at a place; both numbers start at 1, and a column counts characters.
 The uses of a trait's method include the calls through the trait; those of one implementation do not.
 
-`refs 'a|Type/b'` answers for up to 20 symbols, as a text search for `a|b` does, and tells the uses of each apart.
+`refs 'a|Type/b'` answers for up to 20 symbols, as a text search for `a|b` does, and tells the uses of each apart. `inspect`
+with such a name and `--source` gives the definition of each.
 `result.symbols` holds one entry for each, with its own `status`, `refs` and `meta`; one that is `failed` says nothing of its
 uses, only why, and costs the others nothing. `--limit` is for each, the size of the output for all together, and the
 other options are for all. To go on with a long list ask for that symbol alone, with the `--offset` its entry gives.

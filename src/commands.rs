@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::backend::{Session, SourceFile};
 use crate::calls::Calls;
 use crate::changes::changes;
-use crate::cli::{Cli, Command, McpCommand, SkillCommand, SymbolArgs, names_in};
+use crate::cli::{Cli, Command, McpCommand, PlaceArgs, SkillCommand, SymbolArgs, names_in};
 use crate::inspect::inspect;
 use crate::navigation::{self, Occurrence, Refs, Scope};
 use crate::output::{Completeness, Exit, Failure, Format, Meta, Report, SCHEMA_VERSION, Success};
@@ -21,7 +21,7 @@ use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     last_part, rank,
 };
-use crate::unresolved::SHOWN;
+use crate::unresolved::shown_of_each;
 use crate::{actions, doctor, edit, gain, mcp, schema, setup, several, skill};
 
 /// The `result` and the `meta`.
@@ -70,8 +70,12 @@ pub fn run(cli: &Cli) -> Report {
             let page = Page::asked(None, *limit, *all);
             parse_selector(pattern).and_then(|_| several::find(cli, page.limit))
         }
-        Command::Refs { target, .. } => match target.symbol.symbol.as_deref().and_then(names_in) {
-            Some(names) => several::refs(cli, &names, &mut workspace),
+        Command::Refs {
+            target: PlaceArgs { symbol: target, .. },
+            ..
+        }
+        | Command::Inspect { target, .. } => match target.symbol.as_deref().and_then(names_in) {
+            Some(names) => several::symbols(cli, &names, &mut workspace),
             None => in_one_workspace(cli, &mut workspace),
         },
         _ => in_one_workspace(cli, &mut workspace),
@@ -174,7 +178,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
                 // Who reads the places reads their lines next, one step later.
                 source: *include_source || format == Format::Compact,
                 declaration: *include_declaration,
-                unresolved: (SHOWN / among).max(3),
+                unresolved: shown_of_each(*among),
             };
             let occurrence = Occurrence::named(session, target)?;
             Ok(navigation::refs(session, &occurrence, &options)?.answer(session))
@@ -225,6 +229,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             group_by,
             count,
             diagnostics,
+            among,
         } => {
             let target = resolve_to_read(session, target)?;
             let limit = refs.or(count.then_some(0));
@@ -235,7 +240,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
                 group: group_by.is_some(),
                 source: true,
                 declaration: false,
-                unresolved: SHOWN,
+                unresolved: shown_of_each(*among),
             });
             Ok(inspect(session, target, *source, refs, *diagnostics))
         }

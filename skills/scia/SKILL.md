@@ -11,7 +11,7 @@ work. `--format compact` gives short lines for reading; without it a command giv
 ## The commands
 
 ```bash
-scia inspect UserService/create --source --refs 100 --format compact  # the definition, and each use with its line
+scia inspect UserService/create --source --refs 100 --format compact  # the definition, and each use with its line; 'a|Type/b': of each
 scia refs UserService/create --format compact                         # every use with its line; --in PATH: those in one place; 'a|Type/b': of each
 scia refs UserService/create --group-by symbol --format compact       # also the innermost function around each use
 scia refs UserService/create --count --format compact                 # how many uses each file has; 0: the server knows of none
