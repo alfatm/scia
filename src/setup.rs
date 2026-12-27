@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 
@@ -12,6 +13,7 @@ use crate::cli::{Client, GlobalOptions};
 use crate::doctor::{Problem, SVELTE_PLUGIN, Server, configuration, installed, real};
 use crate::mcp::{Registration, register};
 use crate::output::{Exit, Failure, Meta};
+use crate::skill::install_hint;
 
 /// A language server that is found by the name of its program.
 struct Language {
@@ -47,6 +49,19 @@ const SVELTE: Language = Language {
     arguments: &["--stdio"],
     routes: &[("svelte", &[".svelte"])],
 };
+
+/// The extensions of all of them.
+pub fn extensions() -> &'static [&'static str] {
+    static ALL: LazyLock<Vec<&str>> = LazyLock::new(|| {
+        let routes = [RUST, TYPESCRIPT, SVELTE].map(|language| language.routes);
+        let extensions = routes
+            .into_iter()
+            .flatten()
+            .map(|(_, extensions)| *extensions);
+        extensions.flatten().copied().collect()
+    });
+    &ALL
+}
 
 /// The servers that need Node, in the versions the tests ask.
 const NODE_SERVERS: [(&str, &str); 2] = [
@@ -106,6 +121,8 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
         .into_iter()
         .filter_map(connected)
         .collect();
+    let claude = |client: &&Value| client["client"] == "claude" && client["action"] != "failed";
+    let hint = clients.iter().find(claude).map(|_| hinted());
     let next = if clients.iter().any(|client| client["action"] != "failed") {
         "start a new session of your agent, in any project"
     } else {
@@ -120,13 +137,16 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
     if let Some(kept) = kept {
         config["old"] = json!(kept);
     }
-    let result = json!({
+    let mut result = json!({
         "config": config,
         "servers": servers,
         "problems": problems,
         "clients": clients,
         "next": next,
     });
+    if let Some(hint) = hint {
+        result["hint"] = hint;
+    }
     Ok((result, Meta::without_server()))
 }
 
@@ -143,6 +163,15 @@ fn refused(problems: &[Problem]) -> Failure {
         .map(|problem| format!("{}; {}", problem.message, problem.fix))
         .collect();
     failure(told.join("\n"))
+}
+
+/// Without the hook all tools are there, so what comes in its way is told and no failure.
+fn hinted() -> Value {
+    match install_hint() {
+        Ok((directory, true)) => json!({"action": "written", "directory": directory}),
+        Ok((directory, false)) => json!({"action": "kept", "directory": directory}),
+        Err(failure) => json!({"action": "failed", "said": failure.message}),
+    }
 }
 
 /// `None` for a client that is not installed.

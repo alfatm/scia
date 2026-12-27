@@ -24,13 +24,16 @@ const LIST_BYTES: usize = 24 * 1024;
 /// Each may cost a language server of its own.
 const MAX_WORKSPACES: usize = 8;
 
+/// Of one question. Each gets an even part of the output, which is only a few lines when there are more.
+const MAX_SYMBOLS: usize = 20;
+
 /// Symbol-level code navigation for coding agents, on top of language servers.
 #[derive(Debug, Clone, Parser)]
 #[command(
     name = "scia",
     disable_help_subcommand = true,
     arg_required_else_help = false,
-    after_help = "`scia backend session|trust|capabilities|recovery|state …` manages the language servers behind it.\n`scia mcp` alone serves the commands as tools to an MCP client over standard input and output."
+    after_help = "`scia backend session|trust|capabilities|recovery|state …` manages the language servers behind it.\n`scia mcp` alone serves the commands as tools to an MCP client over standard input and output.\n`scia hint` is for the hook of Claude Code that `setup` installs."
 )]
 pub struct Cli {
     #[command(flatten)]
@@ -113,6 +116,21 @@ pub struct PlaceArgs {
     /// Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters
     #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position, requires = "file")]
     pub position: Option<SourcePosition>,
+}
+
+/// The symbols of `a|b`; `None` for a single one. An agent has them from a text search: `a\|b` and `a(|b(`.
+pub fn names_in(symbol: &str) -> Option<Vec<String>> {
+    if !symbol.contains('|') {
+        return None;
+    }
+    let mut names: Vec<String> = Vec::new();
+    for part in symbol.split('|') {
+        let name = part.trim().trim_end_matches(['\\', '(']).trim_end();
+        if !name.is_empty() && !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+    }
+    Some(names)
 }
 
 /// Which part of a long list.
@@ -262,7 +280,7 @@ pub enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// List the uses of a symbol that the language server knows
+    /// List the uses that the language server knows of a symbol, or of several in one call: a|Type/b
     #[command(group = one_place())]
     Refs {
         #[command(flatten)]
@@ -665,7 +683,7 @@ pub enum Parsed {
 
 pub fn parse(arguments: &[OsString]) -> Parsed {
     let parsed = Cli::try_parse_from(arguments).and_then(|cli| {
-        let refusal = refused_workspaces(&cli, arguments);
+        let refusal = refused_workspaces(&cli, arguments).or_else(|| refused_symbols(&cli.command));
         refusal.map_or(Ok(cli), |message| {
             Err(Cli::command().error(ErrorKind::ArgumentConflict, message))
         })
@@ -734,6 +752,24 @@ fn refused_workspaces(cli: &Cli, arguments: &[OsString]) -> Option<String> {
     }
     (given > MAX_WORKSPACES)
         .then(|| format!("find takes at most {MAX_WORKSPACES} --workspace, not {given}"))
+}
+
+/// Why the command cannot answer for all the symbols it was given.
+fn refused_symbols(command: &Command) -> Option<String> {
+    let Command::Refs { target, page, .. } = command else {
+        return None;
+    };
+    let count = names_in(target.symbol.symbol.as_deref()?)?.len();
+    if page.offset.is_some() {
+        return Some("--offset goes on with the uses of one symbol: ask for it alone".to_owned());
+    }
+    match count {
+        0 => Some("no symbol stands around the `|`".to_owned()),
+        1..=MAX_SYMBOLS => None,
+        _ => Some(format!(
+            "refs takes at most {MAX_SYMBOLS} symbols, not {count}"
+        )),
+    }
 }
 
 /// Clap's text without its usage and hints, on one line.

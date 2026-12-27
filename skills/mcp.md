@@ -9,6 +9,7 @@ text, and an ordinary edit for a few characters.
 - `inspect` with `symbol, source: true, refs: 100`: the definition, and each use with its line. `refs` with `symbol`: every
   use; `group_by: "symbol"` adds the function around each, `in: "PATH"` gives only those in one file or directory, and
   `count: true` only how many per file. `calls` with `symbol`: who calls it.
+- Where you would search for `a|b|c`, call `refs` once with `symbol: "a|Type/b|c"`: it lists the uses of each.
 - A long list comes in pages. `NOT COMPLETE` on the first line: you have only a part. Before you count, conclude or change
   every use, make the call that line names, with the `offset` it gives, page after page until it says `the last page`. No
   step more when `count` or `in` answers the question. `all: true` gives the whole list at once: only when you need every

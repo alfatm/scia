@@ -9,6 +9,7 @@ use std::time::Duration;
 use scia::cli::{self, Cli, Command, Parsed};
 use scia::commands;
 use scia::edit;
+use scia::hint;
 use scia::mcp;
 use scia::output::{Exit, Failure, Format, Report};
 use serde_json::json;
@@ -32,6 +33,14 @@ fn main() -> ExitCode {
     }
     if arguments.len() == 2 && arguments[1] == "mcp" {
         return serve();
+    }
+    if arguments.len() == 2 && arguments[1] == "hint" {
+        let said = hint::run();
+        if let Some(said) = said {
+            // Without it the agent goes on as it would have.
+            let _ = writeln!(std::io::stdout(), "{said}");
+        }
+        return ExitCode::SUCCESS;
     }
     match cli::parse(&arguments) {
         Parsed::Run(cli) => {

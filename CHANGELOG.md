@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`refs` takes several symbols at once**, as a text search does: `refs 'follow_move|Order/create'`, in the MCP tool too. Each has
+  its own list, count and warnings, and a name that is not found or fits several symbols costs the others nothing.
+- **Claude Code is reminded of scia when it searches for a symbol with `grep`.** Agents that knew the tools did not use them. After
+  such a search one line now names the question to `refs` that answers it, for a subagent and for another worktree too. At most
+  three times for each agent, only for symbols that the project defines, and without starting a server. Run `scia setup` again
+  to get it; `claude plugin disable scia-hint@skills-dir` turns it off.
+
 ## 1.3.0
 
 - **`scia changes` finds the uses that a change has forgotten**, also as a tool of `scia mcp`. It reads from git which definitions

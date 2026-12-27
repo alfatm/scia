@@ -3656,6 +3656,121 @@ fn a_symlink_out_of_the_project_is_not_followed() {
 }
 
 #[test]
+fn several_symbols_are_answered_as_each_alone() {
+    let fixture = Fixture::shared();
+    let names = [
+        "UserService/create",
+        "OrderService",
+        "NoSuchThing",
+        "create",
+    ];
+    // As in a text search, and one of them twice.
+    let asked = "UserService/create\\|OrderService(|NoSuchThing|create||OrderService";
+    for more in [
+        &[][..],
+        &["--count"],
+        &["--in", "src/api.rs"],
+        &["--limit", "1"],
+    ] {
+        let answer = fixture.scia(&[&["refs", asked], more].concat()).ok();
+        let groups = answer["result"]["symbols"].as_array().unwrap();
+        let of: Vec<&Value> = groups.iter().map(|group| &group["symbol"]).collect();
+        assert_eq!(of, names);
+        for (group, name) in groups.iter().zip(names) {
+            let alone = fixture.scia(&[&["refs", name], more].concat());
+            if group["status"] == "failed" {
+                let code = group["error"]["code"].as_str().unwrap();
+                let refused = alone.refused(3, code);
+                assert_eq!(group["error"]["candidates"], refused["data"]["candidates"]);
+                continue;
+            }
+            let alone = alone.ok();
+            assert_eq!(group["refs"], alone["result"], "{name} {more:?}");
+            assert_eq!(group["meta"]["completeness"], alone["meta"]["completeness"]);
+        }
+        let failed: Vec<bool> = groups
+            .iter()
+            .map(|group| group["status"] == "failed")
+            .collect();
+        assert_eq!(failed, [false, false, true, true]);
+        assert_eq!(answer["meta"]["completeness"], "partial");
+        assert_eq!(answer["meta"]["warnings"][0]["code"], "symbols_failed");
+    }
+
+    let none = fixture.scia(&["refs", "NoSuchThing|create"]);
+    let none = none.refused(3, "symbols_failed");
+    assert!(
+        none["data"]["candidates"].as_array().unwrap().len() > 1,
+        "{none}"
+    );
+    let same = fixture.scia(&["refs", "NoSuchThing|NorThis"]);
+    same.refused(3, "symbol_not_found");
+    let many: Vec<String> = (0..21).map(|number| format!("a{number}")).collect();
+    for refused in [
+        &["refs", "|"][..],
+        &["refs", "a|b", "--offset", "100"],
+        &["refs", &many.join("|")],
+    ] {
+        fixture.scia(refused).refused(2, "invalid_arguments");
+    }
+}
+
+/// What the hook of a client gets for this call.
+#[test]
+fn an_agent_is_told_of_refs_after_a_text_search_and_not_for_ever() {
+    let fixture = Fixture::cold();
+    let runtime = fixture.path("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    let hint = |agent: Option<&str>, command: &str, output: &str| -> Value {
+        let mut input = json!({
+            "session_id": "s",
+            "cwd": fixture.workspace(),
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+            "tool_response": {"stdout": output},
+        });
+        if let Some(agent) = agent {
+            input["agent_id"] = json!(agent);
+        }
+        let mut scia = fixture
+            .command(&fixture.workspace(), &["hint"])
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .env("CLAUDE_PROJECT_DIR", fixture.workspace())
+            .spawn()
+            .unwrap();
+        write!(scia.stdin.take().unwrap(), "{input}").unwrap();
+        let output = scia.wait_with_output().unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        if output.stdout.is_empty() {
+            return Value::Null;
+        }
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let search = (
+        "grep -rn OrderService src",
+        "src/api.rs:1:use OrderService;\n",
+    );
+    assert_eq!(hint(None, "cat src/api.rs", search.1), Value::Null);
+    for _ in 0..3 {
+        let said = hint(None, search.0, search.1);
+        let said = &said["hookSpecificOutput"];
+        assert_eq!(said["hookEventName"], "PostToolUse");
+        let text = said["additionalContext"].as_str().unwrap();
+        assert!(
+            text.contains(r#"`refs` with {"symbol": "OrderService"}"#),
+            "{text}"
+        );
+    }
+    assert_eq!(hint(None, search.0, search.1), Value::Null);
+    // A subagent has not read what the one that started it was told.
+    assert_ne!(hint(Some("a1"), search.0, search.1), Value::Null);
+}
+
+#[test]
 fn an_mcp_client_reads_renames_and_writes() {
     let fixture = Fixture::cold();
     // Where the client was opened. The files are those of the root all the same.
@@ -3786,11 +3901,12 @@ fn what_mcp_has_saved_is_counted_once_for_a_name_and_told() {
                 json!({"symbol": "UserService/create", "refs": 100}),
             ),
             ("refs", json!({"symbol": "NoSuch/create"})),
+            ("refs", json!({"symbol": "NoSuch|OrderService"})),
         ],
     );
     let first = told();
-    let whole = search(&["-n", "create"]);
-    assert_eq!(first["questions"], 4, "{first}");
+    let whole = search(&["-n", "create"]) + search(&["-n", "OrderService"]);
+    assert_eq!(first["questions"], 5, "{first}");
     assert_eq!(first["searchTokens"], whole / 4, "{first}");
     assert_eq!(first["answerTokens"], size / 4, "{first}");
     assert!(others > 0);
@@ -3899,6 +4015,7 @@ fn setup_in(home: &Path) -> Value {
         .env("HOME", home)
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("XDG_DATA_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
         .env("XDG_STATE_HOME", home.join("state"))
         .env("PATH", home.join("programs"))
         .output()
@@ -4103,6 +4220,7 @@ fn setup_makes_scia_ready_for_all_projects_in_one_step() {
             .env("HOME", &home)
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_DATA_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
             .env("XDG_STATE_HOME", home.join("state"))
             .env("PATH", &programs)
             .output()
@@ -4138,6 +4256,7 @@ fn setup_makes_scia_ready_for_all_projects_in_one_step() {
     let output = setup(&[]).output;
     let shown = String::from_utf8(output.stdout).unwrap();
     let own = home.join(".local/share/scia/language-servers");
+    let plugin = home.join(".claude/skills/scia-hint");
     let lacks = |program: &str, language: &str| {
         format!(
             "! server_not_installed: no {program} for {language}: npm could not install it, and says why above; fix: when that is settled, run `scia setup` again"
@@ -4151,6 +4270,11 @@ fn setup_makes_scia_ready_for_all_projects_in_one_step() {
         &format!("claude  connected  {CLAUDE}"),
         &format!("opencode  failed  {OPENCODE}"),
         "broken",
+        &format!(
+            "hint after a text search, in claude  written  {}",
+            plugin.display()
+        ),
+        "  off with `claude plugin disable scia-hint@skills-dir`",
         "next: start a new session of your agent, in any project",
     ];
     assert_eq!(shown.lines().collect::<Vec<_>>(), expected);
@@ -4185,6 +4309,12 @@ done",
     let actions = answer["clients"].as_array().unwrap().iter();
     let actions: Vec<&Value> = actions.map(|client| &client["action"]).collect();
     assert_eq!(actions, ["kept", "connected"]);
+    assert_eq!(
+        answer["hint"],
+        json!({"action": "kept", "directory": plugin})
+    );
+    // What its user has changed there stays.
+    std::fs::write(plugin.join("hooks/hooks.json"), "{}").unwrap();
     let modules = own.join("node_modules");
     let run = |name: &str| modules.join(name).join("run.js");
     assert_eq!(
@@ -4217,6 +4347,9 @@ done",
     std::fs::rename(programs.join("npm"), home.join("npm")).unwrap();
     let answer = setup(&json).ok()["result"].take();
     assert_eq!(answer["problems"], json!([]));
+    assert_eq!(answer["hint"]["action"], "failed", "{answer}");
+    let hooks = std::fs::read_to_string(plugin.join("hooks/hooks.json"));
+    assert_eq!(hooks.unwrap(), "{}");
     assert_eq!(text(), complete);
     calls();
 

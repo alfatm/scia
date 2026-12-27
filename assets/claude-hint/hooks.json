@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v scia >/dev/null 2>&1 && scia hint || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

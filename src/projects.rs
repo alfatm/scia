@@ -871,7 +871,7 @@ pub fn output(git: &mut Command, time: Duration) -> Result<Vec<u8>, String> {
 }
 
 /// The same, but not more than the first `most` bytes.
-fn first_of_output(git: &mut Command, most: u64, time: Duration) -> Result<Vec<u8>, String> {
+pub fn first_of_output(git: &mut Command, most: u64, time: Duration) -> Result<Vec<u8>, String> {
     git.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

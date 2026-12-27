@@ -9,6 +9,7 @@ scia inspect Type/method --source --refs 100 --format compact  # the definition,
 scia refs Type/method --format compact                         # every use with its line; --in PATH: those in one place
 scia refs Type/method --group-by symbol --format compact       # also the innermost fn around each use
 scia refs Type/method --count --format compact                 # only how many per file
+scia refs 'name|Type/method' --format compact                  # the uses of several, each by itself
 scia calls name --depth 2 --format compact                     # who calls it; --outgoing: what it calls
 scia find part_of_name --format compact                        # also: outline FILE, implementations Trait/method
 scia rename Type/method new_name --format compact              # a preview; nothing is written yet

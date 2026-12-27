@@ -48,6 +48,7 @@ scia refs UserService/create --format compact
 scia refs UserService/create --count
 scia refs UserService/create --group-by symbol
 scia refs UserService/create --in tests
+scia refs 'register|UserService/create' --format compact
 scia calls UserService/create --depth 3 --format compact
 scia calls UserService/create --outgoing
 scia implementations Repository/load --format compact
@@ -58,6 +59,11 @@ scia type-definition --file src/api.rs --position 4:5
 
 `--position LINE:COLUMN` asks about what stands at a place; both numbers start at 1, and a column counts characters.
 The uses of a trait's method include the calls through the trait; those of one implementation do not.
+
+`refs 'a|Type/b'` answers for up to 20 symbols, as a text search for `a|b` does, and tells the uses of each apart.
+`result.symbols` holds one entry for each, with its own `status`, `refs` and `meta`; one that is `failed` says nothing of its
+uses, only why, and costs the others nothing. `--limit` is for each, the size of the output for all together, and the
+other options are for all. To go on with a long list ask for that symbol alone, with the `--offset` its entry gives.
 
 `calls` follows functions only, level by level: `depth` is the distance, `via` the function in between, `callLines` the
 lines of the calls. `--outgoing` turns it round; what is `external` is named and not followed. A function that is only

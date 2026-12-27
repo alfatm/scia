@@ -334,6 +334,47 @@
       "additionalProperties": false
     },
     "refs": {
+      "oneOf": [
+        {"$ref": "#/$defs/uses"},
+        {
+          "type": "object",
+          "properties": {
+            "symbols": {
+              "type": "array",
+              "description": "for several symbols, as `a|b`: one entry for each",
+              "items": {"$ref": "#/$defs/usesOfSymbol"}
+            }
+          },
+          "required": ["symbols"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "usesOfSymbol": {
+      "type": "object",
+      "properties": {
+        "symbol": {"type": "string", "description": "as it was asked for"},
+        "status": {"enum": ["ok", "partial", "failed"]},
+        "refs": {"$ref": "#/$defs/uses"},
+        "meta": {"$ref": "#/$defs/meta"},
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {"type": "string"},
+            "message": {"type": "string"},
+            "retry": {"enum": ["never", "safe", "after_change"]},
+            "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
+            "candidatesTruncated": {"type": "boolean"}
+          },
+          "required": ["code", "message", "retry"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["symbol", "status"],
+      "oneOf": [{"required": ["refs", "meta"]}, {"required": ["error"]}],
+      "additionalProperties": false
+    },
+    "uses": {
       "type": "object",
       "properties": {
         "total": {"type": ["integer", "null"], "description": "null when the server did not list all"},
@@ -1186,6 +1227,17 @@
             "required": ["client", "action", "command", "said"],
             "additionalProperties": false
           }
+        },
+        "hint": {
+          "type": "object",
+          "description": "the plugin that tells Claude Code of scia after a text search for the name of a symbol; not there without Claude Code",
+          "properties": {
+            "action": {"enum": ["written", "kept", "failed"]},
+            "directory": {"type": "string"},
+            "said": {"type": "string", "description": "why it failed"}
+          },
+          "required": ["action"],
+          "additionalProperties": false
         },
         "next": {"type": "string"}
       },

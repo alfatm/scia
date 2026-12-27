@@ -21,10 +21,26 @@ use crate::cli::{Client, GlobalOptions};
 use crate::output::{Exit, Failure, Meta};
 use crate::text::digest;
 
-const FILES: [(&str, &str); 3] = [
+/// Its path below the directory, and its text.
+type File = (&'static str, &'static str);
+
+const FILES: [File; 3] = [
     ("SKILL.md", include_str!("../skills/scia/SKILL.md")),
     ("QUERYING.md", include_str!("../skills/scia/QUERYING.md")),
     ("EDITING.md", include_str!("../skills/scia/EDITING.md")),
+];
+
+/// The plugin whose hook runs `scia hint`. In the directory of the skills Claude Code loads it by itself, so nothing is
+/// written into the settings of its user, and `claude plugin disable` turns it off.
+const HINT: [File; 2] = [
+    (
+        ".claude-plugin/plugin.json",
+        include_str!("../assets/claude-hint/plugin.json"),
+    ),
+    (
+        "hooks/hooks.json",
+        include_str!("../assets/claude-hint/hooks.json"),
+    ),
 ];
 
 /// For the file an agent always has in its context: with it, ordinary work needs no skill to be loaded.
@@ -48,7 +64,7 @@ pub fn install(
     workspace: &mut Option<String>,
 ) -> Result<(Value, Meta), Failure> {
     let directory = if user {
-        user_directory(client)?
+        user_skills(client)?.join("scia")
     } else {
         let root = workspace_root(options)?;
         *workspace = Some(text_of(&root)?.to_owned());
@@ -61,20 +77,7 @@ pub fn install(
         stay_inside(&root, &directory)?;
         directory
     };
-    text_of(&directory)?;
-
-    let planned = plan(&directory, force)?;
-    fs::create_dir_all(&directory).map_err(|error| io_failure("make", &directory, &error))?;
-    let mut files = Vec::new();
-    for (name, text, changes) in planned {
-        if changes {
-            write(&directory, name, text)?;
-        }
-        let action = if changes { "written" } else { "unchanged" };
-        files.push(json!({"file": name, "action": action}));
-    }
-    // Last: after an interruption the old one still vouches for the files that were not reached.
-    write_manifest(&directory)?;
+    let files = put(&directory, &FILES, force)?;
 
     let always_read = match client {
         Client::Claude => "CLAUDE.md",
@@ -90,7 +93,32 @@ pub fn install(
     Ok((result, Meta::without_server()))
 }
 
-fn user_directory(client: Client) -> Result<PathBuf, Failure> {
+/// For all sessions of this user in Claude Code. Gives the directory, and whether something in it is new.
+pub fn install_hint() -> Result<(PathBuf, bool), Failure> {
+    let directory = user_skills(Client::Claude)?.join("scia-hint");
+    let files = put(&directory, &HINT, false)?;
+    let is_new = files.iter().any(|file| file["action"] == "written");
+    Ok((directory, is_new))
+}
+
+/// Writes the files that are not there as they should be, and says of each what it did.
+fn put(directory: &Path, files: &[File], force: bool) -> Result<Vec<Value>, Failure> {
+    text_of(directory)?;
+    let planned = plan(directory, files, force)?;
+    let mut told = Vec::new();
+    for (name, text, changes) in planned {
+        if changes {
+            write(directory, name, text)?;
+        }
+        let action = if changes { "written" } else { "unchanged" };
+        told.push(json!({"file": name, "action": action}));
+    }
+    // Last: after an interruption the old one still vouches for the files that were not reached.
+    write_manifest(directory, files)?;
+    Ok(told)
+}
+
+fn user_skills(client: Client) -> Result<PathBuf, Failure> {
     let variable = match client {
         Client::Claude => "CLAUDE_CONFIG_DIR",
         Client::Opencode => "XDG_CONFIG_HOME",
@@ -106,8 +134,8 @@ fn user_directory(client: Client) -> Result<PathBuf, Failure> {
         return Err(Failure::new("invalid_input", Exit::Input, message));
     }
     Ok(match client {
-        Client::Claude => base.join("skills/scia"),
-        Client::Opencode => base.join("opencode/skills/scia"),
+        Client::Claude => base.join("skills"),
+        Client::Opencode => base.join("opencode/skills"),
     })
 }
 
@@ -142,7 +170,11 @@ fn stay_inside(root: &Path, directory: &Path) -> Result<(), Failure> {
 
 /// Each file with whether it has to be written. Refuses, before anything is written, to overwrite what scia did not
 /// install.
-fn plan(directory: &Path, force: bool) -> Result<Vec<(&'static str, &'static str, bool)>, Failure> {
+fn plan(
+    directory: &Path,
+    files: &[File],
+    force: bool,
+) -> Result<Vec<(&'static str, &'static str, bool)>, Failure> {
     let manifest = on_disk(&directory.join(MANIFEST))?;
     let installed = manifest
         .as_ref()
@@ -153,7 +185,7 @@ fn plan(directory: &Path, force: bool) -> Result<Vec<(&'static str, &'static str
     }
     let installed = installed.and_then(Result::ok);
     let mut planned = Vec::new();
-    for (name, text) in FILES {
+    for &(name, text) in files {
         let present = on_disk(&directory.join(name))?;
         let changes = present.as_deref() != Some(text.as_bytes());
         let ours = present.is_none_or(|bytes| {
@@ -199,10 +231,10 @@ fn on_disk(path: &Path) -> Result<Option<Vec<u8>>, Failure> {
         .map_err(|error| io_failure("read", path, &error))
 }
 
-fn write_manifest(directory: &Path) -> Result<(), Failure> {
+fn write_manifest(directory: &Path, files: &[File]) -> Result<(), Failure> {
     let manifest = Manifest {
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        files: FILES
+        files: files
             .iter()
             .map(|(name, text)| ((*name).to_owned(), digest(text.as_bytes())))
             .collect(),
@@ -220,7 +252,10 @@ fn write_manifest(directory: &Path) -> Result<(), Failure> {
 /// Through a new file in the same directory, so that the old text is there until the new one is whole.
 fn write(directory: &Path, name: &str, text: &str) -> Result<(), Failure> {
     let path = directory.join(name);
-    let temporary = directory.join(format!(".{name}.{}.tmp", std::process::id()));
+    let parent = path.parent().unwrap_or(directory);
+    fs::create_dir_all(parent).map_err(|error| io_failure("make", parent, &error))?;
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let temporary = parent.join(format!(".{file}.{}.tmp", std::process::id()));
     let written = replace(&temporary, &path, text);
     if written.is_err() {
         // The first error is the one to report.

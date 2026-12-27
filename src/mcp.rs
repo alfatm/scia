@@ -18,9 +18,9 @@ use serde_json::{Map, Value, json};
 use crate::backend::{
     canonical_root, current_directory, enclosing_workspace, text_of, workspace_root,
 };
-use crate::cli::{Client, GlobalOptions, default_bytes};
+use crate::cli::{Client, GlobalOptions, default_bytes, names_in};
 use crate::gain::{Question, Session};
-use crate::output::{Exit, Failure, Format, Meta, other_symbols};
+use crate::output::{Exit, Failure, Format, Meta, of_each_symbol, other_symbols};
 use crate::schema;
 use crate::setup::NOWHERE;
 use crate::symbols::Selector;
@@ -291,6 +291,10 @@ fn parameters(command: &str, argument: &clap::Arg) -> Vec<Parameter> {
             let help = help.unwrap_or_default();
             help.split(';').next().unwrap_or_default().to_owned()
         }
+        "count" => {
+            let help = help.unwrap_or_default();
+            help.split(',').next().unwrap_or_default().to_owned()
+        }
         "position" => format!("{}: LINE:COLUMN", help.unwrap_or_default()),
         "end" => format!("{}; as LINE:COLUMN", help.unwrap_or_default()),
         "file" | "scope" => format!("{}, from the project root", help.unwrap_or_default()),
@@ -427,21 +431,33 @@ fn count(session: &Session, request: &Value, answer: &Value, tools: &[Tool]) -> 
         // The client has looked it up.
         session.described(&root, tool.command, size(tool))?;
     }
-    let selector = given["symbol"].as_str().map(Selector::parse);
-    let (Some(Ok(selector)), "refs" | "inspect" | "calls") = (selector, tool.command) else {
+    let (Some(symbol), "refs" | "inspect" | "calls") = (given["symbol"].as_str(), tool.command)
+    else {
         return Ok(());
     };
     let result = &answer["result"];
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
-    let question = Question {
-        name: selector.name(),
-        scope: given["in"].as_str(),
-        count: given["count"] == true,
-        answered: result["isError"] == false,
-        answer: text.len(),
-        others: other_symbols(text),
-    };
-    session.asked(&root, &question)
+    let names = names_in(symbol).filter(|_| tool.command == "refs");
+    let names = names.unwrap_or_else(|| vec![symbol.to_owned()]);
+    let texts = of_each_symbol(text);
+    for (at, name) in names.iter().enumerate() {
+        let Ok(selector) = Selector::parse(name) else {
+            continue;
+        };
+        // A refusal of all of them is one text.
+        let text = texts.get(at).copied().unwrap_or_default();
+        let failed = text.lines().any(|line| line.starts_with("error "));
+        let question = Question {
+            name: selector.name(),
+            scope: given["in"].as_str(),
+            count: given["count"] == true,
+            answered: result["isError"] == false && !failed,
+            answer: text.len(),
+            others: other_symbols(text),
+        };
+        session.asked(&root, &question)?;
+    }
+    Ok(())
 }
 
 /// `None` for a notification and for what is no request.

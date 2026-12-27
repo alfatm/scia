@@ -12,7 +12,7 @@ work. `--format compact` gives short lines for reading; without it a command giv
 
 ```bash
 scia inspect UserService/create --source --refs 100 --format compact  # the definition, and each use with its line
-scia refs UserService/create --format compact                         # every use with its line; --in PATH: those in one place
+scia refs UserService/create --format compact                         # every use with its line; --in PATH: those in one place; 'a|Type/b': of each
 scia refs UserService/create --group-by symbol --format compact       # also the innermost function around each use
 scia refs UserService/create --count --format compact                 # how many uses each file has; 0: the server knows of none
 scia calls UserService/create --depth 2 --format compact              # who calls it; --outgoing: what it calls
@@ -45,11 +45,11 @@ A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level 
 ## Fewer steps
 
 - Begin with the command that answers the question, not with `find`: `scia refs Type/method`, `scia rename Type/method …`.
-- One `inspect` answers what `find`, `read` and `refs` do. The lines come with the uses: no need to open files or count.
+- One `inspect` answers what `find`, `read` and `refs` do. The lines come with the uses: no need to open files.
 - `NOT COMPLETE` on the first line: this is one page. Before you count, conclude or change every use, go on with the
   `--offset` that line gives until it says `the last page`; or ask only for what you need: `--in PATH`, `--count`.
-- Look at the preview you were given and apply it. When a rename lists lines under `still_mentioned`, it leaves them as they
-  are: look at each, then `scia apply ID --mentions-checked`, and change the uses among them by hand.
+- Look at the preview, and apply it. A rename leaves the lines under `still_mentioned` as they are: look at each, then
+  `scia apply ID --mentions-checked`, and change the uses among them by hand.
 - After an `apply` run the project's formatter and build once, and after a rename `rg -w OLD_NAME` in the same command.
 
 ## What a list may lack

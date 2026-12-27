@@ -285,6 +285,7 @@ fn what_setup_writes_is_all_that_the_three_languages_need() {
         .env("XDG_CONFIG_HOME", fixture.path("config"))
         .env("XDG_STATE_HOME", fixture.path("state"))
         .env("XDG_DATA_HOME", fixture.path("data"))
+        .env("CLAUDE_CONFIG_DIR", fixture.path("claude"))
         .env("PATH", std::env::join_paths(path).unwrap())
         .output()
         .unwrap();

@@ -1,4 +1,4 @@
-//! The commands: each opens one session (`find` one for each workspace it is given), resolves or searches once, and gives
+//! The commands: each opens one session (`find` one for each workspace it is given, `refs` one for each symbol), resolves or searches once, and gives
 //! one answer.
 
 use std::collections::BTreeSet;
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::backend::{Session, SourceFile};
 use crate::calls::Calls;
 use crate::changes::changes;
-use crate::cli::{Cli, Command, McpCommand, SkillCommand, SymbolArgs};
+use crate::cli::{Cli, Command, McpCommand, SkillCommand, SymbolArgs, names_in};
 use crate::inspect::inspect;
 use crate::navigation::{self, Occurrence, Refs, Scope};
 use crate::output::{Completeness, Exit, Failure, Format, Meta, Report, SCHEMA_VERSION, Success};
@@ -21,7 +21,7 @@ use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     last_part, rank,
 };
-use crate::{actions, doctor, edit, gain, mcp, schema, setup, skill, workspaces};
+use crate::{actions, doctor, edit, gain, mcp, schema, setup, several, skill};
 
 /// The `result` and the `meta`.
 pub type Answer = Result<(Value, Meta), Failure>;
@@ -67,8 +67,12 @@ pub fn run(cli: &Cli) -> Report {
             ..
         } if options.workspace.len() > 1 => {
             let page = Page::asked(None, *limit, *all);
-            parse_selector(pattern).and_then(|_| workspaces::find(cli, page.limit))
+            parse_selector(pattern).and_then(|_| several::find(cli, page.limit))
         }
+        Command::Refs { target, .. } => match target.symbol.symbol.as_deref().and_then(names_in) {
+            Some(names) => several::refs(cli, &names, &mut workspace),
+            None => in_one_workspace(cli, &mut workspace),
+        },
         _ => in_one_workspace(cli, &mut workspace),
     };
     match answer {

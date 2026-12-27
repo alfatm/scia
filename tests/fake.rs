@@ -859,6 +859,80 @@ fn many_references_in_one_file_cost_no_more_than_one() {
 }
 
 #[test]
+fn several_symbols_share_the_output_and_each_tells_how_to_go_on() {
+    let text = "fn target() {}\nfn other() {}\n";
+    let uses = "target(); other();\n".repeat(150);
+    let fake = Fake::new(&[(LIB, text), (USES, &uses)]);
+    let defined = |name: &str| {
+        let line = format!("fn {name}() {{}}");
+        symbol(text, name, FUNCTION, &line, json!([]))
+    };
+    let references: Vec<Value> = (0..150)
+        .map(|line| {
+            let range = json!({"start": {"line": line, "character": 0}, "end": {"line": line, "character": 6}});
+            json!({"uri": fake.uri(USES), "range": range})
+        })
+        .collect();
+    fake.answers(&json!({
+        REFERENCES: {"result": references},
+        fake.symbols_of(LIB): {"result": [defined("target"), defined("other")]},
+        fake.symbols_of(USES): {"result": []},
+    }));
+    let ask =
+        |symbol: &str, more: &[&str]| fake.scia(&[&["refs", symbol, "--file", LIB], more].concat());
+    let sizes = |answer: &Value| -> Vec<usize> {
+        let groups = answer["result"]["symbols"].as_array().unwrap().iter();
+        let items = groups.map(|group| group["refs"]["items"].as_array().unwrap().len());
+        items.collect()
+    };
+    assert_eq!(sizes(&ask("target|other", &[]).ok()), [150, 150]);
+
+    let cut = ask("target|other", &["--max-output-bytes", "6000"]);
+    assert!(cut.stdout().len() <= 6000);
+    let cut = cut.ok();
+    assert_eq!(cut["meta"]["truncationReason"], "max_output_bytes");
+    let [first, second] = sizes(&cut)[..] else {
+        panic!("{cut}");
+    };
+    assert!(first > 5 && first - second <= 1, "{first} {second}");
+    let groups = &cut["result"]["symbols"];
+    assert_eq!(
+        (&groups[1]["status"], &groups[1]["refs"]["total"]),
+        (&json!("partial"), &json!(150))
+    );
+    let next = groups[1]["refs"]["page"]["next"].as_str().unwrap();
+    let rest = ask("other", &["--offset", next, "--all"]).ok();
+    let rest = rest["result"]["items"].as_array().unwrap().len();
+    assert_eq!(rest, 150 - second);
+
+    let shown = ask(
+        "target|other",
+        &["--format", "compact", "--max-output-bytes", "3000"],
+    );
+    let shown = shown.stdout();
+    assert!(shown.len() <= 3000);
+    let told = scia::output::of_each_symbol(shown);
+    assert_eq!(told.concat(), shown);
+    for (told, name) in told.iter().zip(["symbol target\n", "symbol other\n"]) {
+        assert!(told.contains(name), "{told}");
+        let next = "; for the next ones call `refs` with this symbol alone and offset ";
+        assert!(told.contains(next), "{told}");
+        assert!(told.contains("\n150 references"), "{told}");
+    }
+    // With no room for a use there is still the number of them.
+    let least = ask(
+        "target|other",
+        &["--format", "compact", "--max-output-bytes", "1024"],
+    );
+    assert!(
+        least.stdout().contains("150 references"),
+        "{}",
+        least.stdout()
+    );
+    assert!(least.stdout().len() <= 1024);
+}
+
+#[test]
 fn a_cut_list_of_references_tells_the_total_or_that_it_is_unknown() {
     let cut = |fake: &Fake, limit: &str| {
         let answer = fake

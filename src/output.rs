@@ -376,6 +376,20 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
             render(&success)
         });
         counts.find(|text| text.len() <= max_bytes)
+    } else if let Some(Value::Array(groups)) = success.result.get("symbols").cloned() {
+        let sizes = groups.iter().map(|group| {
+            let lists = ["items", "files"].map(|field| entries(&group["refs"][field]));
+            lists.into_iter().flatten().sum::<usize>()
+        });
+        let total = sizes.sum();
+        let mut with = |count: usize| {
+            success.result["symbols"] = json!(share_uses(&groups, count, "max_output_bytes"));
+            render(&success)
+        };
+        // Even with no use shown: how many each has, and what failed, is worth an answer.
+        let count = largest(total, |count| with(count).len() <= max_bytes);
+        let text = with(count);
+        (text.len() <= max_bytes).then_some(text)
     } else if let Some(Value::Array(items)) = success.result.get("items").cloned() {
         let whole = (json!(items), success.result["page"].clone());
         shrink(items.len(), max_bytes, |count| {
@@ -430,31 +444,29 @@ fn fit(mut success: Success, format: Format, max_bytes: usize) -> Result<String,
 /// nothing of them.
 fn without_extras(success: &Success) -> Option<Success> {
     let mut shorter = success.clone();
-    let list = if shorter.result["target"].is_object() {
-        &mut shorter.result["refs"]
+    let result = &mut shorter.result;
+    let lists: Vec<&mut Value> = if result["symbols"].is_array() {
+        let groups = result["symbols"].as_array_mut().into_iter().flatten();
+        groups.filter_map(|group| group.get_mut("refs")).collect()
+    } else if result["target"].is_object() {
+        vec![&mut result["refs"]]
     } else {
-        &mut shorter.result
+        vec![result]
     };
-    let list = list.as_object_mut()?;
-    let elsewhere = list.remove("elsewhere");
-    let page = list.get_mut("page").and_then(Value::as_object_mut);
-    let left = page.and_then(|page| page.remove("left"));
-    (elsewhere.is_some() || left.is_some()).then_some(shorter)
+    let mut said = false;
+    for list in lists.into_iter().filter_map(Value::as_object_mut) {
+        let elsewhere = list.remove("elsewhere");
+        let page = list.get_mut("page").and_then(Value::as_object_mut);
+        let left = page.and_then(|page| page.remove("left"));
+        said |= elsewhere.is_some() || left.is_some();
+    }
+    said.then_some(shorter)
 }
 
 /// `count` items of the workspaces of one answer, taken from each in turn, so that one with many does not push out the rest.
 pub fn share(groups: &[Value], count: usize, reason: &str) -> Vec<Value> {
     let sizes = group_sizes(groups);
-    let mut kept = vec![0; groups.len()];
-    let mut left = count;
-    for round in 0..sizes.iter().copied().max().unwrap_or_default() {
-        for (kept, size) in kept.iter_mut().zip(&sizes) {
-            if round < *size && left > 0 {
-                *kept += 1;
-                left -= 1;
-            }
-        }
-    }
+    let kept = even_parts(&sizes, count);
     let mut groups = groups.to_vec();
     for ((group, kept), size) in groups.iter_mut().zip(kept).zip(sizes) {
         if kept < size {
@@ -463,6 +475,49 @@ pub fn share(groups: &[Value], count: usize, reason: &str) -> Vec<Value> {
         }
     }
     groups
+}
+
+/// The same for the uses of several symbols, whose lists have pages.
+fn share_uses(groups: &[Value], count: usize, reason: &str) -> Vec<Value> {
+    let field = |group: &Value| {
+        if group["refs"]["files"].is_array() {
+            "files"
+        } else {
+            "items"
+        }
+    };
+    let size = |group: &Value| entries(&group["refs"][field(group)]).unwrap_or_default();
+    let sizes: Vec<usize> = groups.iter().map(size).collect();
+    let kept = even_parts(&sizes, count);
+    let mut groups = groups.to_vec();
+    for ((group, kept), size) in groups.iter_mut().zip(kept).zip(sizes) {
+        if kept < size {
+            let field = field(group);
+            let refs = &mut group["refs"];
+            let whole = (refs[field].clone(), refs["page"].clone());
+            keep_first(refs, field, &whole, kept);
+            if field == "files" {
+                refs["filesTruncated"] = json!(true);
+            }
+            mark_group_cut(group, reason);
+        }
+    }
+    groups
+}
+
+/// How many entries each list keeps when all keep `count`: one of each in turn.
+fn even_parts(sizes: &[usize], count: usize) -> Vec<usize> {
+    let mut kept = vec![0; sizes.len()];
+    let mut left = count;
+    for round in 0..sizes.iter().copied().max().unwrap_or_default() {
+        for (kept, size) in kept.iter_mut().zip(sizes) {
+            if round < *size && left > 0 {
+                *kept += 1;
+                left -= 1;
+            }
+        }
+    }
+    kept
 }
 
 /// How many items each workspace has; one that failed has none.
@@ -574,7 +629,7 @@ fn files_left(dropped: &[Value], known: &Value) -> Value {
     json!(files)
 }
 
-fn first(value: &Value, count: usize) -> Value {
+pub fn first(value: &Value, count: usize) -> Value {
     match value {
         Value::Array(items) => json!(items[..count]),
         Value::String(source) => {
@@ -824,10 +879,21 @@ fn success_compact(success: &Success) -> String {
     let result = &success.result;
     let mut text = String::new();
     // Before all else: who does not see that there is more takes the page for the whole.
-    page_lines(&mut text, success);
+    let reason = success.meta.truncated.as_deref();
+    page_lines(
+        &mut text,
+        success.command,
+        result,
+        reason,
+        "make the same call with",
+    );
     // Agents read a long answer through `head`, and a warning at its end cost them another step.
     meta_lines(&mut text, &meta_json(&success.meta));
     match success.command {
+        "refs" if result["symbols"].is_array() => {
+            let groups = result["symbols"].as_array();
+            uses_of_each(&mut text, groups.map_or(&[][..], Vec::as_slice));
+        }
         "refs" if result["files"].is_array() => counts(&mut text, result),
         "refs" => references(&mut text, result),
         "calls" => calls(&mut text, result),
@@ -865,30 +931,27 @@ fn success_compact(success: &Success) -> String {
 }
 
 /// Which part of a list or a source this is, and how to get the next.
-fn page_lines(text: &mut String, success: &Success) {
-    let result = &success.result;
+fn page_lines(text: &mut String, command: &str, result: &Value, reason: Option<&str>, again: &str) {
     // What it lists, and how to find what the server or a limit has kept out of the list.
-    let (what, others) = match success.command {
+    let (what, others) = match command {
         "refs" => ("uses", "search the text for the others"),
         "calls" => ("functions", "ask about one of these for more"),
         "read" => ("lines", ""),
         "find" => ("symbols", "a longer name or a text search finds others"),
         _ => ("symbols", ""),
     };
-    let reason = success.meta.truncated.as_deref();
     if result["workspaces"].is_array() && reason.is_some() {
         line(
             text,
             "! NOT COMPLETE: only the best matches of each workspace; ask one alone for more",
         );
     }
-    if let Some(reason) = reason.filter(|_| success.command == "refs" && result["files"].is_array())
-    {
+    if let Some(reason) = reason.filter(|_| command == "refs" && result["files"].is_array()) {
         let told = format!("! NOT COMPLETE: some uses are in no count ({reason}); {others}");
         line(text, &told);
     }
     // Of what `find` gives, the first page is mostly enough.
-    let ranked = success.command == "find";
+    let ranked = command == "find";
     let cut = if ranked {
         "the best matches first"
     } else {
@@ -897,7 +960,7 @@ fn page_lines(text: &mut String, success: &Success) {
     if let Some((range, next)) = page_of(result, what) {
         let told = match (next, reason) {
             (Some(next), _) => {
-                format!("! {cut}: {range}; for the next ones make the same call with offset {next}")
+                format!("! {cut}: {range}; for the next ones {again} offset {next}")
             }
             (None, Some(reason)) => {
                 format!("! NOT COMPLETE: {range}, and no more can be listed ({reason}); {others}")
@@ -975,6 +1038,66 @@ fn meta_lines(text: &mut String, meta: &Value) {
     if let Some(timings) = meta.get("timings") {
         line(text, &format!("timings  {timings}"));
     }
+}
+
+/// How the uses of one of several symbols begin.
+const ONE_SYMBOL: &str = "symbol ";
+
+fn uses_of_each(text: &mut String, groups: &[Value]) {
+    for group in groups {
+        let field = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        line(text, &format!("{ONE_SYMBOL}{}", field(&group["symbol"])));
+        if group["status"] == "failed" {
+            let error = &group["error"];
+            let told = format!(
+                "error {}: {}",
+                field(&error["code"]),
+                field(&error["message"])
+            );
+            line(text, &told);
+            for candidate in error["candidates"].as_array().into_iter().flatten() {
+                line(text, &format!("  {}", symbol_line(candidate, &Value::Null)));
+            }
+            if error["candidatesTruncated"] == true {
+                line(text, "  and more");
+            }
+            continue;
+        }
+        let (refs, meta) = (&group["refs"], &group["meta"]);
+        let reason = meta["truncationReason"].as_str();
+        let alone = "call `refs` with this symbol alone and";
+        page_lines(text, "refs", refs, reason, alone);
+        let nothing = refs["items"].as_array().is_some_and(Vec::is_empty);
+        if nothing && reason.is_some() {
+            let told = "! NOT COMPLETE: its uses are left out: call `refs` with this symbol alone";
+            line(text, told);
+        }
+        meta_lines(text, meta);
+        if refs["files"].is_array() {
+            counts(text, refs);
+        } else {
+            references(text, refs);
+        }
+    }
+}
+
+/// The text of an answer about several symbols, for each its own; any other is one.
+pub fn of_each_symbol(answer: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = Vec::new();
+    let mut at = 0;
+    for line in answer.split_inclusive('\n') {
+        if line.starts_with(ONE_SYMBOL) {
+            starts.push(at);
+        }
+        at += line.len();
+    }
+    // What stands before the first belongs to it.
+    let ends = starts.iter().skip(1).copied().chain([answer.len()]);
+    let begins = [0].into_iter().chain(starts.iter().skip(1).copied());
+    begins
+        .zip(ends)
+        .map(|(from, to)| &answer[from..to])
+        .collect()
 }
 
 /// Each workspace under its own root, because the files in the lines are relative to it.
@@ -1153,6 +1276,23 @@ fn set_up(text: &mut String, result: &Value) {
         line(text, &format!("{name}  {action}  {command}"));
         if action == "failed" {
             block(text, &word(&client["said"]));
+        }
+    }
+    let hint = &result["hint"];
+    if hint.is_object() {
+        let (action, directory) = (word(&hint["action"]), word(&hint["directory"]));
+        line(
+            text,
+            &format!(
+                "hint after a text search, in claude  {action}  {directory}{}",
+                word(&hint["said"])
+            ),
+        );
+        if action != "failed" {
+            line(
+                text,
+                "  off with `claude plugin disable scia-hint@skills-dir`",
+            );
         }
     }
     line(text, &format!("next: {}", word(&result["next"])));

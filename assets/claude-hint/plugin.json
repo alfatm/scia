@@ -1,0 +1,4 @@
+{
+  "name": "scia-hint",
+  "description": "After a text search for the name of a symbol, tells the agent which question to scia answers it. At most three times for each agent."
+}
