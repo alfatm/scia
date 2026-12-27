@@ -81,7 +81,8 @@ workspace.
 
 ### Which tools matter most
 
-A tool is hot when agents call it often and it saves them much. Heat is one times the other, in percent:
+**Operational tools** work on your code: 17 of the 21. One is hot when agents call it often and it saves them much. Heat is one
+times the other, in percent:
 
 | Heat | Tool | Runs that call it | Input tokens in these tasks, on average | What it is for |
 |---|---|---|---|---|
@@ -89,9 +90,19 @@ A tool is hot when agents call it often and it saves them much. Heat is one time
 | **19, hot** | `inspect` | 49% | 40% fewer | the definition, its uses and errors in one answer |
 | **4, warm** | `calls` | 11% | 37% fewer | who calls a function, over several levels |
 | **2, warm** | `rename` with `apply` | 16% | 11% fewer, none in Svelte | a rename in two calls instead of an edit at each use |
-| helper | `definition`, `find`, `doctor` | 8 to 12% | no gain of their own | settle a doubtful line, find a name, tell why there is no answer |
+| helper | `definition`, `find` | 12% and 8% | no gain of their own | settle a doubtful line, find a name |
 | cold | `hover`, `read`, `outline`, `implementations`, `act` | 3% or fewer | too few runs to tell | |
-| not measured | `replace`, `insert`, `delete`, `actions`, `diagnostics`, `preview_show`, `receipt_show`, `recovery_status` | none | | no task asked for them, which does not make them useless: `recovery_status` is for the day an `apply` is interrupted |
+| not measured | `replace`, `insert`, `delete`, `actions`, `diagnostics` | none | | no task asked for them |
+
+**Maintenance tools** look after scia itself, its server, previews and receipts. They save no tokens and have no heat: they are
+for the time when something is in the way.
+
+| Tool | When | Runs that call it |
+|---|---|---|
+| `doctor` | the language server does not answer, or is not set up | 8% |
+| `preview_show` | the diff of a preview has to be seen again, or did not fit into the answer | none |
+| `receipt_show` | what did an `apply` write? | none |
+| `recovery_status` | an `apply` was interrupted, or its answer was lost | none |
 
 From 904 runs with scia and 237 without, of Haiku 5.5 on twelve tasks and Qwen 4 35B on fourteen; each task counts the same,
 and so does each model. Most of these tasks ask for uses or callers and three for a rename, so other work has another order.
