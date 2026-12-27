@@ -17,8 +17,8 @@ use crate::resolve::{
     MAX_FILES, Search, Target, parse_selector, range_unknown, resolve_to_read, search_workspace,
 };
 use crate::symbols::{
-    MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, path_of,
-    rank,
+    MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
+    last_part, rank,
 };
 use crate::{actions, doctor, edit, mcp, schema, setup, skill, workspaces};
 
@@ -126,15 +126,14 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             offset,
             all,
         } => {
-            parse_selector(pattern)?;
+            let selector = parse_selector(pattern)?;
             let scope = scope
                 .as_deref()
                 .map(|scope| session.argument(scope))
                 .transpose()?;
-            let path = path_of(pattern);
             let find = Find {
-                pattern: path.as_deref().unwrap_or(pattern),
-                name: pattern,
+                pattern,
+                selector,
                 scope,
                 kind: *kind,
                 page: Page::asked(*offset, *limit, *all),
@@ -277,8 +276,7 @@ fn version() -> (Value, Meta) {
 
 struct Find<'a> {
     pattern: &'a str,
-    /// The pattern as it was given, which may be a name too: TypeScript calls `namespace A.B` so.
-    name: &'a str,
+    selector: Selector,
     /// Workspace-relative directory; empty is the whole workspace.
     scope: Option<String>,
     kind: Option<SymbolKind>,
@@ -304,7 +302,7 @@ impl Find<'_> {
             }
             return Ok((result, meta));
         }
-        let name = self.pattern.rsplit('/').next().unwrap_or_default();
+        let name = self.selector.name();
         let mut search = search_workspace(session, name, None)?;
         if search.external > 0 {
             let message = format!("{} symbols outside the workspace", search.external);
@@ -315,7 +313,7 @@ impl Find<'_> {
         }
         search.candidates.retain(|(file, _)| self.in_scope(file));
         let (cut, gap, servers) = (search.cut.take(), search.gap.take(), search.servers);
-        let (mut result, reasons) = if self.pattern.contains('/') {
+        let (mut result, reasons) = if self.selector.is_path() {
             self.nested(session, &search, name)?
         } else {
             self.named(session, search)?
@@ -498,12 +496,14 @@ impl Find<'_> {
 
     /// Only the last segment of a path may match in part.
     fn symbol_rank(&self, symbol: &Symbol) -> Option<MatchRank> {
-        let Some((ancestors, name)) = self.pattern.rsplit_once('/') else {
-            return rank(symbol.name(), self.pattern);
-        };
-        let selector = Selector::parse(&format!("{ancestors}/{}", symbol.name())).ok()?;
-        let by_path = rank(symbol.name(), name).filter(|_| selector.matches(symbol));
-        by_path.or_else(|| rank(symbol.name(), self.name))
+        let name = last_part(symbol.name());
+        let by_path = rank(name, self.selector.name())
+            .filter(|_| self.selector.with_name(name).matches(symbol));
+        if self.pattern.contains('/') {
+            return by_path;
+        }
+        // `api.users` may also be a part of a longer name, such as the title of a test.
+        by_path.or_else(|| rank(symbol.name(), self.pattern))
     }
 
     /// The page of them, and whether it leaves some to the next.

@@ -23,7 +23,7 @@ use crate::projects::{COMPONENTS, SCRIPTS, has_extension};
 use crate::resolve::{
     Target, inside, parse_selector, range_unknown, resolve_locator, resolve_target,
 };
-use crate::symbols::{Precision, Selector, SourceLocator, SymbolKind, path_of};
+use crate::symbols::{Precision, SourceLocator, SymbolKind};
 use crate::text::{LspRange, Position, Snapshot, SnapshotError};
 use crate::unresolved::Unresolved;
 
@@ -243,21 +243,14 @@ fn edit_target(session: &mut Session, edit: &EditArgs) -> Result<Target, Failure
         }
         return resolve_target(session, symbol, Some(file), edit.kind);
     };
-    let names = edit
-        .symbol
-        .iter()
-        .cloned()
-        .chain(edit.symbol.as_deref().and_then(path_of));
-    let names: Vec<Selector> = names
-        .map(|name| parse_selector(&name))
-        .collect::<Result<_, _>>()?;
+    let selector = edit.symbol.as_deref().map(parse_selector).transpose()?;
     let file = edit
         .file
         .as_deref()
         .map(|file| session.argument(file))
         .transpose()?;
     let target = resolve_locator(session, locator)?;
-    let same_symbol = names.is_empty() || names.iter().any(|name| name.matches(&target.symbol));
+    let same_symbol = selector.is_none_or(|selector| selector.matches(&target.symbol));
     let same_file = file.is_none_or(|file| file == target.file.file);
     if !(same_symbol && same_file) {
         let message = format!(

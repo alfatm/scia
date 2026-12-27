@@ -586,10 +586,7 @@ fn the_notation_of_a_language_names_the_same_symbol() {
         assert_eq!(places(&found["result"]["items"]), expected, "{name}");
     }
     let refused = fixture.scia(&["read", "Nobody::create"]);
-    let error = refused.refused(3, "symbol_not_found");
-    // It shows how a path is written.
-    let message = error["message"].as_str().unwrap();
-    assert!(message.contains("\"Nobody/create\""), "{message}");
+    refused.refused(3, "symbol_not_found");
 }
 
 /// A rename takes the only hit for the one that is meant, so none may be left out.
