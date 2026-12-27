@@ -352,7 +352,10 @@ The tasks were written before any run, and the answers come from the compiler. Q
   text. Asked with `file` and `position`, `definition` names the right method for both.
   Its description did not say so. Now it does, and `b3` was right in 20 of 20 more runs, 16 of which asked in this way; before it was
   three of five. That the text made the answers right is likely and not proven: 4 of 5 against 20 of 20 may be chance.
-- **Tokens** are 44% fewer (95% range by bootstrap: 2 to 67%). **Time** is 40% more, which may be chance (16% less to 78% more); a cold
+- **All four tasks again with that version**: 34 of 35 right, 63% fewer input tokens than without scia (42 to 78%), and 33% more time,
+  which may be chance (27% less to 70% more). One run of `b1` left out a function. scia had listed it, and the agent lost it on the
+  way to its answer: the name differs from that of its neighbour only by an ending.
+- **Tokens** in the table are 44% fewer (95% range by bootstrap: 2 to 67%). **Time** is 40% more, which may be chance (16% less to 78% more); a cold
   start of about eight seconds is part of each run with scia.
 - **The first version of one answer was wrong, and not scia.** The compiler had kept silent about one call of `b2`, which both arms
   had named. It was asked again without the attribute that silenced it, and the first run of each arm was judged again.
@@ -430,7 +433,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
-| 2026-12-27 | `7272075` and after: whose method a call calls | `b3` through MCP, Qwen 4 35B in OpenCode, free | 20 | 13 to 40 | [bevy](benchmarks/2026-12-27-bevy.json), `whose` |
+| 2026-12-27 | `7272075` and after: whose method a call calls | the four tasks in bevy through MCP, Qwen 4 35B in OpenCode, free | 35 | 10 to 184 | [bevy](benchmarks/2026-12-27-bevy.json), `whose` |
 | 2026-12-27 | up to `d2b5f73`: questions that are asked again | four tasks in bevy, without scia and through MCP, Qwen 4 35B in OpenCode, free; speed in bevy | 40, and 1 of the speed | 8 to 142; speed 9 to 74 | [bevy](benchmarks/2026-12-27-bevy.json) |
 | 2026-12-27 | `4839905` and `1403a37`: two tools at once | `n5`, `n6`, `h9` and `h6` through MCP, Haiku 5.5, $0.51 | 80 in all | 9 to 213 | [hot](benchmarks/2026-12-27-hot.json) |
 | 2026-12-27 | 1.2.0, and `4839905`: `Type::method` | all fourteen tasks, without scia and through MCP, Qwen 4 35B in OpenCode, free | 152 in all | 15 to 732 | [qwen4](benchmarks/2026-12-27-qwen4.json) |
