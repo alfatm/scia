@@ -4234,3 +4234,413 @@ done",
     assert_eq!(calls(), [""; 0]);
     assert_eq!(text(), "version = ");
 }
+
+impl Fixture {
+    #[track_caller]
+    fn commit(&self) {
+        for arguments in [&["add", "."][..], &["commit", "--quiet", "-m", "x"]] {
+            let git = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(arguments)
+                .current_dir(self.workspace())
+                .status();
+            assert!(git.unwrap().success());
+        }
+    }
+
+    fn replace(&self, file: &str, old: &str, new: &str) {
+        let text = self.text(file);
+        assert!(text.contains(old), "{old}");
+        self.write(file, &text.replace(old, new));
+    }
+
+    /// What `changes` says of each definition, and `file:line` of what is left.
+    #[track_caller]
+    fn left(&self, arguments: &[&str]) -> (Vec<String>, Vec<String>) {
+        let answer = self.scia(&[&["changes"], arguments].concat()).ok();
+        let list = |name: &str| answer["result"][name].as_array().unwrap().clone();
+        let field = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let changes = list("definitions");
+        let changes = changes
+            .iter()
+            .map(|one| format!("{} {}", field(&one["path"]), field(&one["change"])));
+        let lines = list("items");
+        let lines = lines
+            .iter()
+            .map(|item| format!("{}:{}", field(&item["file"]), item["line"]));
+        (changes.collect(), lines.collect())
+    }
+}
+
+const NOTHING: ([&str; 0], [&str; 0]) = ([], []);
+
+fn both<'a>((changes, lines): &'a (Vec<String>, Vec<String>)) -> (Vec<&'a str>, Vec<&'a str>) {
+    let all = |list: &'a [String]| list.iter().map(String::as_str).collect();
+    (all(changes), all(lines))
+}
+
+#[test]
+fn a_change_tells_which_uses_it_has_forgotten() {
+    const SERVICE: &str = "src/service.rs";
+    const API: &str = "src/api.rs";
+    const TEST: &str = "tests/service.rs";
+    let fixture = Fixture::cold();
+    let refused = fixture.scia(&["changes"]).refused(2, "no_changes_known");
+    assert!(
+        refused["message"].as_str().unwrap().contains("HEAD"),
+        "{refused}"
+    );
+    fixture.commit();
+    // Without a server: there is nothing to ask it.
+    let left = fixture.left(&[]);
+    assert_eq!(both(&left), (NOTHING.0.to_vec(), NOTHING.1.to_vec()));
+    fixture.replace(SERVICE, "    42\n", "    43\n");
+    let left = fixture.left(&[]);
+    assert_eq!(both(&left), (NOTHING.0.to_vec(), NOTHING.1.to_vec()));
+    assert!(!fixture.has_owner_files());
+
+    // The other `create` keeps its name, and its use stays out of the list.
+    fixture.replace(
+        SERVICE,
+        "pub fn create(&mut self, name",
+        "pub fn add(&mut self, name",
+    );
+    fixture.replace(
+        TEST,
+        "(\"🚀 я\", users.create(\"Eve\"))",
+        "(\"🚀 я\", users.add(\"Eve\"))",
+    );
+    let left = fixture.left(&[]);
+    assert_eq!(
+        both(&left),
+        (
+            vec!["impl UserService/create removed"],
+            vec!["src/api.rs:4", "tests/service.rs:7"]
+        )
+    );
+
+    fixture.replace(API, "service.create", "service.add");
+    fixture.replace(TEST, "users.create", "users.add");
+    let left = fixture.left(&[]);
+    assert_eq!(
+        both(&left),
+        (vec!["impl UserService/create removed"], vec![])
+    );
+    fixture.commit();
+
+    // The import needs no change, and one call has got its argument, in a line of its own.
+    fixture.replace(API, "id: u32) -> String", "id: u32, none: &str) -> String");
+    fixture.replace(
+        TEST,
+        "find(&users, 2)",
+        "find(\n        &users,\n        2,\n        \"\",\n    )",
+    );
+    let left = fixture.left(&[]);
+    assert_eq!(
+        both(&left),
+        (vec!["find changed"], vec!["tests/service.rs:20"])
+    );
+    // Since the commit before, with what is not committed yet.
+    let left = fixture.left(&["HEAD~1"]);
+    assert_eq!(
+        both(&left),
+        (
+            vec!["find changed", "impl UserService/create removed"],
+            vec!["tests/service.rs:20"]
+        )
+    );
+    for base in ["none", "--output=x", "HEAD:src"] {
+        fixture
+            .scia(&["changes", "--", base])
+            .refused(2, "no_changes_known");
+    }
+    assert!(!fixture.workspace().join("x").exists());
+
+    let told = fixture.scia(&["changes", "--format", "compact"]);
+    let told = told.stdout();
+    assert!(
+        told.contains("  now  pub fn find(repository: &dyn Repository, id: u32, none: &str)"),
+        "{told}"
+    );
+    assert!(
+        told.contains("  tests/service.rs:20  assert_eq!(find(&orders, 2), \"none\");"),
+        "{told}"
+    );
+
+    // A new file is new as a whole, and what it took from another has moved.
+    std::fs::remove_file(fixture.workspace().join(API)).unwrap();
+    fixture.write("src/apis.rs", "pub fn register() {}\n");
+    fixture.replace("src/lib.rs", "pub mod api;", "pub mod apis;");
+    let left = fixture.left(&[]);
+    assert_eq!(
+        both(&left),
+        (
+            vec!["register moved", "find removed", "api removed"],
+            vec![
+                "tests/service.rs:1",
+                "tests/service.rs:8",
+                "tests/service.rs:1",
+                "tests/service.rs:9",
+                "tests/service.rs:20",
+                "tests/service.rs:1"
+            ]
+        )
+    );
+}
+
+/// Each kind of it once, with what the answer says when it does not know.
+#[test]
+fn what_a_change_has_forgotten_is_told_with_its_doubts() {
+    const SHAPES: &str = "src/users.rs";
+    const USES: &str = "src/uses.rs";
+    const CALLS: &str = "use crate::users::{Conf, Other, area};\nuse crate::users::find;\n\npub fn call() {\n    println!();\n    let _ = find(1);\n    let old = 1;\n    let _ = Conf { name: 1, old };\n    let _ = Other { old };\n    let conf = Conf::again(old);\n    let _ = conf.old;\n    let _ = area(1, 2);\n}\n";
+    let many = |count: u32| -> String {
+        (0..count)
+            .map(|n| format!("pub fn f{n}() {{}}\n"))
+            .collect()
+    };
+    let fixture = Fixture::cold_with(|workspace| {
+        let write = |file: &str, text: &str| std::fs::write(workspace.join(file), text).unwrap();
+        let root = std::fs::read_to_string(workspace.join("src/lib.rs")).unwrap();
+        write(
+            "src/lib.rs",
+            &format!("{root}pub mod users;\npub mod uses;\npub mod many;\n"),
+        );
+        write(
+            SHAPES,
+            "pub struct Conf {\n    pub name: u32,\n    pub old: u32,\n}\n\nimpl Conf {\n    pub fn again(old: u32) -> Self {\n        Self { name: 1, old }\n    }\n}\n\npub struct Other {\n    pub old: u32,\n}\n\npub fn find(id: u32) -> u32 {\n    id\n}\n\npub fn area(width: u32, height: u32) -> u32 {\n    width + height\n}\n",
+        );
+        write(USES, CALLS);
+        write(
+            "src/orphan.rs",
+            "fn none() {\n    let _ = crate::users::find(3);\n}\n",
+        );
+        write("src/many.rs", &many(60));
+        write("view.js", "export function view(a) {}\n");
+        write("notes.py", "a = 1\n");
+    });
+    fixture.commit();
+    let told = |answer: &Value| -> Vec<String> {
+        let items = answer["result"]["items"].as_array().unwrap().iter();
+        let told = items.map(|item| {
+            let doubt = item["doubt"].as_str().unwrap_or("use");
+            format!(
+                "{}:{} {doubt}",
+                item["file"].as_str().unwrap(),
+                item["line"]
+            )
+        });
+        told.collect()
+    };
+    let codes = |answer: &Value| -> Vec<String> {
+        let warnings = answer["meta"]["warnings"].as_array().unwrap().iter();
+        warnings
+            .map(|warning| warning["code"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let reset = |file: &str| {
+        let git = Command::new("git")
+            .args(["checkout", "--quiet", "HEAD", "--", file])
+            .current_dir(fixture.workspace())
+            .status();
+        assert!(git.unwrap().success());
+    };
+    let compact = || {
+        let told = fixture.scia(&["changes", "--format", "compact"]);
+        told.stdout().to_owned()
+    };
+
+    // Nothing at all, and what is not read.
+    assert!(
+        compact().starts_with("nothing is changed since "),
+        "{}",
+        compact()
+    );
+    fixture.replace("notes.py", "1", "2");
+    let answer = fixture.scia(&["changes"]).ok();
+    assert_eq!(
+        (&answer["result"]["files"], &answer["result"]["otherFiles"]),
+        (&json!(0), &json!(1))
+    );
+    reset("notes.py");
+
+    // The line above the call is gone, which does not change the call. `use` stands in `users` too.
+    fixture.replace(SHAPES, "find(id: u32)", "find(id: u64)");
+    fixture.replace(USES, "    println!();\n", "");
+    let answer = fixture.scia(&["changes"]).ok();
+    assert_eq!(
+        told(&answer),
+        ["src/uses.rs:5 use", "src/orphan.rs:2 unloaded"],
+        "{answer}"
+    );
+    assert_eq!(answer["result"]["definitions"][0]["uses"], 1);
+    reset(USES);
+    reset(SHAPES);
+
+    // A field that is named like a variable where it is given.
+    fixture.replace(
+        SHAPES,
+        "    pub name: u32,\n    pub old: u32,\n",
+        "    pub name: u32,\n",
+    );
+    let answer = fixture.scia(&["changes"]).ok();
+    assert_eq!(
+        told(&answer),
+        [
+            "src/uses.rs:11 use",
+            "src/users.rs:7 use",
+            "src/uses.rs:8 use"
+        ],
+        "{answer}"
+    );
+    reset(SHAPES);
+
+    // No compiler tells this one.
+    fixture.replace(SHAPES, "width: u32, height: u32", "height: u32, width: u32");
+    assert_eq!(
+        told(&fixture.scia(&["changes"]).ok()),
+        ["src/uses.rs:12 use"]
+    );
+
+    // One without a server does not keep the others back, and is told.
+    fixture.replace("view.js", "view(a)", "view(a, b)");
+    let answer = fixture.scia(&["changes"]).ok();
+    assert_eq!(told(&answer), ["src/uses.rs:12 use"]);
+    assert_eq!(
+        answer["result"]["skipped"],
+        json!({"total": 1, "definitions": ["view"]})
+    );
+    assert!(
+        codes(&answer).contains(&"server_not_searched".to_owned()),
+        "{answer}"
+    );
+    assert_eq!(answer["meta"]["truncated"], true);
+    // Alone it is the answer.
+    reset(SHAPES);
+    fixture.scia(&["changes"]).refused(5, "backend_blocked");
+    reset("view.js");
+
+    // The server takes each for what is called so and is still there.
+    let own = "pub struct Size {\n    pub size: u8,\n}\n\nimpl Size {\n    pub fn size(&self) -> u8 {\n        self.size\n    }\n}\n\npub const OLD: u8 = 1;\n";
+    fixture.write("src/many.rs", own);
+    fixture.write(
+        USES,
+        "use crate::many::*;\n\npub fn call(of: &Size) -> u8 {\n    match of.size {\n        OLD => of.size(),\n        _ => 2,\n    }\n}\n",
+    );
+    fixture.commit();
+    for (old, new, line) in [
+        ("    pub fn size(&self)", "    pub fn sized(&self)", 5),
+        ("pub size: u8", "pub sized: u8", 4),
+        ("pub const OLD: u8 = 1;", "", 5),
+    ] {
+        fixture.replace("src/many.rs", old, new);
+        let answer = fixture.scia(&["changes"]).ok();
+        let line = format!("{USES}:{line} use");
+        assert!(told(&answer).contains(&line), "{old}: {answer}");
+        reset("src/many.rs");
+    }
+
+    // What sees it as before has nothing to change.
+    fixture.write(
+        USES,
+        "use crate::many::OLD;\n\npub fn call() -> u8 {\n    OLD\n}\n",
+    );
+    fixture.write(
+        "src/many.rs",
+        &format!("{own}pub fn call() -> u8 {{\n    OLD\n}}\n"),
+    );
+    fixture.commit();
+    fixture.replace("src/many.rs", "pub const OLD", "const OLD");
+    let answer = fixture.scia(&["changes"]).ok();
+    let left = told(&answer);
+    assert!(left.contains(&"src/uses.rs:1 use".to_owned()), "{answer}");
+    assert!(!left.iter().any(|line| line.contains("many")), "{answer}");
+    fixture.replace("src/many.rs", "const OLD", "pub(crate) const OLD");
+    assert_eq!(told(&fixture.scia(&["changes"]).ok()), [""; 0]);
+    reset("src/many.rs");
+
+    fixture.write(USES, CALLS);
+    fixture.commit();
+
+    // Moved and changed at once: the import and the call are two things to mend.
+    let users = fixture.text(SHAPES);
+    let (rest, area) = users.split_once("pub fn area").unwrap();
+    fixture.write(SHAPES, rest);
+    fixture.write(
+        "src/area.rs",
+        &format!("pub fn area{}", area.replace("height: u32", "height: u64")),
+    );
+    fixture.replace(
+        "src/lib.rs",
+        "pub mod users;",
+        "pub mod area;\npub mod users;",
+    );
+    let use_it = |uses: &str| {
+        uses.replace(", area}", "}")
+            .replace("users::find;", "users::find;\nuse crate::area::area;")
+    };
+    fixture.write(USES, &use_it(&fixture.text(USES)));
+    let answer = fixture.scia(&["changes"]).ok();
+    assert_eq!(
+        answer["result"]["definitions"][0]["change"], "moved",
+        "{answer}"
+    );
+    assert_eq!(told(&answer), ["src/uses.rs:13 use"], "{answer}");
+    for file in [SHAPES, USES, "src/lib.rs"] {
+        reset(file);
+    }
+    std::fs::remove_file(fixture.workspace().join("src/area.rs")).unwrap();
+
+    // More than is looked into, and a file that cannot be read.
+    fixture.write("src/many.rs", &many(60));
+    fixture.commit();
+    fixture.write("src/many.rs", &many(5));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("nowhere", fixture.workspace().join("src/none.rs")).unwrap();
+    let answer = fixture.scia(&["changes"]).ok();
+    assert_eq!(
+        answer["result"]["definitions"].as_array().unwrap().len(),
+        50
+    );
+    assert_eq!(answer["result"]["skipped"]["total"], 5);
+    #[cfg(unix)]
+    assert_eq!(answer["result"]["filesLeftOut"], 1);
+    reset("src/many.rs");
+
+    // As a merge leaves a file in conflict.
+    let git = |arguments: &[&str], input: &str| -> String {
+        let mut git = Command::new("git")
+            .args(arguments)
+            .current_dir(fixture.workspace())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        git.stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let ended = git.wait_with_output().unwrap();
+        assert!(ended.status.success());
+        String::from_utf8(ended.stdout).unwrap()
+    };
+    let blob = git(&["rev-parse", &format!("HEAD:{SHAPES}")], "");
+    let blob = blob.trim();
+    let stages = [1, 2, 3].map(|stage| format!("100644 {blob} {stage}\t{SHAPES}\n"));
+    let none = "0".repeat(40);
+    git(
+        &["update-index", "--index-info"],
+        &format!("0 {none}\t{SHAPES}\n{}", stages.concat()),
+    );
+    fixture.replace(SHAPES, "find(id: u32)", "find(id: u64)");
+    // It is resolved, though not added yet.
+    fixture.scia(&["changes"]).ok();
+    fixture.replace(SHAPES, "pub fn find", "<<<<<<< HEAD\npub fn find");
+    let refused = fixture.scia(&["changes"]).refused(2, "no_changes_known");
+    assert!(
+        refused["message"].as_str().unwrap().contains(SHAPES),
+        "{refused}"
+    );
+}

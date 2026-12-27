@@ -64,6 +64,37 @@ lines of the calls. `--outgoing` turns it round; what is `external` is named and
 named, as in `map(create)`, counts as called. A call the server does not know, as in a macro's body, is under `unresolved_uses`. A call outside any
 function, as in a `const` or a type, is not listed: before you change or delete something, ask `refs` for its uses.
 
+## Check a change for uses it has forgotten
+
+```bash
+scia changes --format compact        # what is not committed
+scia changes main --format compact   # the whole branch, since it left main, with what is not committed
+```
+
+It reads from git which definitions were removed, moved to another file, or got another signature, type, order of parameters
+or narrower visibility, and asks the server for their uses. It lists those that the change has not touched, and lines that
+still name what is gone. `?` marks a line that may be no use: look at it. A call counts as touched when any of its lines is
+new, right or not, so build and test all the same.
+
+Files with a merge conflict are refused, and a default import that finds nothing hides the calls behind it: mend it, then ask
+again. It does not tell of:
+
+- a changed body or value: the uses may mean something else now, but nothing names them. The first line counts them;
+- a method that is gone and whose calls now find one of the same name through `Deref` or a trait;
+- a name in a string, and a renamed file of a component;
+- a removed implementation of a trait or `derive`, implementations of a changed trait method, other bounds of an `impl`, and a
+  new `#[cfg]`;
+- added fields, variants and required methods of a trait, and a constructor for a class that had none;
+- `export *` and `pub use a::*`, a default export without a name or of a name, `exports.a = …`;
+- in TypeScript, members that are quoted, mapped or an index or call signature, and the second name of `const a = 1, b = 2`.
+
+The first three no compiler finds, the others it does. Of a removed TypeScript member or property of a component the answer
+counts the objects and elements that still have one called so, since the server does not tell whose they are: run `tsc` or
+`svelte-check`.
+
+It reads Rust, TypeScript, JavaScript, Vue, Svelte and Astro, looks into 50 definitions and shows 100 lines. `NOT COMPLETE`
+names the definitions it has not looked into: ask `refs` for those that still exist, and `rg -w` for the others.
+
 ## Check it
 
 ```bash

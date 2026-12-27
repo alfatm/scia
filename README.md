@@ -81,7 +81,7 @@ workspace.
 
 ### Which tools matter most
 
-**Operational tools** work on your code: 17 of the 21. One is hot when agents call it often and it saves them much. Heat is one
+**Operational tools** work on your code: 18 of the 22. One is hot when agents call it often and it saves them much. Heat is one
 times the other, in percent:
 
 | Heat | Tool | Runs that call it | Input tokens in these tasks, on average | What it is for |
@@ -92,7 +92,7 @@ times the other, in percent:
 | **2, warm** | `rename` with `apply` | 16% | 11% fewer, none in Svelte | a rename in two calls instead of an edit at each use |
 | helper | `definition`, `find` | 12% and 8% | no gain of their own | settle a doubtful line, find a name |
 | cold | `hover`, `read`, `outline`, `implementations`, `act` | 3% or fewer | too few runs to tell | |
-| not measured | `replace`, `insert`, `delete`, `actions`, `diagnostics` | none | | no task asked for them |
+| not measured | `replace`, `insert`, `delete`, `actions`, `diagnostics`, `changes` | none | | no task asked for them |
 
 **Maintenance tools** look after scia itself, its server, previews and receipts. They save no tokens and have no heat: they are
 for the time when something is in the way.
@@ -207,6 +207,7 @@ $ scia refs UserService/create --format compact
 | `hover SYMBOL` | type, signature and documentation |
 | `diagnostics (--file FILE \| SYMBOL \| --all) [--limit N]` | what the server finds wrong, and whether that is `fresh`, `stale` or `unknown` |
 | `calls SYMBOL [--outgoing] [--depth N] [--limit N]` | who calls a function, or what it calls, up to 10 calls away |
+| `changes [BASE]` | the uses that your change has forgotten: of what it removed, moved or gave another signature. Without BASE what is not committed, with `main` the whole branch |
 | `inspect SYMBOL [--source] [--refs N [--group-by symbol]] [--diagnostics]` | all of it in one answer, each part with its own status |
 
 SYMBOL is `name`, `Type/method`, also as `Type::method` or `Type.method`, or `/name` for the top level of a file, narrowed

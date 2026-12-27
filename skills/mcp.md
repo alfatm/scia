@@ -33,7 +33,8 @@ text, and an ordinary edit for a few characters.
   without `symbol`.
 - Before you call something unused, delete it, or change its name or parameters, search the text for the whole word too
   (`rg -w NAME`) and account for each line that is not in the list. Your own build does not show them all.
-- To change a signature, edit the definition: the compiler lists the calls it sees, the text search the others.
+- To change a signature, edit the definition and its uses, then call `changes`: it lists the uses that you have not touched, and
+  lines that still name what you removed. With `base: "main"` it looks at the whole branch. Then build.
 - After an `apply` run the formatter and build; after a rename search for the old name in comments and strings. After
   `recovery_required`, `apply_outcome_unknown` or a lost answer of `apply` files may have been written: do not repeat it, call
   `recovery_status`.

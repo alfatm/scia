@@ -84,7 +84,7 @@ impl Cli {
 /// The largest output of a command, unless told otherwise.
 pub fn default_bytes(format: Format, command: &str) -> usize {
     match (format, command) {
-        (Format::Compact, "refs" | "calls" | "outline" | "inspect") => LIST_BYTES,
+        (Format::Compact, "refs" | "calls" | "changes" | "outline" | "inspect") => LIST_BYTES,
         _ => format.default_bytes(),
     }
 }
@@ -284,6 +284,12 @@ pub enum Command {
         /// List the symbol's own definition too
         #[arg(long)]
         include_declaration: bool,
+    },
+    /// List the uses that a change has forgotten: of what it removed, moved or gave another signature or type
+    Changes {
+        /// The branch or commit it began from, such as main; HEAD is what is not committed
+        #[arg(value_name = "BASE", default_value = "HEAD")]
+        base: String,
     },
     /// List who calls a function, or what it calls, as far as the language server knows
     #[command(group = one_place())]
@@ -616,6 +622,7 @@ impl Command {
             Self::Outline { .. } => "outline",
             Self::Read { .. } => "read",
             Self::Refs { .. } => "refs",
+            Self::Changes { .. } => "changes",
             Self::Calls { .. } => "calls",
             Self::Definition { .. } => "definition",
             Self::Declaration { .. } => "declaration",

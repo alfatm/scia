@@ -439,6 +439,67 @@
       "required": ["name", "server", "whole"],
       "additionalProperties": false
     },
+    "changes": {
+      "type": "object",
+      "description": "the uses that a change has forgotten",
+      "properties": {
+        "base": {"type": "string", "description": "the commit that the files are compared with"},
+        "files": {"type": "integer", "minimum": 0, "description": "how many changed files were read"},
+        "otherFiles": {"type": "integer", "minimum": 0, "description": "changed files in languages that this does not read"},
+        "outside": {"type": "integer", "minimum": 0, "description": "changed files of the repository that are not below the workspace"},
+        "definitions": {
+          "type": "array",
+          "description": "those removed or changed so that their uses may have to follow",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {"type": "string", "description": "as the text has it; the path of a server may differ"},
+              "change": {"enum": ["removed", "moved", "changed"]},
+              "file": {"type": "string", "description": "where it is, or was when it is removed"},
+              "from": {"type": "string", "description": "the file that it was moved from"},
+              "was": {"type": "string"},
+              "now": {"type": "string"},
+              "uses": {"type": "integer", "minimum": 0, "description": "how many the server knows, without the imports that need no change; missing when nothing else is called so"},
+              "left": {"type": "integer", "minimum": 0, "description": "lines that the change has not touched, or that still name what is gone"},
+              "partial": {"type": "boolean", "description": "not every place that may use it was looked into"}
+            },
+            "required": ["path", "change", "file", "was", "left"],
+            "additionalProperties": false
+          }
+        },
+        "changedInside": {"type": "integer", "minimum": 0, "description": "definitions of which only the body or the value changed"},
+        "left": {"type": "integer", "minimum": 0},
+        "items": {
+          "type": "array",
+          "description": "the lines, up to 100",
+          "items": {
+            "type": "object",
+            "properties": {
+              "definition": {"type": "integer", "minimum": 0, "description": "which of the definitions, from 0"},
+              "file": {"type": "string"},
+              "line": {"type": "integer", "minimum": 1},
+              "text": {"type": "string"},
+              "doubt": {"enum": ["unknown", "unloaded"], "description": "why it may be no use: the server does not know what stands there, or has not loaded the file, as one for another platform or of no crate"}
+            },
+            "required": ["definition", "file", "line", "text"],
+            "additionalProperties": false
+          }
+        },
+        "skipped": {
+          "type": "object",
+          "description": "definitions that were not looked into",
+          "properties": {
+            "total": {"type": "integer", "minimum": 1},
+            "definitions": {"type": "array", "items": {"type": "string"}}
+          },
+          "required": ["total", "definitions"],
+          "additionalProperties": false
+        },
+        "filesLeftOut": {"type": "integer", "minimum": 1, "description": "changed files that could not be read, or were too many"}
+      },
+      "required": ["base", "files", "otherFiles", "outside", "definitions", "changedInside", "left", "items"],
+      "additionalProperties": false
+    },
     "calls": {
       "type": "object",
       "properties": {

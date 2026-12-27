@@ -13,8 +13,10 @@
 pub mod actions;
 pub mod backend;
 pub mod calls;
+mod changes;
 pub mod cli;
 pub mod commands;
+mod definitions;
 pub mod delete;
 pub mod delta;
 pub mod doctor;

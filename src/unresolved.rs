@@ -35,6 +35,8 @@ pub struct Unresolved {
     namesakes: Vec<(Line, String)>,
     /// Whether the server's list is whole.
     whole: bool,
+    /// When nothing is called so any longer: the places that the server takes for something else, and for what.
+    pub others_there: Vec<(Candidate, Spot)>,
 }
 
 pub struct Line {
@@ -52,6 +54,8 @@ pub struct Listed<'a> {
     /// Where it is defined: the file and the line.
     pub defined: Vec<(String, u32)>,
     pub left_out: &'a [Namesake],
+    /// It is no longer there.
+    pub gone: bool,
 }
 
 impl Unresolved {
@@ -110,6 +114,9 @@ impl Unresolved {
                     out.push(*index);
                 } else if !same {
                     unresolved.others += 1;
+                    let there = found.first().filter(|_| listed.gone);
+                    let there = there.map(|spot| (place.clone(), spot.clone()));
+                    unresolved.others_there.extend(there);
                     let namesake = listed.left_out.iter().find(|namesake| {
                         let at = (&namesake.file, namesake.line);
                         found
@@ -187,6 +194,11 @@ impl Unresolved {
         Some(elsewhere)
     }
 
+    /// Whether some of the places were not looked into.
+    pub fn is_cut(&self) -> bool {
+        self.cut.is_some() || self.plain > 0 || self.untyped > 0
+    }
+
     pub fn warn(&self, session: &mut Session, name: &str) {
         if !self.lines.is_empty() {
             let mut message = format!(
@@ -226,7 +238,11 @@ impl Unresolved {
 }
 
 impl Line {
-    fn of(place: &Candidate) -> Self {
+    pub fn at(&self) -> (String, u32) {
+        (self.file.clone(), self.number)
+    }
+
+    pub fn of(place: &Candidate) -> Self {
         Self {
             file: place.file.clone(),
             number: place.line + 1,

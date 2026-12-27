@@ -32,7 +32,8 @@ scia apply prv_…                                               # writes the pr
   `scia definition --file FILE --position LINE:COLUMN`.
 - Before you call something unused, delete it, or change its name or parameters, run `rg -w NAME` too and account for each line
   that is not in the list. Your own build does not show a use on another platform, behind a feature or in a doctest.
-- To change a signature, edit the definition and let the compiler list the calls it sees; the others are those of `rg -w`.
+- To change a signature, edit the definition and its uses, then run `scia changes --format compact`: it lists the uses that you
+  have not touched, and lines that still name what you removed. `scia changes main` looks at the whole branch. Then build.
 - A rename leaves the lines under `still_mentioned` as they are: look at each, then `scia apply ID --mentions-checked`, and
   change the uses among them by hand.
 - After an `apply` run the project's formatter and build, and after a rename `rg -w OLD_NAME` for comments and strings, all

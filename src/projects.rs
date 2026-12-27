@@ -731,6 +731,21 @@ fn files_by_server(
     Ok(by_server)
 }
 
+/// The scripts and components that hold a name, those of each server together, and those that none answers for.
+pub fn files_holding(
+    session: &mut Session,
+    name: &str,
+) -> Result<(Vec<Vec<String>>, Vec<String>), Failure> {
+    let routes = session.routes()?;
+    let mut files = files_by_server(session, name, false, &routes)?;
+    for files in files.values_mut() {
+        files.retain(|file| !is_rust(file));
+    }
+    let others = files.remove(&None).unwrap_or_default();
+    files.retain(|_, files| !files.is_empty());
+    Ok((files.into_values().collect(), others))
+}
+
 fn files_with(
     root: &Path,
     text: &str,
@@ -850,8 +865,8 @@ pub fn main_repository(root: &Path, time: Duration) -> PathBuf {
     main.unwrap_or_else(|| root.to_owned())
 }
 
-/// What `git grep` prints, unless it fails or takes too long.
-fn output(git: &mut Command, time: Duration) -> Result<Vec<u8>, String> {
+/// What git prints, unless it fails or takes too long.
+pub fn output(git: &mut Command, time: Duration) -> Result<Vec<u8>, String> {
     first_of_output(git, u64::MAX, time)
 }
 

@@ -64,7 +64,7 @@ const TSCONFIG: &str = r#"{
 }
 "#;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum TypeScript {
     /// `typescript-language-server`, which can read Svelte files with a plugin.
     Six { plugin: bool },
@@ -1160,4 +1160,163 @@ fn uses_in_many_files_of_no_project_are_not_lost_the_second_time() {
     for _ in 0..3 {
         assert_eq!(fixture.places(&create), first);
     }
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_change_tells_which_uses_it_has_forgotten() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        // Its server lists no use in a component.
+        let plugin = typescript != TypeScript::Seven;
+        let git = |arguments: &[&str]| {
+            let author = ["-c", "user.name=t", "-c", "user.email=t@example.org"];
+            let mut git = Command::new("git");
+            let git = git.args(author).args(["-c", "commit.gpgsign=false"]);
+            let ended = git.args(arguments).current_dir(fixture.path("mono"));
+            assert!(ended.status().unwrap().success());
+        };
+        let commit = || {
+            git(&["add", "."]);
+            git(&["commit", "--quiet", "-m", "x"]);
+        };
+        git(&["init", "--quiet"]);
+        commit();
+        let left = || {
+            let answer = fixture.scia(&["changes"]);
+            let list = |name: &str| answer["result"][name].as_array().unwrap().clone();
+            let changes = list("definitions").into_iter();
+            let changes =
+                changes.map(|one| format!("{} {}", one["path"], one["change"]).replace('"', ""));
+            let lines = list("items").into_iter();
+            let lines =
+                lines.map(|item| format!("{}:{}", item["file"].as_str().unwrap(), item["line"]));
+            (changes.collect::<Vec<_>>(), lines.collect::<Vec<_>>())
+        };
+        let service = fixture.text(SERVICE);
+
+        // Two parameters, and one call that has followed.
+        fixture.write(
+            SERVICE,
+            &service.replace(
+                "create(name: string)",
+                "create(name: string, again: boolean)",
+            ),
+        );
+        fixture.write(
+            USE,
+            &fixture
+                .text(USE)
+                .replace("create(\"ui\")", "create(\"ui\", true)"),
+        );
+        let (changes, lines) = left();
+        assert_eq!(changes, ["UserService/create changed"], "{typescript:?}");
+        let in_component = [format!("{APP}:4"), format!("{APP}:6")];
+        let own = vec![format!("{TEST}:2")];
+        let all = if plugin {
+            [own, in_component.to_vec()].concat()
+        } else {
+            own
+        };
+        assert_eq!(sorted(lines), sorted(all), "{typescript:?}");
+
+        // A method that is gone, and a class that is.
+        fixture.write(SERVICE, &service.replace("create(", "make("));
+        let (changes, lines) = left();
+        assert_eq!(changes, ["UserService/create removed"]);
+        let all = [
+            format!("{TEST}:2"),
+            format!("{USE}:2"),
+            format!("{APP}:4"),
+            format!("{APP}:6"),
+        ];
+        assert_eq!(sorted(lines), sorted(all.to_vec()), "{typescript:?}");
+        fixture.write(
+            SERVICE,
+            &service.replace("class UserService", "class Users"),
+        );
+        let (changes, lines) = left();
+        assert_eq!(
+            changes,
+            ["UserService removed", "UserService/create removed"]
+        );
+        for (file, line) in [(TEST, 1), (USE, 1), (APP, 2)] {
+            assert!(
+                lines.contains(&format!("{file}:{line}")),
+                "{typescript:?} {lines:?}"
+            );
+        }
+        assert!(
+            !lines.iter().any(|line| line.contains("built")),
+            "{lines:?}"
+        );
+
+        fixture.write(SERVICE, &service);
+        let beside = |name: &str| SERVICE.replace("service.ts", name);
+        let (opts, uses) = (beside("opts.ts"), beside("draw.ts"));
+        const OPTS: &str = "export interface Opts { title: string; size: number }\nexport function draw(opts: Opts) {}\nexport default function make() {}\n";
+        fixture.write(&opts, OPTS);
+        fixture.write(
+            &uses,
+            "import make, { draw } from './opts'\nconst size = 1\ndraw({ title: 'a', size })\ndraw({ title: ':(', size: 2 })\n// import the thing here\nmake()\n",
+        );
+        commit();
+        // Which types those objects have the server does not say, so the answer does.
+        fixture.write(&opts, &OPTS.replace("; size: number", ""));
+        let answer = fixture.scia(&["changes"]);
+        let gone = &answer["result"]["definitions"][0];
+        assert_eq!(
+            (&gone["path"], &gone["partial"]),
+            (&json!("Opts/size"), &json!(true))
+        );
+        let warning = answer["meta"]["warnings"].to_string();
+        assert!(
+            warning.contains("size: 2 objects or elements"),
+            "{typescript:?} {answer}"
+        );
+
+        // Of what a component takes, and what a constructor makes a field.
+        let card = "packages/ui/src/Card.svelte";
+        let page = "packages/ui/src/Page.svelte";
+        fixture.write(card, "<script lang=\"ts\">\n  let { wide, title }: { wide: boolean; title: string } = $props()\n</script>\n<b>{title}{wide}</b>\n");
+        fixture.write(page, "<script lang=\"ts\">\n  import Card from './Card.svelte'\n</script>\n<Card wide title=\"a\" />\n");
+        let own = beside("own.ts");
+        fixture.write(&own, "export class Own {\n  constructor(private api: string, private b: string) {}\n  go() { return this.api + this.b }\n}\n");
+        fixture.write(&opts, OPTS);
+        commit();
+        fixture.write(
+            &own,
+            &fixture.text(&own).replace("private api: string, ", ""),
+        );
+        let (changes, lines) = left();
+        assert_eq!(changes, ["Own/constructor changed", "Own/api removed"]);
+        assert_eq!(lines, [format!("{own}:3")], "{typescript:?}");
+        git(&["checkout", "--quiet", "HEAD", "--", "."]);
+        fixture.write(card, "<script lang=\"ts\">\n  let { title }: { title: string } = $props()\n</script>\n<b>{title}</b>\n");
+        let answer = fixture.scia(&["changes"]);
+        let gone = &answer["result"]["definitions"][0];
+        assert_eq!(gone["path"], "wide", "{answer}");
+        assert!(
+            gone["left"] != 0 || gone["partial"] == true,
+            "{typescript:?} {answer}"
+        );
+        git(&["checkout", "--quiet", "HEAD", "--", "."]);
+
+        // The import finds no default any longer, and what is called by its name is unknown to the server.
+        fixture.write(
+            &opts,
+            &OPTS.replace("default function make()", "function make(a: 1)"),
+        );
+        let (changes, lines) = left();
+        assert_eq!(changes, ["make changed"]);
+        assert_eq!(lines, [format!("{uses}:1")], "{typescript:?}");
+        fixture.write(&opts, &OPTS.replace("make()", "make(a: 1)"));
+        let (_, lines) = left();
+        assert_eq!(lines, [format!("{uses}:6")], "{typescript:?}");
+    }
+}
+
+fn sorted(mut lines: Vec<String>) -> Vec<String> {
+    lines.sort();
+    lines
 }

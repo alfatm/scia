@@ -831,6 +831,7 @@ fn success_compact(success: &Success) -> String {
         "refs" if result["files"].is_array() => counts(&mut text, result),
         "refs" => references(&mut text, result),
         "calls" => calls(&mut text, result),
+        "changes" => forgotten(&mut text, result),
         "definition" | "declaration" | "type-definition" | "implementations" => {
             let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
             if items.is_empty() {
@@ -1419,6 +1420,130 @@ fn calls(text: &mut String, result: &Value) {
         }
         line(text, &shown);
     }
+}
+
+/// What was changed and is used as before, each definition with the lines, then those with nothing left.
+fn forgotten(text: &mut String, result: &Value) {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let field = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let (definitions, items) = (list(&result["definitions"]), list(&result["items"]));
+    let left = result["left"].as_u64().unwrap_or_default();
+    if (items.len() as u64) < left {
+        let told = format!(
+            "! NOT COMPLETE: only {} of {left} lines are here",
+            items.len()
+        );
+        line(text, &told);
+    }
+    let skipped = &result["skipped"];
+    if let Some(total) = skipped["total"].as_u64() {
+        let names: Vec<String> = list(&skipped["definitions"]).iter().map(field).collect();
+        let more = if total > names.len() as u64 {
+            ", …"
+        } else {
+            ""
+        };
+        let told = format!(
+            "! NOT COMPLETE: {total} more definitions were changed and not looked into; ask for the uses of each: {}{more}",
+            names.join(", ")
+        );
+        line(text, &told);
+    }
+    if let Some(files) = result["filesLeftOut"].as_u64() {
+        let told = format!("! NOT COMPLETE: {files} more files were changed and not looked into");
+        line(text, &told);
+    }
+    let base = field(&result["base"]);
+    let since = base.get(..12).unwrap_or(&base);
+    let count = |name: &str| result[name].as_u64().unwrap_or_default();
+    let (files, others, inside) = (count("files"), count("otherFiles"), count("changedInside"));
+    let outside = count("outside");
+    if outside > 0 {
+        let told = format!(
+            "! {} of the repository not below this workspace, and not looked into",
+            counted(outside, "changed file")
+        );
+        line(text, &told);
+    }
+    if files + others + count("filesLeftOut") + outside == 0 {
+        let told = format!(
+            "nothing is changed since {since}; for the changes of a whole branch name the one that it left, such as `main`"
+        );
+        line(text, &told);
+        return;
+    }
+    let mut told = format!("since {since}, {} read", counted(files, "changed file"));
+    if others > 0 {
+        told.push_str(&format!(" and {others} of other languages not read"));
+    }
+    told.push_str(&match definitions.len() as u64 {
+        0 => ": no definition removed or with another signature or type".to_owned(),
+        some => {
+            let some = counted(some, "definition");
+            format!(": {some} removed, moved or with another signature or type")
+        }
+    });
+    if left > 0 {
+        let lines = counted(left, "line");
+        told.push_str(&format!(
+            "; {lines} that may use them not changed: look at each"
+        ));
+    } else if !definitions.is_empty() {
+        told.push_str("; no use is left that the server knows");
+    }
+    if inside > 0 {
+        told.push_str(&format!("; {inside} changed only inside, not looked into"));
+    }
+    line(text, &told);
+    for (index, definition) in definitions.iter().enumerate() {
+        let lines = definition["left"].as_u64().unwrap_or_default();
+        if lines == 0 {
+            continue;
+        }
+        let uses = definition["uses"].as_u64();
+        let uses = uses.map_or(String::new(), |uses| {
+            format!("; it has {}", counted(uses, "use"))
+        });
+        let from = definition["from"].as_str();
+        let from = from.map_or(String::new(), |from| format!(" from {from}"));
+        let told = format!(
+            "{} {}{from}  {}  lines left: {lines}{uses}",
+            field(&definition["path"]),
+            field(&definition["change"]),
+            field(&definition["file"]),
+        );
+        line(text, &told);
+        line(text, &format!("  was  {}", field(&definition["was"])));
+        let now = &definition["now"];
+        if !now.is_null() && *now != definition["was"] {
+            line(text, &format!("  now  {}", field(&definition["now"])));
+        }
+        for item in items.iter().filter(|item| item["definition"] == index) {
+            let mark = match item["doubt"].as_str() {
+                Some("unloaded") => "  ? the server has not loaded this file",
+                Some(_) => "  ? the server does not know what it is",
+                None => "",
+            };
+            line(text, &format!("  {}{mark}", location_line(item)));
+        }
+    }
+    for (partial, told) in [
+        (true, "nothing found, but not every place was looked into"),
+        (false, "nothing left"),
+    ] {
+        let of_these = |one: &&Value| one["left"] == 0 && (one["partial"] == true) == partial;
+        let paths = definitions.iter().filter(of_these);
+        let paths: Vec<String> = paths.map(|one| field(&one["path"])).collect();
+        if !paths.is_empty() {
+            line(text, &format!("{told}: {}", paths.join(", ")));
+        }
+    }
+}
+
+/// Such as `1 line` and `2 lines`.
+fn counted(count: u64, what: &str) -> String {
+    let more = if count == 1 { "" } else { "s" };
+    format!("{count} {what}{more}")
 }
 
 fn actions(text: &mut String, result: &Value) {
@@ -2221,6 +2346,58 @@ mod tests {
         assert!(
             some.contains("look there with `rg -w view`: run.ts."),
             "{some}"
+        );
+    }
+
+    #[test]
+    fn compact_changes_say_what_was_not_looked_into() {
+        let one = |path: &str, left: u32, partial: bool| {
+            let mut one = json!({"path": path, "change": "changed", "file": "a.rs", "was": "w", "now": "n", "uses": 3, "left": left});
+            if partial {
+                one["partial"] = json!(true);
+            }
+            one
+        };
+        let result = |definitions: Value, items: Value, left: u32| json!({"base": "0123456789abcdef", "files": 1, "otherFiles": 0, "outside": 0, "definitions": definitions, "changedInside": 0, "left": left, "items": items});
+        let told = |result: Value| {
+            success_compact(&Success {
+                command: "changes",
+                ..success(result)
+            })
+        };
+        assert_eq!(
+            told(result(json!([]), json!([]), 0)),
+            "since 0123456789ab, 1 changed file read: no definition removed or with another signature or type\n"
+        );
+        let mut inside = result(json!([]), json!([]), 0);
+        inside["otherFiles"] = json!(2);
+        inside["changedInside"] = json!(3);
+        assert_eq!(
+            told(inside),
+            "since 0123456789ab, 1 changed file read and 2 of other languages not read: no definition removed or with another signature or type; 3 changed only inside, not looked into\n"
+        );
+        let mut nothing = result(json!([]), json!([]), 0);
+        nothing["files"] = json!(0);
+        assert_eq!(
+            told(nothing),
+            "nothing is changed since 0123456789ab; for the changes of a whole branch name the one that it left, such as `main`\n"
+        );
+        let definitions = json!([one("a", 2, false), one("b", 0, true), one("c", 0, false)]);
+        let items = json!([{"definition": 0, "file": "b.rs", "line": 4, "text": "a()", "doubt": "unloaded"}]);
+        let mut cut = result(definitions, items, 2);
+        cut["filesLeftOut"] = json!(5);
+        cut["outside"] = json!(1);
+        cut["skipped"] = json!({"total": 2, "definitions": ["d"]});
+        assert_eq!(
+            told(cut),
+            "! NOT COMPLETE: only 1 of 2 lines are here\n\
+             ! NOT COMPLETE: 2 more definitions were changed and not looked into; ask for the uses of each: d, …\n\
+             ! NOT COMPLETE: 5 more files were changed and not looked into\n\
+             ! 1 changed file of the repository not below this workspace, and not looked into\n\
+             since 0123456789ab, 1 changed file read: 3 definitions removed, moved or with another signature or type; 2 lines that may use them not changed: look at each\n\
+             a changed  a.rs  lines left: 2; it has 3 uses\n  was  w\n  now  n\n  b.rs:4  a()  ? the server has not loaded this file\n\
+             nothing found, but not every place was looked into: b\n\
+             nothing left: c\n"
         );
     }
 

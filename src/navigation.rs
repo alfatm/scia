@@ -47,7 +47,10 @@ impl Occurrence {
             return Self::of(&target);
         };
         let file = session.argument(place.symbol.file.as_deref().unwrap_or_default())?;
-        let file = session.file(&file)?;
+        Self::at(session.file(&file)?, at)
+    }
+
+    pub fn at(file: Rc<SourceFile>, at: SourcePosition) -> Result<Self, Failure> {
         if !holds(&file.snapshot, at) {
             let (line, column) = (u64::from(at.line) + 1, u64::from(at.column) + 1);
             let message = format!("{} has no position {line}:{column}", file.file);
@@ -186,6 +189,7 @@ impl Occurrence {
             let files = untyped::Files {
                 scripts: &listed.scripts,
                 components: &listed.components,
+                gone: false,
             };
             let untyped = untyped::of(session, name, &files, &listed.spots)?;
             return Ok(Unresolved::untyped(untyped));
@@ -209,6 +213,7 @@ impl Occurrence {
             whole: listed.whole_page(),
             defined,
             left_out: &self.left_out,
+            gone: false,
         };
         let itself = (self.file.file.as_str(), self.at);
         Unresolved::of(session, &used, itself, &listed)
@@ -940,7 +945,7 @@ pub fn uses(session: &Session, target: &Target, references: &Answer) -> Result<U
 }
 
 /// The trimmed line holding `byte`, and whether its end was cut off.
-fn line_text(snapshot: &Snapshot, byte: usize) -> (String, bool) {
+pub fn line_text(snapshot: &Snapshot, byte: usize) -> (String, bool) {
     let (before, after) = snapshot.text().split_at(byte);
     let start = before.rfind('\n').map_or(0, |at| at + 1);
     let end = byte + after.find('\n').unwrap_or(after.len());

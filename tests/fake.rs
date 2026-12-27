@@ -1484,6 +1484,34 @@ fn a_project_the_server_could_not_load_is_not_an_empty_one() {
     assert!(problem["message"].as_str().unwrap().contains(FAILED));
 }
 
+/// Each use would look forgotten, or none.
+#[test]
+fn a_change_is_not_judged_by_a_server_without_the_project() {
+    let fake = Fake::new(&[(LIB, "fn alpha() {}\nfn beta() {}\n")]);
+    std::fs::remove_dir(fake.path("workspace/.git")).unwrap();
+    let author = ["-c", "user.name=t", "-c", "user.email=t@example.org"];
+    let commit = ["-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "x"];
+    for arguments in [
+        vec!["init", "--quiet"],
+        vec!["add", "."],
+        [&author[..], &commit].concat(),
+    ] {
+        let mut git = Command::new("git");
+        let ended = git.args(arguments).current_dir(fake.path("workspace"));
+        assert!(ended.status().unwrap().success());
+    }
+    let status = json!({"health": "error", "quiescent": true, "message": FAILED});
+    fake.answers(&json!({
+        "initialized": {"status": status},
+        DOCUMENT_SYMBOLS: {"result": []},
+        REFERENCES: {"result": []},
+    }));
+    for now in ["fn alpha(a: u8) {}\nfn beta() {}\n", "fn beta() {}\n"] {
+        std::fs::write(fake.path("workspace").join(LIB), now).unwrap();
+        fake.scia(&["changes"]).refused(4, "project_not_loaded");
+    }
+}
+
 /// Such a server answers, and knows nothing that a macro writes.
 #[test]
 #[cfg(unix)]

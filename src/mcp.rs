@@ -47,11 +47,12 @@ enum Effect {
 
 /// The commands that are tools. Not here: those about scia itself, and those an agent has no need of beside the others,
 /// because each tool costs every session its description.
-const TOOLS: [(&str, Effect); 21] = [
+const TOOLS: [(&str, Effect); 22] = [
     ("act", Effect::Previews),
     ("actions", Effect::Reads),
     ("apply", Effect::Writes),
     ("calls", Effect::Reads),
+    ("changes", Effect::Reads),
     ("definition", Effect::Reads),
     ("delete", Effect::Previews),
     ("diagnostics", Effect::Reads),
@@ -682,7 +683,7 @@ mod tests {
             listed.to_string().len()
         });
         let size: usize = listed.sum();
-        assert!(size < 17_500, "{size} bytes");
+        assert!(size < 18_000, "{size} bytes");
     }
 
     #[test]

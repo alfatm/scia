@@ -581,7 +581,7 @@ pub fn own_type(name: &str) -> Option<&str> {
 
 /// The implementing type's own name in a Rust impl block's name, `Foo` in `impl<T> fmt::Display for a::Foo<T>`. `None`
 /// when the name is no impl block, or its target is no plain path (`&T`, `[T]`, `(A, B)`, `dyn X`).
-fn impl_target(name: &str) -> Option<&str> {
+pub fn impl_target(name: &str) -> Option<&str> {
     let block = impl_header(name)?.trim_start();
     let header = if block.starts_with('<') {
         after_generics(block)?

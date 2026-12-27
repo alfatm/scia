@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile};
 use crate::calls::Calls;
+use crate::changes::changes;
 use crate::cli::{Cli, Command, McpCommand, SkillCommand, SymbolArgs};
 use crate::inspect::inspect;
 use crate::navigation::{self, Occurrence, Refs, Scope};
@@ -171,6 +172,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             let occurrence = Occurrence::named(session, target)?;
             Ok(navigation::refs(session, &occurrence, &options)?.answer(session))
         }
+        Command::Changes { base } => changes(session, base),
         Command::Calls {
             target,
             outgoing,
@@ -252,6 +254,7 @@ fn asks_about_all_files(command: &Command) -> bool {
             ..
         } => refs.is_some() || *count || *diagnostics,
         Command::Refs { .. }
+        | Command::Changes { .. }
         | Command::Calls { .. }
         | Command::Definition { .. }
         | Command::Declaration { .. }

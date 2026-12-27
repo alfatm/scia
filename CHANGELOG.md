@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`scia changes` finds the uses that a change has forgotten**, also as a tool of `scia mcp`. It reads from git which definitions
+  were removed, moved to another file or got another signature or type, and lists the uses that were not touched. A method with
+  the same name on another type is not among them, and lines that your own build does not see are: another platform, a feature, a
+  macro, a Svelte component. `scia changes main` looks at the whole branch.
 - **`scia gain` tells how many tokens scia has saved your agents**, by an estimate that you can check, and how many places of
   other symbols with the same name it has told apart. `scia gain --line` is for the status line of Claude Code. `scia mcp` counts
   on your machine, by day and project, and sends nothing.

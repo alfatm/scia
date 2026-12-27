@@ -595,7 +595,7 @@ fn needs(command: &str) -> Option<&'static [&'static str]> {
         "outline" | "read" | "inspect" | "diagnostics" | "replace" | "insert" => {
             &["documentSymbols"]
         }
-        "refs" | "delete" => &["documentSymbols", "references"],
+        "refs" | "delete" | "changes" => &["documentSymbols", "references"],
         "actions" | "act" => &["documentSymbols", "codeActions"],
         "calls" => &["documentSymbols", "callHierarchy"],
         "definition" => &["documentSymbols", "definition"],

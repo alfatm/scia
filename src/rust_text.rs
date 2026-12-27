@@ -7,10 +7,11 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::backend::Session;
+use crate::definitions::{self, split};
 use crate::mentions::is_word;
 use crate::navigation::MAX_LINE_CHARACTERS;
 use crate::projects::MAX_READ;
-use crate::symbols::{Selector, SymbolKind};
+use crate::symbols::{Selector, SymbolKind, impl_target};
 
 /// The files that may define what the selector names; `None` when they are too many to read, or not all can be searched.
 /// It never leaves out a file that does define it, because the caller takes a single hit for the only one. Only hidden
@@ -41,6 +42,7 @@ pub struct Used<'a> {
 }
 
 /// A place that may use what is asked about.
+#[derive(Clone)]
 pub struct Candidate {
     pub file: String,
     /// From 0, as the column, which counts characters.
@@ -52,6 +54,10 @@ pub struct Candidate {
     pub doubtful: bool,
     /// It names an item that is defined there.
     pub defines: bool,
+    /// It stands behind a dot.
+    pub member: bool,
+    /// Arguments stand behind it.
+    pub called: bool,
 }
 
 /// The places in all Rust files that may use it by their text, those in files with the name of its type first.
@@ -88,6 +94,70 @@ pub fn candidates(session: &Session, used: &Used) -> Result<Vec<Candidate>, Stri
     Ok(candidates.into_iter().map(|(_, found)| found).collect())
 }
 
+/// Where a field is named like a variable in a literal or a pattern of its type, or of a variant of the enum `of`,
+/// `holder { name, .. }`.
+pub fn in_short(
+    session: &Session,
+    (of, holder): (Option<&str>, &str),
+    name: &str,
+) -> Result<Vec<Candidate>, String> {
+    let files = reading(session, |text| text.contains(holder) && text.contains(name))?;
+    let found = files.iter().flat_map(|(file, text)| {
+        let code = code(text);
+        let mut places = short_places(&code, (of, holder), name);
+        let of_itself = short_places(&code, (None, "Self"), name);
+        if !of_itself.is_empty() {
+            let known = definitions::of(file, text);
+            let of_holder = |at: &usize| {
+                let around = known.iter().filter(|one| one.range.contains(at));
+                around
+                    .flat_map(|one| &one.path)
+                    .any(|part| impl_target(part) == Some(holder))
+            };
+            places.extend(of_itself.into_iter().filter(of_holder));
+        }
+        places.sort_unstable();
+        places.dedup();
+        let places: Vec<_> = places.into_iter().map(|at| (at, false)).collect();
+        in_lines(file, text, &places)
+    });
+    Ok(found.collect())
+}
+
+/// What stands before a name with a brace behind it that is no literal and no pattern.
+const BEFORE_BLOCK: [&str; 8] = [
+    "impl", "for", "struct", "enum", "union", "trait", "dyn", "mod",
+];
+
+fn short_places(code: &str, (of, holder): (Option<&str>, &str), name: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    for (_, before, after) in places(code, holder) {
+        let head = before.trim_end();
+        let head = head.trim_end_matches(|other| is_word(other) || other == ':');
+        // `A::Conf` is a variant of `A`, and `a::Conf` a type.
+        let path = before.strip_suffix("::").map(last_word);
+        let path = path.filter(|path| path.starts_with(char::is_uppercase));
+        let other = path.is_some_and(|path| of.is_none_or(|of| ![of, "Self"].contains(&path)));
+        let block = BEFORE_BLOCK.contains(&last_word(before)) || head.trim_end().ends_with("->");
+        let next = after.trim_start();
+        if other || block || !next.starts_with('{') {
+            continue;
+        }
+        let mut at = code.len() - next.len() + 1;
+        let list = &next[1..group_end(next).saturating_sub(1).max(1)];
+        for part in split(list) {
+            let bare = ["ref ", "mut "].iter().fold(part.trim(), |bare, word| {
+                bare.strip_prefix(word).unwrap_or(bare)
+            });
+            if bare == name {
+                found.push(at + part.trim_end().len() - name.len());
+            }
+            at += part.len() + 1;
+        }
+    }
+    found
+}
+
 /// The places, which are in the order of the text, with their lines.
 fn in_lines(file: &str, text: &str, places: &[(usize, bool)]) -> Vec<Candidate> {
     let mut found = Vec::new();
@@ -100,6 +170,8 @@ fn in_lines(file: &str, text: &str, places: &[(usize, bool)]) -> Vec<Candidate> 
             column += text[read..*at].chars().count();
             read = *at;
             let before = &text[..*at];
+            let after = text[*at..].trim_start_matches(is_word);
+            let bare = before.trim_end();
             found.push(Candidate {
                 file: file.to_owned(),
                 line: number,
@@ -107,6 +179,8 @@ fn in_lines(file: &str, text: &str, places: &[(usize, bool)]) -> Vec<Candidate> 
                 text: line.trim().chars().take(MAX_LINE_CHARACTERS).collect(),
                 doubtful: *doubtful,
                 defines: names_an_item(before.strip_suffix("r#").unwrap_or(before)),
+                member: bare.ends_with('.') && !bare.ends_with(".."),
+                called: after.starts_with('(') || after.starts_with("::<"),
             });
         }
         start = end;
@@ -167,6 +241,18 @@ fn reading(
     Ok(found)
 }
 
+/// Some Rust file of the workspace.
+pub fn any_file(session: &Session) -> Option<String> {
+    let files = sources(session.root(), || Ok(())).ok()?;
+    // The server takes none that a link leads out to.
+    let mut inside = files
+        .into_iter()
+        .filter(|(file, _)| file.starts_with(session.root()));
+    let (_, file) = inside.next()?;
+    let file = file.strip_prefix(session.root()).unwrap_or(&file);
+    Some(file.to_string_lossy().into_owned())
+}
+
 /// The Rust files below `root` by their canonical paths, each with a path that leads to it. Links are followed, also out
 /// of the workspace. Hidden directories and cargo's `target` are left out.
 pub fn sources(
@@ -207,7 +293,7 @@ pub fn sources(
 }
 
 /// The text without its comments and what stands in strings: blanks are there instead, so that every byte keeps its place.
-fn code(text: &str) -> String {
+pub fn code(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut blanked: Vec<Range<usize>> = Vec::new();
     let find = |from: usize, end: &str| {
@@ -428,16 +514,30 @@ fn has_switch(code: &str) -> bool {
     })
 }
 
-/// The end of the first pair of brackets, with all that stands in it.
-fn group_end(code: &str) -> usize {
-    let mut depth = 0_usize;
+/// The end of the first pair of brackets, with all that stands in it. A brace that closes ends the other brackets too, as
+/// one of these may stand alone in the text of an element.
+pub fn group_end(code: &str) -> usize {
+    let mut open: Vec<char> = Vec::new();
     let end = code.char_indices().find(|(_, character)| {
-        match character {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+        let opener = match character {
+            '(' | '[' | '{' => {
+                open.push(*character);
+                return false;
+            }
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
             _ => return false,
+        };
+        let known = match open.last() {
+            Some(last) if *last == opener => Some(open.len() - 1),
+            _ if opener == '{' => open.iter().rposition(|open| *open == '{'),
+            _ => None,
+        };
+        if let Some(known) = known {
+            open.truncate(known);
         }
-        depth == 0
+        open.is_empty()
     });
     end.map_or(code.len(), |(end, _)| end + 1)
 }
@@ -597,6 +697,47 @@ impl Used<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_field_may_be_written_like_a_variable() {
+        for (code, at) in [
+            ("Conf { name: 1, old }", &[16][..]),
+            ("let a::Conf { ref old, .. } = b", &[18]),
+            ("Conf {\n    old,\n}", &[11]),
+            ("Conf { old: 1 }", &[]),
+            ("Conf { a: f(old), b: C { old } }", &[]),
+            ("struct Conf { old }", &[]),
+            ("impl A for Conf { old }", &[]),
+            ("fn a() -> b::Conf { old }", &[]),
+            ("Config { old }", &[]),
+            ("A::Conf { old }", &[]),
+        ] {
+            assert_eq!(short_places(code, (None, "Conf"), "old"), at, "{code}");
+        }
+        for (code, count) in [
+            ("A::Conf { old }", 1),
+            ("Self::Conf { old }", 1),
+            ("B::Conf { old }", 0),
+        ] {
+            assert_eq!(
+                short_places(code, (Some("A"), "Conf"), "old").len(),
+                count,
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_group_ends_where_a_brace_closes_it() {
+        for (code, end) in [
+            ("(a, [b]) c", 8),
+            ("{ :( } c", 6),
+            ("{ a) } c", 6),
+            ("(a", 2),
+        ] {
+            assert_eq!(group_end(code), end, "{code}");
+        }
+    }
 
     #[cfg(unix)]
     #[test]

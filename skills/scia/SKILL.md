@@ -38,7 +38,7 @@ A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level 
 | methods with the same name on different types | names in strings, such as `#[serde(default = "name")]`: `rg` |
 | the implementations of a trait or interface | a file you need whole: read it |
 | one definition out of a large file | a few characters, or a line you already know: an ordinary edit |
-| a rename across files | a changed signature: edit the definition, and the compiler lists the calls it sees |
+| a rename across files | a changed signature: edit the definition, then `scia changes` and the compiler list the uses left |
 | replacing one whole function | deleting a few lines: an ordinary edit |
 | deleting what nothing uses: `scia delete`; a missing import, an extraction, an inlining: `scia actions` | |
 

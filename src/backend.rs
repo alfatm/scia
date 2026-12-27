@@ -273,6 +273,11 @@ impl Session {
         }
     }
 
+    /// The warnings until now, which the answer then does not have.
+    pub fn take_warnings(&mut self) -> Vec<Warning> {
+        std::mem::take(&mut self.warnings)
+    }
+
     /// The workspace-relative path of a FILE or DIR argument.
     ///
     /// In a directory of the workspace it may be meant from there, as in a shell, or from the root, as answers name files.

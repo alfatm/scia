@@ -32,6 +32,8 @@ pub struct Untyped {
     pub lines: Vec<Line>,
     /// How many places the server was not asked about, or gave no answer for.
     pub unasked: usize,
+    /// How many places name a member of an object or an element where that is written, whose type may have lost it.
+    pub keys: usize,
 }
 
 /// The files that hold the name.
@@ -39,6 +41,8 @@ pub struct Files<'a> {
     pub scripts: &'a [String],
     /// The server that is asked about scripts gives no place in these, so what is not listed there is not asked about.
     pub components: &'a [String],
+    /// Nothing is called so any longer, and a name that stands alone may be a use too.
+    pub gone: bool,
 }
 
 struct Place {
@@ -48,6 +52,8 @@ struct Place {
     text: String,
     /// It stands in a pattern that a value is assigned to, `({ name: other } = value)`.
     assigned: bool,
+    /// It stands for itself and its value, `{ name }`, and the server gives only the value.
+    short: bool,
 }
 
 /// Without the places in `listed`.
@@ -67,7 +73,7 @@ pub fn of(
     let root = session.root().to_owned();
     let unlisted = |file: &str| {
         let bytes = std::fs::read(root.join(file)).unwrap_or_default();
-        let mut places = places(&String::from_utf8_lossy(&bytes), name);
+        let mut places = places(&String::from_utf8_lossy(&bytes), name, files.gone);
         places.retain(|place| !listed.contains(&(file, place.at.line, place.character)));
         places
     };
@@ -109,6 +115,7 @@ pub fn of(
         };
         let defined = spots(session, &definition)?;
         if !defined.iter().all(here) {
+            found.keys += usize::from(place.short);
             continue;
         }
         let itself = !defined.is_empty();
@@ -124,10 +131,14 @@ pub fn of(
         };
         let hover = hover_text(&hover.result)?;
         // The server inside TypeScript 7 says nothing of such an import.
-        if hover.map_or(itself, |(_, text)| {
-            is_unknown(&text, name, itself && !place.assigned)
-        }) {
+        let hover = hover.map(|(_, text)| text);
+        let unknown = hover.as_ref().map_or(itself, |text| {
+            is_unknown(text, name, itself && !place.assigned)
+        });
+        if unknown {
             found.lines.push(place.line_of(file));
+        } else if itself && hover.is_some_and(|text| is_key(&text, name)) {
+            found.keys += 1;
         }
     }
     let same =
@@ -166,8 +177,21 @@ fn is_unknown(hover: &str, name: &str, defined: bool) -> bool {
     imported || untyped && !defined
 }
 
-/// Where the name may be that of a member or of an import. Rather too many: the server tells the others.
-fn places(text: &str, name: &str) -> Vec<Place> {
+/// Whether it is a member of an object that is written there, or an attribute of an element: the member of a type or a class
+/// is told with the name of that, `(property) A.name`.
+fn is_key(hover: &str, name: &str) -> bool {
+    ["(property) ", "(method) "]
+        .iter()
+        .filter_map(|kind| hover.split_once(kind))
+        // Some servers give the names of properties in quotes.
+        .map(|(_, rest)| rest.strip_prefix('"').unwrap_or(rest))
+        .filter_map(|rest| rest.strip_prefix(name))
+        .map(|rest| rest.strip_prefix('"').unwrap_or(rest))
+        .any(|rest| rest.starts_with([':', '(', '?', '<']))
+}
+
+/// Where the name may be that of a member or of an import, or with `any` everywhere. Rather too many: the server tells the others.
+fn places(text: &str, name: &str, any: bool) -> Vec<Place> {
     let part = |character: char| is_word(character) || character == '$';
     let mut places = Vec::new();
     let mut start = 0;
@@ -182,7 +206,7 @@ fn places(text: &str, name: &str) -> Vec<Place> {
             let after = line[at + name.len()..].chars().next();
             let before = last_part(&text[..start + at]);
             let whole = !before.ends_with(part) && !after.is_some_and(part);
-            if whole && may_be_member(before) {
+            if whole && (any || may_be_member(before)) {
                 places.push(Place {
                     at: SourcePosition {
                         line: number,
@@ -191,6 +215,7 @@ fn places(text: &str, name: &str) -> Vec<Place> {
                     character: u32::try_from(character).unwrap_or(u32::MAX),
                     text: line.trim().chars().take(MAX_LINE_CHARACTERS).collect(),
                     assigned: is_assigned(&text[start + at + name.len()..]),
+                    short: is_short(before, &text[start + at + name.len()..]),
                 });
             }
         }
@@ -247,6 +272,32 @@ fn is_assigned(after: &str) -> bool {
     false
 }
 
+/// Whether the name stands alone in the braces of an object, and in none of an import.
+fn is_short(before: &str, after: &str) -> bool {
+    let alone =
+        before.trim_end().ends_with(['{', ',']) && after.trim_start().starts_with([',', '}']);
+    let braces = alone.then(|| innermost(before)).flatten();
+    braces.is_some_and(|at| {
+        let outside = last_word(before[..at].trim_end());
+        before[at..].starts_with('{') && !["import", "export", "type"].contains(&outside)
+    })
+}
+
+/// Where the last bracket stands that is still open.
+fn innermost(before: &str) -> Option<usize> {
+    let mut closed = 0;
+    let open = before.char_indices().rev().find(|(_, character)| {
+        match character {
+            ')' | ']' | '}' => closed += 1,
+            '(' | '[' | '{' if closed == 0 => return true,
+            '(' | '[' | '{' => closed -= 1,
+            _ => {}
+        }
+        false
+    });
+    open.map(|(at, _)| at)
+}
+
 fn last_word(text: &str) -> &str {
     let mut words = text.rsplit(|character| !is_word(character));
     words.next().unwrap_or_default()
@@ -255,21 +306,13 @@ fn last_word(text: &str) -> &str {
 /// Whether the innermost bracket that is open is a brace where something may be taken out of a value or a module, by the
 /// text alone. The brace of a body, or of an object that is assigned or returned, is none.
 fn in_pattern(before: &str) -> bool {
-    let mut closed = 0;
-    for (at, character) in before.char_indices().rev() {
-        match character {
-            ')' | ']' | '}' => closed += 1,
-            '(' | '[' | '{' if closed == 0 => {
-                let outside = before[..at].trim_end();
-                let nested = outside.ends_with(['(', ',', '[', ':']) || outside.ends_with("*/");
-                return character == '{' && (nested || PATTERN_AFTER.contains(&last_word(outside)));
-            }
-            '(' | '[' | '{' => closed -= 1,
-            _ => {}
-        }
-    }
-    // It may be open further back.
-    before.len() + 4 > LOOK_BACK
+    let Some(at) = innermost(before) else {
+        // It may be open further back.
+        return before.len() + 4 > LOOK_BACK;
+    };
+    let outside = before[..at].trim_end();
+    let nested = outside.ends_with(['(', ',', '[', ':']) || outside.ends_with("*/");
+    before[at..].starts_with('{') && (nested || PATTERN_AFTER.contains(&last_word(outside)))
 }
 
 /// The text without strings and comments, whose brackets do not count. Right enough where it does not begin within one.
@@ -296,9 +339,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_name_alone_in_braces_is_a_member_and_its_value() {
+        for (text, short) in [
+            ("f({ a: 1, view })", true),
+            ("return { view, b }", true),
+            ("f({ view: 1 })", false),
+            ("f(a, view)", false),
+            ("import { view } from 'b'", false),
+            ("import a, { type view } from 'b'", false),
+        ] {
+            let places = places(text, "view", true);
+            assert_eq!(places[0].short, short, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_told_without_what_holds_it() {
+        for (hover, key) in [
+            ("```typescript\n(property) view: number\n```", true),
+            ("```typescript\n(property) \"view\": number\n```", true),
+            ("```typescript\n(method) view(): void\n```", true),
+            ("```typescript\n(property) A.view: number\n```", false),
+            ("```typescript\n(property) viewer: number\n```", false),
+            ("```typescript\nconst view: number\n```", false),
+        ] {
+            assert_eq!(is_key(hover, "view"), key, "{hover}");
+        }
+    }
+
+    #[test]
     fn a_member_may_stand_after_a_dot_or_in_braces() {
         let places = |text: &str| -> Vec<(u32, u32)> {
-            let places = places(text, "view").into_iter();
+            let places = places(text, "view", false).into_iter();
             places
                 .map(|place| (place.at.line, place.at.column))
                 .collect()
