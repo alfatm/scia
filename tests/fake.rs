@@ -633,6 +633,15 @@ fn find_filters_and_cuts_before_it_opens_a_file() {
 }
 
 #[test]
+fn an_offset_of_find_is_refused_with_another_kind() {
+    let fake = makers();
+    let first = fake.scia(&["find", "make", "--limit", "1"]).ok();
+    let next = first["result"]["page"]["next"].as_str().unwrap();
+    let kind = ["find", "make", "--kind", "function", "--offset", next];
+    fake.scia(&kind).refused(5, "list_changed");
+}
+
+#[test]
 fn an_outline_asks_the_server_once() {
     let fake = makers();
     // The first one starts the server.
@@ -826,7 +835,7 @@ fn a_cut_list_of_references_tells_the_total_or_that_it_is_unknown() {
         "refs", "target", "--file", LIB, "--offset", "900", "--format", "compact",
     ];
     let last = fake.scia(&last);
-    let told = "! NOT COMPLETE: uses 901-1000 of 1000, and no more can be listed (server_limit); ";
+    let told = "! NOT COMPLETE: uses 901-1000, and no more can be listed (server_limit); ";
     assert!(last.stdout().starts_with(told), "{}", last.stdout());
     // Whoever asks for more than that gets as much.
     assert_eq!(cut(&fake, "100000"), cut(&fake, "1000"));
@@ -838,6 +847,15 @@ fn a_cut_list_of_references_tells_the_total_or_that_it_is_unknown() {
     assert_eq!(count["result"]["total"], Value::Null);
     assert_eq!(count["result"]["files"][0]["count"], 1000);
     assert_eq!(count["meta"]["truncationReason"], "server_limit");
+    for lacking in [&["refs", "--count"][..], &["inspect", "--count"]] {
+        let shown =
+            fake.scia(&[lacking, &["target", "--file", LIB, "--format", "compact"]].concat());
+        assert!(
+            shown.stdout().starts_with("! NOT COMPLETE: "),
+            "{}",
+            shown.stdout()
+        );
+    }
 }
 
 /// One function that calls itself, so that every part of `inspect` is about the file it was resolved in.
@@ -1734,6 +1752,66 @@ fn a_page_of_callers_is_refused_when_one_before_it_is_gone() {
     callers.unwrap().pop();
     fake.answers(&answers);
     fake.scia(&second).refused(5, "list_changed");
+}
+
+/// The page before was full, and nobody knew whether the functions still to be asked about call any.
+#[test]
+fn an_empty_last_page_of_callers_says_why_the_list_ends() {
+    let command = ["calls", "target", "--file", LIB, "--depth", "2"];
+    for (count, reason) in [(10, Value::Null), (100, json!("question_limit"))] {
+        let names: Vec<String> = (0..count).map(|number| format!("c_{number:03}")).collect();
+        let mut all = vec!["target"];
+        all.extend(names.iter().map(String::as_str));
+        let calls: Vec<_> = all[1..].iter().map(|name| (*name, "target")).collect();
+        let (fake, _) = hierarchy(&all, &calls);
+        let limit = [&command[..], &["--limit", "10"]].concat();
+        let mut next = None;
+        let mut pages = Vec::new();
+        for _ in 0..=count / 10 {
+            let offset = next
+                .as_deref()
+                .map_or(vec![], |next| vec!["--offset", next]);
+            let page = fake.scia(&[&limit[..], &offset].concat()).ok();
+            next = page["result"]["page"]["next"].as_str().map(str::to_owned);
+            pages.push(page);
+        }
+        let listed: usize = pages.iter().map(|page| levels(page).len()).sum();
+        assert_eq!(listed, count);
+        let last = pages.last().unwrap();
+        assert_eq!(last["result"]["items"], json!([]));
+        assert_eq!((next, &last["meta"]["truncationReason"]), (None, &reason));
+    }
+}
+
+#[test]
+fn callers_that_were_found_before_the_time_was_over_are_given() {
+    let names: Vec<String> = (0..30).map(|number| format!("c_{number:02}")).collect();
+    let mut all = vec!["target"];
+    all.extend(names.iter().map(String::as_str));
+    let calls: Vec<_> = all[1..].iter().map(|name| (*name, "target")).collect();
+    let (fake, mut answers) = hierarchy(&all, &calls);
+    fake.configure("1s");
+    answers[format!("{INCOMING} c_00")] = json!({"silent": "until_cancelled"});
+    fake.answers(&answers);
+    let command = [
+        "calls",
+        "target",
+        "--file",
+        LIB,
+        "--depth",
+        "2",
+        "--max-output-bytes",
+        "2000",
+    ];
+    let first = fake.scia(&command).ok();
+    let shown = levels(&first).len();
+    assert!(shown < 30, "{first}");
+    let next = first["result"]["page"]["next"].as_str().unwrap();
+    let second = fake
+        .scia(&[&command[..6], &["--offset", next]].concat())
+        .ok();
+    assert_eq!(levels(&second).len(), 30 - shown);
+    assert_eq!(second["meta"]["truncationReason"], "time_limit");
 }
 
 #[test]

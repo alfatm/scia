@@ -879,6 +879,11 @@ fn page_lines(text: &mut String, success: &Success) {
             "! NOT COMPLETE: only the best matches of each workspace; ask one alone for more",
         );
     }
+    if let Some(reason) = reason.filter(|_| success.command == "refs" && result["files"].is_array())
+    {
+        let told = format!("! NOT COMPLETE: some uses are in no count ({reason}); {others}");
+        line(text, &told);
+    }
     // Of what `find` gives, the first page is mostly enough.
     let ranked = success.command == "find";
     let cut = if ranked {
@@ -920,6 +925,11 @@ fn page_lines(text: &mut String, success: &Success) {
             line(text, &told);
         } else if reason.ends_with("output_budget") {
             let told = format!("! NOT COMPLETE: {what} were left out; for all of them {call}");
+            line(text, &told);
+        } else if reason.ends_with("server_limit") {
+            let told = format!(
+                "! NOT COMPLETE: the server lists no more {what}; search the text for the others"
+            );
             line(text, &told);
         }
     }

@@ -266,6 +266,7 @@ fn parameters(command: &str, argument: &clap::Arg) -> Vec<Parameter> {
         "max_output_bytes" => {
             format!("[default: {}]", default_bytes(Format::Compact, command))
         }
+        "limit" if command == "diagnostics" => "At most so many".to_owned(),
         "limit" => "Items on a page".to_owned(),
         "all" if command != "diagnostics" => "Everything at once, not in pages".to_owned(),
         "offset" => "For the next page, exactly as the answer gave it".to_owned(),

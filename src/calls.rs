@@ -162,12 +162,19 @@ impl Calls {
         }
         let more = part.truncated == Some("limit");
         let count = items.items.len();
-        if part.truncated == Some("time_limit") && count <= self.page.least() {
+        let skipped = self.page.skipped();
+        let reached = count > skipped && count >= self.page.least();
+        if part.truncated == Some("time_limit") && !reached {
             return Err(too_late());
         }
         let places: Vec<_> = items.items.iter().map(listed_at).collect();
         self.page.check(&places)?;
-        let range = self.page.range(count, more)?;
+        // The page before was full, and nobody knew then whether the functions still to be asked about call any.
+        let range = if skipped > 0 && skipped == count {
+            count..count
+        } else {
+            self.page.range(count, more)?
+        };
         let total = part.truncated.is_none().then_some(count);
         let cut = more || range.end < count;
         let page = Page::told(&range, Known::of(&places), total, cut);

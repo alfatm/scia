@@ -823,7 +823,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     options.page.check(&places)?;
     let range = options.page.range(count, false)?;
     let cut = range.end < count;
-    let mut page = Page::told(&range, Known::of(&places), Some(count), cut);
+    let mut page = Page::told(&range, Known::of(&places), whole_page.then_some(count), cut);
     if first {
         page["left"] = json!(by_file(&spots[range.end..]));
     }

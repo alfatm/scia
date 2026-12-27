@@ -409,7 +409,7 @@ impl Find<'_> {
             .iter()
             .map(|(_, file, candidate)| {
                 let line = candidate.range.map(|range| range.start.line);
-                (file, &candidate.name, line)
+                (file, &candidate.name, line, self.kind)
             })
             .collect();
         self.page.check(&places)?;
@@ -441,8 +441,8 @@ impl Find<'_> {
                 Some((source, symbol))
             });
             let kind = symbol.map_or(candidate.kind, |(_, symbol)| symbol.kind);
+            unknown_kinds |= symbol.is_none() && self.kind.is_some_and(is_callable);
             if self.kind.is_some_and(|wanted| wanted != kind) {
-                unknown_kinds |= symbol.is_none();
                 continue;
             }
             if full {
@@ -467,21 +467,15 @@ impl Find<'_> {
         let count = passed + items.len();
         // Refuses a page behind the last one.
         self.page.range(count, more)?;
-        let total = (!more).then_some(count);
+        let total = (!more && !unknown_kinds).then_some(count);
         let page = Page::told(&(skipped..count), Known::of(&places), total, more);
         Ok((json!({"items": items, "page": page}), reasons))
     }
 
     /// Servers call a method a function in one answer and a method in the other, so these are told apart only later.
     fn may_be_kind(&self, kind: SymbolKind) -> bool {
-        let callable = |kind| {
-            matches!(
-                kind,
-                SymbolKind::Function | SymbolKind::Method | SymbolKind::Constructor
-            )
-        };
         self.kind
-            .is_none_or(|wanted| wanted == kind || (callable(wanted) && callable(kind)))
+            .is_none_or(|wanted| wanted == kind || (is_callable(wanted) && is_callable(kind)))
     }
 
     /// Adds the file's symbols that match the pattern and the kind.
@@ -522,6 +516,13 @@ impl Find<'_> {
         let items: Vec<Value> = found.drain(range).map(|(_, item)| item).collect();
         Ok((json!({"items": items, "page": page}), cut))
     }
+}
+
+fn is_callable(kind: SymbolKind) -> bool {
+    matches!(
+        kind,
+        SymbolKind::Function | SymbolKind::Method | SymbolKind::Constructor
+    )
 }
 
 /// The definition the server's candidate stands for: its place is that of the name, or for tsserver of the whole.
