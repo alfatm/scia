@@ -18,7 +18,7 @@ use crate::projects::{
 use crate::rust_text;
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
-    from_workspace_symbols, impl_of_trait, resolve,
+    from_workspace_symbols, impl_of_trait, path_of, resolve,
 };
 use crate::text::{LspRange, PositionEncoding};
 
@@ -447,7 +447,31 @@ pub fn resolve_target(
     resolve_by(session, selector, file, kind, false)
 }
 
+/// `Type::method` and `Type.method` are the path that they mean, and a name as it stands only when there is no such path:
+/// TypeScript calls `namespace A.B` so.
 fn resolve_by(
+    session: &mut Session,
+    selector: &str,
+    file: Option<&str>,
+    kind: Option<SymbolKind>,
+    own_first: bool,
+) -> Result<Target, Failure> {
+    let Some(path) = path_of(selector) else {
+        return resolve_path(session, selector, file, kind, own_first);
+    };
+    let target = resolve_path(session, &path, file, kind, own_first);
+    let absent = |failure: &Failure| failure.code == "symbol_not_found";
+    if !target.as_ref().is_err_and(absent) {
+        return target;
+    }
+    let as_it_stands = resolve_path(session, selector, file, kind, own_first);
+    if as_it_stands.as_ref().is_err_and(absent) {
+        return target;
+    }
+    as_it_stands
+}
+
+fn resolve_path(
     session: &mut Session,
     selector: &str,
     file: Option<&str>,

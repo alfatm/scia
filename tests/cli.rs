@@ -572,6 +572,26 @@ fn a_name_among_more_than_the_server_lists_is_still_found() {
     error.refused(3, "symbol_not_found");
 }
 
+/// Agents write a name as the language does.
+#[test]
+fn the_notation_of_a_language_names_the_same_symbol() {
+    let fixture = Fixture::shared();
+    for name in ["UserService::create", "UserService.create"] {
+        for file in [&[][..], &["--file", "src/service.rs"]] {
+            let read = fixture.scia(&[&["read", name], file].concat()).ok();
+            assert_eq!(read["result"]["path"], "impl UserService/create", "{name}");
+        }
+        let found = fixture.scia(&["find", name]).ok();
+        let expected = [BOTH_CREATE[0], "UserService/created src/service.rs:4"];
+        assert_eq!(places(&found["result"]["items"]), expected, "{name}");
+    }
+    let refused = fixture.scia(&["read", "Nobody::create"]);
+    let error = refused.refused(3, "symbol_not_found");
+    // It shows how a path is written.
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("\"Nobody/create\""), "{message}");
+}
+
 /// A rename takes the only hit for the one that is meant, so none may be left out.
 #[test]
 fn a_second_definition_is_never_overlooked_when_the_server_cuts_its_list() {
@@ -2382,6 +2402,15 @@ fn an_edit_that_names_only_the_symbol_shows_what_goes() {
         fixture.edit(arguments, NEW_CREATE).refused(exit, code);
     }
     assert_eq!(fixture.digests(), digests);
+}
+
+#[test]
+fn an_edit_takes_the_notation_of_a_language_beside_a_locator() {
+    let fixture = Fixture::cold();
+    let locator = fixture.locator("UserService/create", SERVICE);
+    let edit = |name| fixture.edit(&["replace", name, "--locator", &locator], NEW_CREATE);
+    edit("OrderService::create").refused(5, "locator_mismatch");
+    edit("UserService::create").ok();
 }
 
 #[test]

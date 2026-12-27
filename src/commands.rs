@@ -17,7 +17,8 @@ use crate::resolve::{
     MAX_FILES, Search, Target, parse_selector, range_unknown, resolve_to_read, search_workspace,
 };
 use crate::symbols::{
-    MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, rank,
+    MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate, path_of,
+    rank,
 };
 use crate::{actions, doctor, edit, mcp, schema, setup, skill, workspaces};
 
@@ -130,8 +131,10 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
                 .as_deref()
                 .map(|scope| session.argument(scope))
                 .transpose()?;
+            let path = path_of(pattern);
             let find = Find {
-                pattern,
+                pattern: path.as_deref().unwrap_or(pattern),
+                name: pattern,
                 scope,
                 kind: *kind,
                 page: Page::asked(*offset, *limit, *all),
@@ -274,6 +277,8 @@ fn version() -> (Value, Meta) {
 
 struct Find<'a> {
     pattern: &'a str,
+    /// The pattern as it was given, which may be a name too: TypeScript calls `namespace A.B` so.
+    name: &'a str,
     /// Workspace-relative directory; empty is the whole workspace.
     scope: Option<String>,
     kind: Option<SymbolKind>,
@@ -496,9 +501,9 @@ impl Find<'_> {
         let Some((ancestors, name)) = self.pattern.rsplit_once('/') else {
             return rank(symbol.name(), self.pattern);
         };
-        let rank = rank(symbol.name(), name)?;
         let selector = Selector::parse(&format!("{ancestors}/{}", symbol.name())).ok()?;
-        selector.matches(symbol).then_some(rank)
+        let by_path = rank(symbol.name(), name).filter(|_| selector.matches(symbol));
+        by_path.or_else(|| rank(symbol.name(), self.name))
     }
 
     /// The page of them, and whether it leaves some to the next.

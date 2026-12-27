@@ -521,6 +521,21 @@ impl Selector {
     }
 }
 
+/// The path that a name in the notation of a language means, `Type/method` for `Type::method` and `Type.method`. `None` for
+/// any other text, such as the name of an impl block, whose `::` belongs to the name.
+pub fn path_of(text: &str) -> Option<String> {
+    let relative = text.strip_prefix('/').unwrap_or(text);
+    let path = relative.replace("::", "/").replace('.', "/");
+    let is_path = path != relative && path.split('/').all(is_name);
+    is_path.then(|| format!("{}{path}", &text[..text.len() - relative.len()]))
+}
+
+/// An identifier of Rust or of a script, such as `r#type`, `$state` and `#private`.
+fn is_name(text: &str) -> bool {
+    let text = text.strip_prefix('#').unwrap_or(text).replace('$', "_");
+    is_identifier(&text)
+}
+
 /// The type of a Rust impl block that implements no trait, by the block's name.
 pub fn own_type(name: &str) -> Option<&str> {
     impl_target(name).filter(|_| impl_of_trait(name) == Some(false))
@@ -1019,6 +1034,35 @@ mod tests {
             assert_eq!(Selector::parse(text), Err(InvalidSelector), "{text:?}");
         }
         assert_eq!(Selector::parse("/A/b").unwrap().name(), "b");
+    }
+
+    #[test]
+    fn the_notation_of_a_language_is_a_path_only_between_plain_names() {
+        for (text, path) in [
+            ("Module::parent", "Module/parent"),
+            ("Store.refresh", "Store/refresh"),
+            ("/a::B.c", "/a/B/c"),
+            ("Module::r#type", "Module/r#type"),
+            ("Store.#left", "Store/#left"),
+            ("Store.$state", "Store/$state"),
+        ] {
+            assert_eq!(path_of(text).as_deref(), Some(path), "{text:?}");
+        }
+        for text in [
+            "parent",
+            "Module/parent",
+            "/parent",
+            "",
+            "A::",
+            "::A",
+            "a..b",
+            "v1.2",
+            "impl fmt::Display for a::Foo/fmt",
+            "impl a::Foo",
+            "\"x.y\"",
+        ] {
+            assert_eq!(path_of(text), None, "{text:?}");
+        }
     }
 
     #[test]

@@ -573,6 +573,38 @@ fn a_member_is_not_looked_for_where_its_class_is_not_named() {
     assert_eq!(found["result"]["target"]["file"], SERVICE, "{found}");
 }
 
+/// The server calls the namespace itself `Outer.Inner`.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_name_with_a_dot_is_a_path_or_the_name_of_a_namespace() {
+    let file = "packages/api/src/names.ts";
+    for version in [TypeScript::Six { plugin: false }, TypeScript::Seven] {
+        let fixture = Fixture::new(version);
+        fixture.write(
+            file,
+            "export namespace Outer.Inner {\n  export function made() {}\n}\n",
+        );
+        let path = |name: &str| {
+            let read = fixture.scia(&["read", name, "--file", file]);
+            read["result"]["path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(path("Outer.Inner"), "Outer.Inner");
+        assert_eq!(path("Outer.Inner/made"), "Outer.Inner/made");
+        let found = fixture.scia(&["find", "Outer.Inner", "--file", file]);
+        assert_eq!(
+            found["result"]["items"][0]["path"], "Outer.Inner",
+            "{found}"
+        );
+
+        let by_slash = fixture.places(&["refs", "UserService/create"]);
+        assert_eq!(fixture.places(&["refs", "UserService.create"]), by_slash);
+        assert!(!by_slash.is_empty());
+    }
+}
+
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]
 fn a_name_defined_in_two_projects_is_found_in_both() {

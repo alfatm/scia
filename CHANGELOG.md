@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **A symbol may be written as the language writes it**: `Type::method` and `Type.method` are the same as `Type/method`. Agents
+  write it so, and were told that there is no such symbol.
+
 ## 1.2.0
 
 **After the update** run `scia setup` again: the first two changes are in the configuration that it writes. A language server
