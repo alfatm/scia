@@ -171,9 +171,20 @@ pub fn choose(
             message: message.to_owned(),
         });
     }
+    // rust-analyzer sends the annotation of an edit outside of the workspace with each one, also when no part refers to it.
+    let steps = || edit["documentChanges"].as_array().into_iter().flatten();
+    let edits = steps()
+        .filter_map(|step| step["edits"].as_array())
+        .flatten();
+    let used: Vec<&str> = steps()
+        .chain(edits)
+        .filter_map(|part| part["annotationId"].as_str())
+        .collect();
     let annotations = edit["changeAnnotations"].as_object().into_iter().flatten();
     let doubtful: Vec<&str> = annotations
-        .filter(|(_, annotation)| annotation["needsConfirmation"] == true)
+        .filter(|(id, annotation)| {
+            used.contains(&id.as_str()) && annotation["needsConfirmation"] == true
+        })
         .map(|(_, annotation)| annotation["label"].as_str().unwrap_or("no reason given"))
         .collect();
     if !doubtful.is_empty() {
