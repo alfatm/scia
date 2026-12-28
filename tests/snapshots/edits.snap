@@ -1,0 +1,397 @@
+---
+source: tests/answers.rs
+---
+$ scia delete Stock/add
+error delete_refused: impl Stock/add is not deleted: it is `pub`, and other crates may use it; when you know better, use an ordinary edit
+(exit 5)
+
+$ scia delete Basket
+error delete_refused: Basket is not deleted: it is `pub`, and other crates may use it; when you know better, use an ordinary edit
+(exit 5)
+
+$ scia delete Stock/forgotten
+! warning delete_scope: that nothing uses it is likely and not proven, for example when a macro puts its name together: build after the apply
+expiresAt  TIME
+previewId  ID
+src/stock.rs  1
+--- src/stock.rs
++++ src/stock.rs
+@@ -30,9 +30,4 @@
+     pub fn len(&self) -> usize {
+         self.goods.len()
+     }
+-
+-    #[allow(dead_code)]
+-    fn forgotten(&self) -> bool {
+-        false
+-    }
+ }
+write it with: scia apply ID
+
+$ scia apply ID
+filesystemState  changed
+outcome  applied
+previewId  ID
+receiptId  ID
+sessionSynchronized  true
+src/stock.rs  sha256:39315ed6638281f0a213afca2a1a5bfefd6e62892c7bb486133774b3d5dee320
+
+$ scia rename Stock/add put
+! warning still_mentioned: add stands on 5 lines that the server does not know or leaves out, and the rename leaves them as they are; look at each, apply with --mentions-checked, and then change those that are uses by hand:
+!   src/lib.rs:29  stock.add("late", 1);
+!   src/lib.rs:35  $stock.add($name, 100)
+!   src/stock.rs:14  /// stock.add("чай", 2);
+!   downloaded/copy.rs:2  stock.add("a", 1);
+!   downloaded/copy.rs:3  stock.add("b", 2);
+! warning rename_scope: the server renames only the uses it knows: not what stands in doc links and strings, in a file or target added since it started, or on lines it does not know, as behind an inactive cfg; after the apply build the project, and look once with `rg -w add` for the rest
+expiresAt  TIME
+previewId  ID-unchecked
+src/lib.rs  2
+src/stock.rs  1
+tests/shop.rs  1
+only the changed lines; `scia preview show` has those around them
+--- tests/shop.rs
++++ tests/shop.rs
+@@ -9 +9 @@
+-    stock.add("чай", 2);
++    stock.put("чай", 2);
+--- src/lib.rs
++++ src/lib.rs
+@@ -15 +15 @@
+-        stock.add(name, 0);
++        stock.put(name, 0);
+@@ -23 +23 @@
+-        stock.add(&name, count);
++        stock.put(&name, count);
+--- src/stock.rs
++++ src/stock.rs
+@@ -16 +16 @@
+-    pub fn add(&mut self, name: &str, count: u32) {
++    pub fn put(&mut self, name: &str, count: u32) {
+look at each line that the rename listed under still_mentioned, then write it with: scia apply ID-unchecked --mentions-checked
+
+$ scia apply ID-unchecked
+error still_mentioned: nothing was written: the rename leaves lines as they are that hold the old name, and its answer lists them under `still_mentioned`; look at each, then run `scia apply ID-unchecked --mentions-checked`, and change those that are uses by hand
+(exit 5)
+
+$ scia apply ID-unchecked --mentions-checked
+filesystemState  changed
+outcome  applied
+previewId  ID
+receiptId  ID
+sessionSynchronized  true
+src/lib.rs  sha256:5325c61f2c026fb1889ad9178c96d460f38e8e8f0f9231f27112a95c6eaea633
+src/stock.rs  sha256:160189608b6bf2fbf3a2fce78ca9cb65b555e2bee93462100800a470f5d7599a
+tests/shop.rs  sha256:7d1c5472d91e5c6e347c936989d41cb3d076dcaaad444ab158abf57109efc28a
+
+$ scia replace Stock/len --stdin
+expiresAt  TIME
+previewId  ID
+src/stock.rs  1
+--- src/stock.rs
++++ src/stock.rs
+@@ -27,7 +27,7 @@
+         taken
+     }
+ 
+-    pub fn len(&self) -> usize {
++    pub fn len(&self, all: bool) -> usize {
+         self.goods.len()
+     }
+ }
+write it with: scia apply ID
+
+$ scia apply ID --diagnostics
+! warning native_diagnostics_only: these are rust-analyzer's own checks; cargo check finds more
+filesystemState  changed
+outcome  applied
+previewId  ID
+receiptId  ID
+sessionSynchronized  true
+src/stock.rs  sha256:5b8a9bee984a412ce65725ab6911399da967e674e74e0ec802fcaf96b4ce13ef
+diagnostics: ok
+no new diagnostics in the changed files
+
+$ scia insert Stock/len --before --stdin
+expiresAt  TIME
+previewId  ID
+src/stock.rs  1
+--- src/stock.rs
++++ src/stock.rs
+@@ -27,6 +27,10 @@
+         taken
+     }
+ 
++    pub fn new() -> Self {
++        Self::default()
++    }
++
+     pub fn len(&self, all: bool) -> usize {
+         self.goods.len()
+     }
+write it with: scia apply ID
+
+$ scia apply ID
+filesystemState  changed
+outcome  applied
+previewId  ID
+receiptId  ID
+sessionSynchronized  true
+src/stock.rs  sha256:5b3e6fffcdc32c33284b791af542060b1ce0bd2630e4375024a0da21d0a85dae
+
+$ scia changes
+since 0bca3b8243b2, 3 changed files read: 3 definitions removed, moved or with another signature or type; 6 lines that may use them not changed: look at each; 3 changed only inside, not looked into
+impl Stock/add removed  src/stock.rs  lines left: 5
+  was  pub fn add(&mut self, name: &str, count: u32)
+  src/lib.rs:29  stock.add("late", 1);
+  src/lib.rs:35  $stock.add($name, 100)
+  src/stock.rs:14  /// stock.add("чай", 2);
+  downloaded/copy.rs:2  stock.add("a", 1);  ? the server has not loaded this file
+  downloaded/copy.rs:3  stock.add("b", 2);  ? the server has not loaded this file
+impl Stock/len changed  src/stock.rs  lines left: 1; it has 1 use
+  was  pub fn len(&self) -> usize
+  now  pub fn len(&self, all: bool) -> usize
+  src/price.rs:15  self.len() as u32
+nothing left: impl Stock/forgotten
+
+$ scia rename Orders/place order
+! warning still_mentioned: place stands on 1 lines that the server does not know or leaves out, and the rename leaves them as they are; look at each, apply with --mentions-checked, and then change those that are uses by hand:
+!   packages/api/src/orders.ts:35  export const loose = (orders: any) => orders.place("loose");
+! warning rename_scope: the server renames only the uses it knows: not strings, comments, untyped code in components, or a file of no project; after the apply build the project, and look once with `rg -w place` for the rest
+expiresAt  TIME
+previewId  ID-unchecked
+packages/api/src/orders.ts  1
+packages/api/tests/orders.test.ts  1
+packages/web/src/Shop.svelte  3
+packages/web/src/shop.ts  1
+only the changed lines; `scia preview show` has those around them
+--- packages/api/src/orders.ts
++++ packages/api/src/orders.ts
+@@ -6 +6 @@
+-  place(name: string): number {
++  order(name: string): number {
+--- packages/api/tests/orders.test.ts
++++ packages/api/tests/orders.test.ts
+@@ -3 +3 @@
+-new Orders().place("test");
++new Orders().order("test");
+--- packages/web/src/Shop.svelte
++++ packages/web/src/Shop.svelte
+@@ -4 +4 @@
+-  let count = $state(orders.place("я"));
++  let count = $state(orders.order("я"));
+@@ -6 +6 @@
+-    count = orders.place(name);
++    count = orders.order(name);
+@@ -11 +11 @@
+-<button onclick={() => orders.place("markup")}>one more</button>
++<button onclick={() => orders.order("markup")}>one more</button>
+--- packages/web/src/shop.ts
++++ packages/web/src/shop.ts
+@@ -4 +4 @@
+-export const placed = orders.place("web");
++export const placed = orders.order("web");
+look at each line that the rename listed under still_mentioned, then write it with: scia apply ID-unchecked --mentions-checked
+
+$ scia apply ID-unchecked --mentions-checked --diagnostics
+! partial
+filesystemState  changed
+outcome  applied
+previewId  ID
+receiptId  ID
+sessionSynchronized  true
+packages/api/src/orders.ts  sha256:236be1217b471c10170f3bcc96285e10c96558fbe9799eadeee8870984a8ef60
+packages/api/tests/orders.test.ts  sha256:8a1b8d028295e860711cab98dffced5f0d7ab19757c6e52f7af7b90ff6d93bea
+packages/web/src/Shop.svelte  sha256:a5b78454943f9864c36b0ebe0e05644767ce77c3a89b51015d33132fe4bb81f0
+packages/web/src/shop.ts  sha256:044e95f8804ba264f136daa7a91d21ee8edc7927c5e0244e002acaa18396060d
+diagnostics: partial (diagnostics_unknown)
+! unchecked  packages/api/src/orders.ts  diagnostics_unknown
+! unchecked  packages/api/tests/orders.test.ts  diagnostics_unknown
+! unchecked  packages/web/src/shop.ts  diagnostics_unknown
+
+$ scia replace label --stdin
+expiresAt  TIME
+previewId  ID
+packages/api/src/orders.ts  1
+--- packages/api/src/orders.ts
++++ packages/api/src/orders.ts
+@@ -23,8 +23,8 @@
+   name: string;
+ }
+ 
+-export function label(named: Named): string {
+-  return `order of ${named.name}`;
++export function label(named: Named, long: boolean): string {
++  return named.name;
+ }
+ 
+ export function unused(): number {
+write it with: scia apply ID
+
+$ scia apply ID --diagnostics
+! partial
+filesystemState  changed
+outcome  applied
+previewId  ID
+receiptId  ID
+sessionSynchronized  true
+packages/api/src/orders.ts  sha256:8e44459f0a2d0d405c879ead2a37aca3c1787efcb49baf5ab1434e348e64fe19
+diagnostics: unavailable (diagnostics_unknown)
+! unchecked  packages/api/src/orders.ts  diagnostics_unknown
+
+$ scia delete unused
+error delete_refused: unused is not deleted: only Rust is supported; when you know better, use an ordinary edit
+(exit 5)
+
+$ scia changes
+since 0bca3b8243b2, 7 changed files read: 5 definitions removed, moved or with another signature or type; 8 lines that may use them not changed: look at each; 7 changed only inside, not looked into
+Orders/place removed  packages/api/src/orders.ts  lines left: 1
+  was  place(name: string): number
+  packages/api/src/orders.ts:35  export const loose = (orders: any) => orders.place("loose");
+label changed  packages/api/src/orders.ts  lines left: 1; it has 1 use
+  was  export function label(named: Named): string
+  now  export function label(named: Named, long: boolean): string
+  packages/web/src/shop.ts:5  export const title = label({ name: "web" });
+impl Stock/add removed  src/stock.rs  lines left: 5
+  was  pub fn add(&mut self, name: &str, count: u32)
+  src/lib.rs:29  stock.add("late", 1);
+  src/lib.rs:35  $stock.add($name, 100)
+  src/stock.rs:14  /// stock.add("чай", 2);
+  downloaded/copy.rs:2  stock.add("a", 1);  ? the server has not loaded this file
+  downloaded/copy.rs:3  stock.add("b", 2);  ? the server has not loaded this file
+impl Stock/len changed  src/stock.rs  lines left: 1; it has 1 use
+  was  pub fn len(&self) -> usize
+  now  pub fn len(&self, all: bool) -> usize
+  src/price.rs:15  self.len() as u32
+nothing left: impl Stock/forgotten
+
+$ git diff
+diff --git a/packages/api/src/orders.ts b/packages/api/src/orders.ts
+index aa179bc..7ab1096 100644
+--- a/packages/api/src/orders.ts
++++ b/packages/api/src/orders.ts
+@@ -3,7 +3,7 @@ export class Orders {
+   private readonly names: string[] = [];
+ 
+   /** Adds one, and tells how many there are. */
+-  place(name: string): number {
++  order(name: string): number {
+     this.names.push(name);
+     return this.names.length;
+   }
+@@ -23,8 +23,8 @@ export interface Named {
+   name: string;
+ }
+ 
+-export function label(named: Named): string {
+-  return `order of ${named.name}`;
++export function label(named: Named, long: boolean): string {
++  return named.name;
+ }
+ 
+ export function unused(): number {
+diff --git a/packages/api/tests/orders.test.ts b/packages/api/tests/orders.test.ts
+index 62061df..e993438 100644
+--- a/packages/api/tests/orders.test.ts
++++ b/packages/api/tests/orders.test.ts
+@@ -1,4 +1,4 @@
+ import { Orders, Places } from "../src/orders";
+ 
+-new Orders().place("test");
++new Orders().order("test");
+ new Places().place(1);
+diff --git a/packages/web/src/Shop.svelte b/packages/web/src/Shop.svelte
+index 56d796c..adee3da 100644
+--- a/packages/web/src/Shop.svelte
++++ b/packages/web/src/Shop.svelte
+@@ -1,11 +1,11 @@
+ <script lang="ts">
+   import { Orders } from "../../api/src/orders";
+   const orders = new Orders();
+-  let count = $state(orders.place("я"));
++  let count = $state(orders.order("я"));
+   function again(name: string) {
+-    count = orders.place(name);
++    count = orders.order(name);
+   }
+ </script>
+ 
+ <button onclick={() => again("x")}>{count} {orders.last}</button>
+-<button onclick={() => orders.place("markup")}>one more</button>
++<button onclick={() => orders.order("markup")}>one more</button>
+diff --git a/packages/web/src/shop.ts b/packages/web/src/shop.ts
+index 9f2dab9..45fa830 100644
+--- a/packages/web/src/shop.ts
++++ b/packages/web/src/shop.ts
+@@ -1,5 +1,5 @@
+ import { Orders, label } from "../../api/src/orders";
+ 
+ export const orders = new Orders();
+-export const placed = orders.place("web");
++export const placed = orders.order("web");
+ export const title = label({ name: "web" });
+diff --git a/src/lib.rs b/src/lib.rs
+index 2528afb..c84b7ea 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -12,7 +12,7 @@ pub fn buy(stock: &mut Stock, basket: &mut Basket, name: &str, count: u32) -> u3
+     let taken = stock.take(name, count);
+     basket.add(name, taken);
+     if taken < count {
+-        stock.add(name, 0);
++        stock.put(name, 0);
+     }
+     taken
+ }
+@@ -20,7 +20,7 @@ pub fn buy(stock: &mut Stock, basket: &mut Basket, name: &str, count: u32) -> u3
+ /// Sends a whole order back.
+ pub fn cancel(stock: &mut Stock, basket: Basket) {
+     for (name, count) in basket.goods {
+-        stock.add(&name, count);
++        stock.put(&name, count);
+     }
+ }
+ 
+diff --git a/src/stock.rs b/src/stock.rs
+index 31c74fb..b9a71d6 100644
+--- a/src/stock.rs
++++ b/src/stock.rs
+@@ -13,7 +13,7 @@ impl Stock {
+     /// let mut stock = shop::stock::Stock::default();
+     /// stock.add("чай", 2);
+     /// ```
+-    pub fn add(&mut self, name: &str, count: u32) {
++    pub fn put(&mut self, name: &str, count: u32) {
+         *self.goods.entry(name.to_owned()).or_default() += count;
+     }
+ 
+@@ -27,12 +27,11 @@ impl Stock {
+         taken
+     }
+ 
+-    pub fn len(&self) -> usize {
+-        self.goods.len()
++    pub fn new() -> Self {
++        Self::default()
+     }
+ 
+-    #[allow(dead_code)]
+-    fn forgotten(&self) -> bool {
+-        false
++    pub fn len(&self, all: bool) -> usize {
++        self.goods.len()
+     }
+ }
+diff --git a/tests/shop.rs b/tests/shop.rs
+index 59ce342..61e4b55 100644
+--- a/tests/shop.rs
++++ b/tests/shop.rs
+@@ -6,7 +6,7 @@ use shop::{buy, cancel};
+ #[test]
+ fn what_is_bought_leaves_the_stock() {
+     let (mut stock, mut basket) = (Stock::default(), Basket::default());
+-    stock.add("чай", 2);
++    stock.put("чай", 2);
+     shop::fill!(stock, "tea");
+     assert_eq!(buy(&mut stock, &mut basket, "чай", 3), 2);
+     assert!(!basket.is_free(), "Stock::add was not called");

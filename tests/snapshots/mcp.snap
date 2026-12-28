@@ -1,0 +1,1040 @@
+---
+source: tests/answers.rs
+---
+$ scia mcp <<< null
+{
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Preview one of the offers that `scia actions` lists for the same place. Needs one of: text, position",
+      "inputSchema": {
+        "properties": {
+          "end": {
+            "description": "Where it ends, after its last character; without it the place is a point; as LINE:COLUMN",
+            "type": "string"
+          },
+          "file": {
+            "description": "The file the code is in, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Only actions of this kind and those below it: quickfix, refactor, refactor.extract, source.organizeImports, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "position": {
+            "description": "Where the code begins, both numbers from 1, the column in characters: LINE:COLUMN",
+            "type": "string"
+          },
+          "text": {
+            "description": "The code itself, which stands in FILE only once",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "title": {
+            "description": "The whole `title` of the action",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "file"
+        ],
+        "type": "object"
+      },
+      "name": "act"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List what the language server offers to do with a piece of code: fixes, imports, extractions and the like. Needs one of: text, position",
+      "inputSchema": {
+        "properties": {
+          "end": {
+            "description": "Where it ends, after its last character; without it the place is a point; as LINE:COLUMN",
+            "type": "string"
+          },
+          "file": {
+            "description": "The file the code is in, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Only actions of this kind and those below it: quickfix, refactor, refactor.extract, source.organizeImports, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "position": {
+            "description": "Where the code begins, both numbers from 1, the column in characters: LINE:COLUMN",
+            "type": "string"
+          },
+          "text": {
+            "description": "The code itself, which stands in FILE only once",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "name": "actions"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Write exactly what a preview shows; a second apply of the same ID writes nothing",
+      "inputSchema": {
+        "properties": {
+          "diagnostics": {
+            "description": "Tell which diagnostics the change added to and removed from the files it wrote",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The `previewId` of a preview",
+            "type": "string"
+          },
+          "mentions_checked": {
+            "description": "You have looked at the lines under `still_mentioned`",
+            "type": "boolean"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "apply"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List who calls a function, or what it calls, as far as the language server knows. Needs one of: symbol, position",
+      "inputSchema": {
+        "properties": {
+          "all": {
+            "description": "Everything at once, not in pages",
+            "type": "boolean"
+          },
+          "depth": {
+            "description": "How many calls away from the function; 1 is the direct ones [default: 1]",
+            "type": "integer"
+          },
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Items on a page [default: 100]",
+            "type": "integer"
+          },
+          "max_output_bytes": {
+            "description": "[default: 24576]",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "For the next page, exactly as the answer gave it",
+            "type": "string"
+          },
+          "outgoing": {
+            "description": "What it calls, instead of who calls it",
+            "type": "boolean"
+          },
+          "position": {
+            "description": "Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters: LINE:COLUMN",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "calls"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the uses that a change has forgotten: of what it removed, moved or gave another signature or type",
+      "inputSchema": {
+        "properties": {
+          "base": {
+            "description": "The branch or commit it began from, such as main; HEAD is what is not committed [default: HEAD]",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 24576]",
+            "type": "integer"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "changes"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Show where a symbol is defined, or, with the file and position of a call, whose method it calls. Needs one of: symbol, position",
+      "inputSchema": {
+        "properties": {
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "position": {
+            "description": "Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters: LINE:COLUMN",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "definition"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Preview the deletion of one definition that is not `pub` and has no use the language server knows",
+      "inputSchema": {
+        "properties": {
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "mentions_checked": {
+            "description": "Go on although the name stands elsewhere, after a look at the lines that `still_mentioned` lists",
+            "type": "boolean"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "name": "delete"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the language server's diagnostics of a file, a symbol, or the workspace. Needs one of: symbol, file, all",
+      "inputSchema": {
+        "properties": {
+          "all": {
+            "description": "The whole workspace, where the server supports it",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "limit": {
+            "description": "At most so many [default: 50]",
+            "type": "integer"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "server": {
+            "description": "Language server to ask, by its configured name",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "diagnostics"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Tell whether scia can work here, and the next step for each problem",
+      "inputSchema": {
+        "properties": {
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "server": {
+            "description": "Language server to ask, by its configured name",
+            "type": "string"
+          },
+          "start": {
+            "description": "Start the language server, wait for its index, and tell which commands it supports",
+            "type": "boolean"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "doctor"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Find symbols by a part of their name, or by a path such as Type/method",
+      "inputSchema": {
+        "properties": {
+          "all": {
+            "description": "Everything at once, not in pages",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "Only this file's symbols, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Items on a page [default: 20]",
+            "type": "integer"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "For the next page, exactly as the answer gave it",
+            "type": "string"
+          },
+          "pattern": {
+            "description": "A part of a name, or a path whose last name may be a part",
+            "type": "string"
+          },
+          "scope": {
+            "description": "Only files in this directory, from the project root",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      },
+      "name": "find"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Show the type, signature and documentation of a symbol. Needs one of: symbol, position",
+      "inputSchema": {
+        "properties": {
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "position": {
+            "description": "Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters: LINE:COLUMN",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "hover"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the implementations of a trait, interface or method. Needs one of: symbol, position",
+      "inputSchema": {
+        "properties": {
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "position": {
+            "description": "Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters: LINE:COLUMN",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "implementations"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Preview new text before or after one definition, on lines of its own. Needs one of: before, after",
+      "inputSchema": {
+        "properties": {
+          "after": {
+            "description": "After the last line of the definition",
+            "type": "boolean"
+          },
+          "before": {
+            "description": "Before the first line of the definition, its attributes and doc comments included",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "text": {
+            "description": "The new text",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "insert"
+    },
+    {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Show a symbol, or several (a|Type/b), with source, uses and diagnostics",
+      "inputSchema": {
+        "properties": {
+          "count": {
+            "description": "Add only how many uses each file has",
+            "type": "boolean"
+          },
+          "diagnostics": {
+            "description": "Add the diagnostics in the definition",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "group_by": {
+            "description": "Name the definition each use stands in",
+            "enum": [
+              "symbol"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 24576]",
+            "type": "integer"
+          },
+          "refs": {
+            "description": "Add up to N uses, each with its line; at most 1000",
+            "type": "integer"
+          },
+          "source": {
+            "description": "Add the full definition",
+            "type": "boolean"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "name": "inspect"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the symbols of one file",
+      "inputSchema": {
+        "properties": {
+          "all": {
+            "description": "Everything at once, not in pages",
+            "type": "boolean"
+          },
+          "depth": {
+            "description": "Levels to show; 1 is the top level only",
+            "type": "integer"
+          },
+          "file": {
+            "description": "A file in the workspace, from the project root",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Items on a page [default: 100]",
+            "type": "integer"
+          },
+          "max_output_bytes": {
+            "description": "[default: 24576]",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "For the next page, exactly as the answer gave it",
+            "type": "string"
+          },
+          "tests": {
+            "description": "List what is in a Rust module `tests` too, instead of only how much",
+            "type": "boolean"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "name": "outline"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Show the diff of a preview, and why it can no longer be applied",
+      "inputSchema": {
+        "properties": {
+          "id": {
+            "description": "The `previewId` of a preview",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "preview_show"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Print the full definition of one symbol",
+      "inputSchema": {
+        "properties": {
+          "all": {
+            "description": "Everything at once, not in pages",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "For the next page, exactly as the answer gave it",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "name": "read"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Show what one apply did",
+      "inputSchema": {
+        "properties": {
+          "id": {
+            "description": "The ID of the preview or of the receipt",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "receipt_show"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Show whether an apply was interrupted, and which files it touched",
+      "inputSchema": {
+        "properties": {
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "recovery_status"
+    },
+    {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the uses that the language server knows of a symbol, or of several in one call: a|Type/b. Needs one of: symbol, position",
+      "inputSchema": {
+        "properties": {
+          "all": {
+            "description": "Everything at once, not in pages",
+            "type": "boolean"
+          },
+          "count": {
+            "description": "Only how many uses each file has",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "group_by": {
+            "description": "Name the definition each use stands in",
+            "enum": [
+              "symbol"
+            ],
+            "type": "string"
+          },
+          "in": {
+            "description": "Only the uses in this file or directory; --file is where the symbol is defined",
+            "type": "string"
+          },
+          "include_declaration": {
+            "description": "List the symbol's own definition too",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Items on a page [default: 100]",
+            "type": "integer"
+          },
+          "max_output_bytes": {
+            "description": "[default: 24576]",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "For the next page, exactly as the answer gave it",
+            "type": "string"
+          },
+          "position": {
+            "description": "Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters: LINE:COLUMN",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "refs"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Preview the rename of one symbol at every use the language server knows; `scia apply` then writes it",
+      "inputSchema": {
+        "properties": {
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "mentions_checked": {
+            "description": "You have looked at what the server does not know; `apply` asks nothing",
+            "type": "boolean"
+          },
+          "new_name": {
+            "description": "Its new name",
+            "type": "string"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "new_name"
+        ],
+        "type": "object"
+      },
+      "name": "rename"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Preview the replacement of one whole definition; `scia apply` then writes it",
+      "inputSchema": {
+        "properties": {
+          "file": {
+            "description": "The symbol's file, from the project root",
+            "type": "string"
+          },
+          "kind": {
+            "description": "function, method, struct, …",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "symbol": {
+            "description": "name, Type/method, or /name at the top level",
+            "type": "string"
+          },
+          "text": {
+            "description": "The new text",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Absolute path of another worktree or project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "replace"
+    }
+  ]
+}
+
+$ scia mcp <<< {"arguments":{"symbol":"Stock/add"},"name":"refs"}
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+!   src/lib.rs:29  stock.add("late", 1);
+!   src/lib.rs:35  $stock.add($name, 100)
+!   src/stock.rs:14  /// stock.add("чай", 2);
+!   downloaded/copy.rs:2  stock.add("a", 1);
+!   downloaded/copy.rs:3  stock.add("b", 2);
+3 references (LSP scope)
+checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: do not count them
+  src/lib.rs:15:15  stock.add(name, 0);
+  src/lib.rs:23:15  stock.add(&name, count);
+  tests/shop.rs:9:11  stock.add("чай", 2);
+
+
+$ scia mcp <<< {"arguments":{"name":"add"},"name":"refs"}
+error refs has no parameter "name"; it takes symbol, file, kind, position, limit, offset, all, in, group_by, count, include_declaration, workspace, timeout, max_output_bytes

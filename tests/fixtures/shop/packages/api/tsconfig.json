@@ -1,0 +1,4 @@
+{
+  "compilerOptions": {"strict": true, "module": "esnext", "target": "es2024", "moduleResolution": "bundler", "noEmit": true},
+  "include": ["src"]
+}

@@ -26,3 +26,11 @@ test-languages:
     cp assets/language-servers/*.json target/language-servers/
     npm ci --silent --ignore-scripts --prefix target/language-servers
     cargo test --locked --test languages -- --ignored
+
+# the answers in tests/snapshots, in a container without a network; `just answers accept` writes them anew
+answers mode="check":
+    docker build --quiet --tag scia-answers --file tests/answers/Dockerfile .
+    mkdir -p tests/snapshots target/answers
+    docker run --rm --network none --user "$(id -u):$(id -g)" \
+        --volume "$PWD:/scia:ro" --volume "$PWD/tests/snapshots:/scia/tests/snapshots" --volume "$PWD/target/answers:/target" \
+        --env INSTA_UPDATE={{ if mode == "accept" { "always" } else { "no" } }} scia-answers
