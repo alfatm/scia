@@ -156,7 +156,7 @@ rust-analyzer's own checks: `cargo check` finds more, so it has the last word. F
 | `projects_not_searched`, `server_not_searched`, `text_search_failed` | only a part of the projects or languages was searched: give `--file` |
 | `capability_unavailable` | this server cannot do it; `scia doctor --start` lists what it can |
 
-An empty list with `partial`, or with lines under `unresolved_uses`, is not "unused". Before a deletion, or a changed name or
+An empty list with `partial`, or with lines under `unresolved_uses`, is not "unused". Before a deletion, or a changed
 parameter, run `rg -w NAME` too and account for each line that is not in the list.
 
 The server may not notice a file that you wrote or changed yourself and that scia has not opened yet, above all below

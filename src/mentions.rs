@@ -62,23 +62,28 @@ pub fn is_word(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
+/// Where the name stands as a word.
+pub fn words<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> {
+    let whole = |at: &usize| {
+        let before = text[..*at].chars().next_back();
+        let after = text[*at + name.len()..].chars().next();
+        ![before, after].into_iter().flatten().any(is_word)
+    };
+    text.match_indices(name).map(|(at, _)| at).filter(whole)
+}
+
 /// The lines that hold the name as a word outside `definition`, with their numbers from 1.
 pub fn mentions<'a>(
     source: &'a str,
     name: &str,
     definition: Option<&Range<usize>>,
 ) -> Vec<(usize, &'a str)> {
-    let is_mention = |at: usize| {
-        let before = source[..at].chars().next_back();
-        let after = source[at + name.len()..].chars().next();
-        let inside = definition.is_some_and(|definition| definition.contains(&at));
-        !inside && ![before, after].into_iter().flatten().any(is_word)
-    };
+    let is_inside = |at: usize| definition.is_some_and(|definition| definition.contains(&at));
     let mut lines = Vec::new();
     let mut start = 0;
     for (index, line) in source.split_inclusive('\n').enumerate() {
-        let mut places = line.match_indices(name);
-        if places.any(|(at, _)| is_mention(start + at)) {
+        let mut places = words(line, name);
+        if places.any(|at| !is_inside(start + at)) {
             lines.push((index + 1, line));
         }
         start += line.len();

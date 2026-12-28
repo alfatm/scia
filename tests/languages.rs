@@ -392,9 +392,59 @@ fn a_rename_in_svelte_starts_at_the_name() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     let before = fixture.text(APP);
 
+    // The place in the markup is one of those renamed, and no text that keeps the old name.
+    let preview = fixture.scia(&["rename", "again", "repeat", "--file", APP]);
+    assert_eq!(warnings(&preview), ["rename_scope"], "{preview}");
     fixture.rename(&["again", "repeat", "--file", APP]);
 
     assert_eq!(fixture.text(APP), before.replace("again", "repeat"));
+
+    // The value of a store: the server renames `$person`, and `person` is a part of that.
+    let store = "packages/ui/src/Store.svelte";
+    let text = "<script lang=\"ts\">\n  import { writable } from \"svelte/store\";\n  const person = writable(\"a\");\n</script>\n\n<p>{$person}</p>\n";
+    fixture.write(store, text);
+    let preview = fixture.scia(&["rename", "person", "guest", "--file", store]);
+    assert_eq!(warnings(&preview), ["rename_scope"], "{preview}");
+}
+
+/// The server of Rust does not read the script that calls it, and says nothing of it.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_rename_in_rust_names_the_uses_in_scripts() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let text = "import { only_rust } from \"core\";\nonly_rust();\n";
+    fixture.write("packages/ui/src/wasm.ts", text);
+
+    let preview = fixture.scia(&["rename", "only_rust", "make", "--file", "src/lib.rs"]);
+
+    let told = preview["meta"]["warnings"].to_string();
+    for line in ["wasm.ts:1  import", "wasm.ts:2  only_rust();"] {
+        assert!(told.contains(line), "{told}");
+    }
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_rename_names_the_text_that_keeps_the_old_name() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let text = "import { greet } from \"./service\";\n// To greet.\nexport const a = `é ${greet(\"x\")}`;\nexport const b = 'greet';\n";
+        fixture.write("packages/api/src/text.ts", text);
+        fixture.write("README.md", "Regreet, then greet.\n");
+
+        let preview = fixture.scia(&["rename", "greet", "welcome", "--file", SERVICE]);
+
+        let told = preview["meta"]["warnings"].as_array().unwrap();
+        let told = told.iter().find(|one| one["code"] == "old_name_in_text");
+        let told = told.unwrap()["message"].as_str().unwrap();
+        let lines: Vec<&str> = told.lines().skip(1).collect();
+        let expected = [
+            "packages/api/src/text.ts:2  // To greet.",
+            "packages/api/src/text.ts:4  export const b = 'greet';",
+            "README.md:1  Regreet, then greet.",
+        ];
+        assert_eq!(lines, expected, "{typescript:?}");
+    }
 }
 
 #[test]

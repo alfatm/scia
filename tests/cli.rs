@@ -1304,6 +1304,68 @@ fn a_rename_that_leaves_lines_is_confirmed_at_the_apply() {
     assert_eq!(read(), before);
 }
 
+/// It is no use and holds nothing up, but whoever is not told leaves a comment that speaks of what is no longer there.
+#[test]
+fn a_rename_names_the_text_that_keeps_the_old_name() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let text = "\
+/// Counts, see [`count`].
+///
+/// ```
+/// rust_service::crlf::count();
+/// ```
+pub fn count() -> u8 {
+    1
+}
+/// No other counts.
+pub fn told() -> &'static str {
+    count();
+    \"é count\"
+}
+pub struct Shop;
+impl Shop {
+    pub fn sell(&self) {} // to sell
+}
+";
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+        let guide = "It can count.\nRecount.\n\nPeople sell.\nCall `Shop::sell`.\n";
+        std::fs::write(workspace.join("GUIDE.md"), guide).unwrap();
+        std::fs::write(workspace.join("image.bin"), b"\0 count sell").unwrap();
+    });
+    let in_text = |renamed: &Value| -> Vec<String> {
+        let warnings = renamed["meta"]["warnings"].as_array().unwrap();
+        let told = warnings
+            .iter()
+            .find(|one| one["code"] == "old_name_in_text");
+        let told = told.unwrap()["message"].as_str().unwrap().lines().skip(1);
+        told.map(str::to_owned).collect()
+    };
+    let count = ["rename", "count", "number", "--file", "src/crlf.rs"];
+    let renamed = fixture.scia(&count).ok();
+    // The example is a use, which has to be looked at.
+    let example = "src/crlf.rs:4  /// rust_service::crlf::count();";
+    assert_eq!(left_as_they_are(&renamed), [example]);
+    let expected = [
+        "src/crlf.rs:1  /// Counts, see [`count`].",
+        "src/crlf.rs:12  \"é count\"",
+        "GUIDE.md:1  It can count.",
+    ];
+    assert_eq!(in_text(&renamed), expected);
+    let checked = [&count[..], &["--mentions-checked"]].concat();
+    assert_eq!(in_text(&fixture.scia(&checked).ok()), expected);
+
+    // What names the type too comes first, and the preview is written without a question.
+    let renamed = fixture.scia(&["rename", "Shop/sell", "trade"]).ok();
+    let expected = [
+        "GUIDE.md:5  Call `Shop::sell`.",
+        "src/crlf.rs:16  pub fn sell(&self) {} // to sell",
+        "GUIDE.md:4  People sell.",
+    ];
+    assert_eq!(in_text(&renamed), expected);
+    fixture.apply(&renamed);
+    assert!(fixture.text("GUIDE.md").contains("Shop::sell"));
+}
+
 /// What was not searched may hold a use, so the list proves less, and a rename would guess.
 #[test]
 fn sources_that_cannot_be_searched_are_no_proof() {
@@ -2956,7 +3018,11 @@ fn a_rename_reaches_every_file_that_uses_the_symbol() {
     assert_eq!(meta["completeness"], "unknown");
     assert_eq!(meta["warnings"][0]["code"], "rename_scope");
     let warning = meta["warnings"][0]["message"].as_str().unwrap();
-    assert!(warning.contains("`rg -w create`"), "{warning}");
+    assert!(
+        warning.contains("no comment or string holds create"),
+        "{warning}"
+    );
+    assert_eq!(meta["warnings"].as_array().unwrap().len(), 1, "{meta}");
     let shown = fixture.scia(&["preview", "show", id(&preview)]).ok();
     assert_eq!(shown["meta"]["completeness"], "complete");
     fixture.apply(&preview);

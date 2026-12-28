@@ -35,10 +35,11 @@ scia rename Repository/load fetch --file src/service.rs
 
 It changes every use the server knows, in all files at once, and that is never proven to be all of them
 (`completeness` is `unknown`, warning `rename_scope`). What stays: uses in the bodies of `macro_rules!` (the arguments of a
-macro call are covered), behind an inactive `cfg` or feature and in doctests, which `still_mentioned` shows first; and doc
-links, comments and strings. After the apply look for the old name with `rg -w OLD_NAME`, account for each line, and build:
-your own build does not show a use on another platform or behind a feature. To rename a method of a trait, name the trait's
-method and not one implementation.
+macro call are covered), behind an inactive `cfg` or feature and in doctests, which `still_mentioned` shows first; and
+comments, doc links, strings and files that the server does not read, which `old_name_in_text` lists. After the apply change by hand those
+of them that mean this symbol and leave the others, and build: your own
+build does not show a use on another platform or behind a feature. To rename a method of a trait, name the trait's method and
+not one implementation.
 
 - `incomplete_references`: the server does not know all uses yet: retry, or raise `--timeout`. When the message names
   files that were not searched, this rename cannot be done by scia: change the uses there by hand. When it names
@@ -47,6 +48,9 @@ method and not one implementation.
   macro body, on a value of type `any`, or in a Svelte component without the plugin. The preview is ready, and leaves those lines as they are. Look at
   each, then run `scia apply ID --mentions-checked`, and change the ones that are uses yourself. An apply without that is
   refused and writes nothing. Do not rename with `sed` instead.
+- `old_name_in_text`: it holds nothing up. First come the lines that name the type too, then those in the files that the
+  rename changes. When it says `and N more`, see the others with the `rg -w` that it names. When there are none
+  `rename_scope` says so. Files that git ignores, and those of another repository within this one, are not searched.
 - `external_references`: the symbol is also used or declared outside the workspace.
 - `rename_refused`: the message says why, for example that the new name is not valid, or that an impl block has no name.
 - Renaming a file, or a module that has its own file, is not supported.

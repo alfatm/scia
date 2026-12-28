@@ -18,6 +18,7 @@ use crate::delta::Before;
 use crate::doctor::{configuration, svelte_problem};
 use crate::mentions::Mentions;
 use crate::navigation::Occurrence;
+use crate::old_name::Renamed;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
 use crate::projects::{COMPONENTS, SCRIPTS, has_extension};
 use crate::resolve::{
@@ -53,9 +54,10 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
         } => {
             let target = rename_target(session, names, file.as_deref(), *kind, locator.as_ref())?;
             completeness = Completeness::Unknown;
-            warnings.push(rename_scope(&target));
             let new_name = names.last().map_or("", String::as_str);
-            rename(session, &target, new_name, *mentions_checked)?
+            let (preview, scope) = rename(session, &target, new_name, *mentions_checked)?;
+            warnings.extend(scope);
+            preview
         }
         Command::Act { title, place } => {
             let (preview, warning) = actions::choose(session, title, place)?;
@@ -382,20 +384,58 @@ fn rename_target(
     }
 }
 
-fn rename_scope(target: &Target) -> Warning {
+/// What the rename does not reach. `left` is the text that keeps the old name, or with `local` that of the file.
+fn rename_scope(
+    target: &Target,
+    name: &str,
+    local: bool,
+    left: Result<Mentions, Failure>,
+) -> Vec<Warning> {
     let missed = if target.file.file.ends_with(".rs") {
-        "what stands in doc links and strings, in a file or target added since it started, or on lines it does not know, as behind an inactive cfg"
+        "a file or target added since it started, or lines it does not know, as behind an inactive cfg"
     } else {
-        "strings, comments, untyped code in components, or a file of no project"
+        "untyped code in components, or a file of no project"
     };
-    let name = target.symbol.name();
+    let (rest, left) = match left {
+        Err(failure) => {
+            let rest = format!(
+                ", and look once with `rg -w {name}` for comments and strings: {}",
+                failure.message
+            );
+            (rest, None)
+        }
+        Ok(left) if left.total > 0 => (String::new(), Some(left)),
+        Ok(_) if local => (
+            format!("; no comment or string in the file holds {name}"),
+            None,
+        ),
+        Ok(_) => {
+            let rest = format!(
+                "; no comment or string holds {name}, and no file that the server does not read, but for those that git ignores"
+            );
+            (rest, None)
+        }
+    };
     let message = format!(
-        "the server renames only the uses it knows: not {missed}; after the apply build the project, and look once with `rg -w {name}` for the rest"
+        "the server renames only the uses it knows: not {missed}; after the apply build the project{rest}"
     );
-    Warning {
+    let mut warnings = vec![Warning {
         code: "rename_scope",
         message,
-    }
+    }];
+    warnings.extend(left.map(|left| {
+        let message = format!(
+            "{name} stands on {} lines in comments, strings and files that the server does not read, and the rename leaves them as they are; after the apply change by hand those that mean {}, and no others:{}",
+            left.total,
+            target.symbol.qualified(),
+            left.listed(name)
+        );
+        Warning {
+            code: "old_name_in_text",
+            message,
+        }
+    }));
+    warnings
 }
 
 /// `checked` is the caller's word that it has looked at the lines that the rename leaves as they are.
@@ -404,7 +444,7 @@ fn rename(
     target: &Target,
     new_name: &str,
     checked: bool,
-) -> Result<Value, Failure> {
+) -> Result<(Value, Vec<Warning>), Failure> {
     if target.symbol.is_impl_block() {
         let message = format!(
             "{} is an impl block and has no name of its own: name the type instead",
@@ -428,7 +468,7 @@ fn rename(
     if let Some(unsearched) = &references.unsearched {
         return Err(incomplete(unsearched));
     }
-    let others = references.others;
+    let (others, uses) = (references.others, references.spots);
     let references = references.answer;
     complete(&references)?;
     let paged = references.result.page.is_some();
@@ -471,6 +511,19 @@ fn rename(
     for answer in answers.into_iter().flatten() {
         require_shown(session, &answer.result.evidence, &digests)?;
     }
+    let renamed = Renamed {
+        symbol: &target.symbol,
+        file: &source.file,
+        uses: &uses,
+        encoding: references.result.evidence.position_encoding,
+        touched: &digests.keys().cloned().collect(),
+        told: &unresolved.lines,
+        // Every line of these is told, unless the caller has looked at them.
+        told_files: if checked { &[] } else { &others },
+    };
+    let local = renamed.is_local(&source.symbols);
+    let left_in_text = renamed.left_in_text(session, local);
+    let scope = rename_scope(target, renamed.name(), local, left_in_text);
     let expected: Vec<ExpectedTarget> = digests
         .into_iter()
         .map(|(file, digest)| ExpectedTarget {
@@ -491,7 +544,7 @@ fn rename(
     if let Some(id) = answer["previewId"].as_str().filter(|_| left) {
         answer["previewId"] = json!(format!("{id}{UNCHECKED}"));
     }
-    Ok(answer)
+    Ok((answer, scope))
 }
 
 /// Warns of the lines where the server does not look, or does not know what the name means: the rename leaves a use there

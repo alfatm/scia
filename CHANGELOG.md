@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **`rename` lists the lines that keep the old name in comments, strings, documentation and code of another language** (`old_name_in_text`), where before it told you to
+  search for them. Lines that name the type too, such as `Store::put`, come first. They hold nothing up: after the `apply`
+  change those that mean the symbol. When there are none the answer says so.
+- **A workspace that the repository around it ignores is searched like any other**, and so are submodules when the workspace is a
+  directory below the top of the repository. Before, the uses there in projects that the server had not loaded were not found.
+
 ## 1.4.0
 
 - **`refs` takes several symbols at once**, as a text search does: `refs 'follow_move|Order/create'`, in the MCP tool too. Each has

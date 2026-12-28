@@ -28,6 +28,7 @@ pub mod mcp;
 mod mentions;
 mod modules;
 pub mod navigation;
+mod old_name;
 pub mod output;
 pub mod pages;
 mod projects;

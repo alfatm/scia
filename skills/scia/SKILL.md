@@ -50,7 +50,7 @@ A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level 
   `--offset` that line gives until it says `the last page`; or ask only for what you need: `--in PATH`, `--count`.
 - Look at the preview, and apply it. A rename leaves the lines under `still_mentioned` as they are: look at each, then
   `scia apply ID --mentions-checked`, and change the uses among them by hand.
-- After an `apply` run the project's formatter and build once, and after a rename `rg -w OLD_NAME` in the same command.
+- After an `apply` run the project's formatter and build once, in the same command.
 
 ## What a list may lack
 
@@ -59,7 +59,7 @@ A symbol is `name`, `Type/method`, `Trait/method`, or `/name` for the top level 
   crate. They are not in the list or its count. Read each. To explain code, the list with these lines is enough.
 - `checked:` above the count: the server was asked about every other place that looks like a use, or has read the files that
   hold the name too, and they are other symbols, so add none of your own. If you doubt a line, ask `scia definition --file FILE --position LINE:COLUMN`.
-- **Before you call something unused, delete it, or change its name or parameters**, run `rg -w NAME` too and account for each
+- **Before you call something unused, delete it, or change its parameters**, run `rg -w NAME` too and account for each
   line that is not in the list. A use the list lacks may break only another platform, feature or doctest, so your own build
   passing does not prove that there is none. Say which uses you found that way.
 

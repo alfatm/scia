@@ -189,7 +189,8 @@ speed. The others were not run on our tasks, and figures from different tests do
 That a language server alone is not enough, others have found too. In [an independent preprint](https://arxiv.org/abs/2608.13568)
 text search did every rename in several files. Agents whose LSP tool gave places only failed three quarters of them by missing a
 call, and showing the line of each use closed most of that gap, but not all: a rename also has comments and strings to change.
-So scia shows the lines, names the places the server does not know, and asks for a text search of the old name at the end.
+So scia shows the lines, names the places the server does not know, and lists the comments, strings and
+text files that keep the old name after a rename.
 
 ## Use
 
@@ -258,7 +259,7 @@ $ scia apply prv_…
 | Command | What it does |
 |---|---|
 | `replace`, `insert --before`, `insert --after` | take the definition as it stands now. With `--locator` from `scia read`, or with `--file` and `--expected-digest`, they are refused when the file is no longer the one that was read |
-| `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server knows, not doc links or strings, and says so (`rename_scope`). When the name also stands where the server does not know what it is, as in macro bodies, behind an inactive `cfg` or in files it does not look into, the answer lists those lines (`still_mentioned`), and `apply` writes only with `--mentions-checked`: after you have looked |
+| `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server knows, not comments, strings or text files: the lines there that keep the old name are listed (`old_name_in_text`), to be changed by hand. When the name also stands where the server does not know what it is, as in macro bodies, behind an inactive `cfg` or in files it does not look into, the answer lists those lines (`still_mentioned`), and `apply` writes only with `--mentions-checked`: after you have looked |
 | `actions --file FILE (--text CODE \| --position L:C [--end L:C]) [--kind KIND]` | lists the fixes and refactorings the server offers for that code, such as an import, an extraction or an inlining |
 | `act TITLE`, with the same place | previews one of them. Refused when it changes other files or only runs a command of the server's (`action_refused`) |
 | `delete SYMBOL` | refused when the server knows a use (`still_used` lists them), when the name stands anywhere else in the Rust files (`still_mentioned`; `--mentions-checked` goes on after you have looked), and for what may be used out of its sight: what is `pub`, implements a trait, or has an attribute such as `#[test]` or `#[no_mangle]` (`delete_refused`). Rust only |
