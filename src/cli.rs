@@ -475,7 +475,7 @@ pub enum Command {
         /// You have looked at the lines under `still_mentioned`
         #[arg(long)]
         mentions_checked: bool,
-        /// Tell which diagnostics the change added to and removed from the files it wrote; when --timeout is over, no further file is asked about
+        /// Tell which diagnostics came and went in the files written; in TypeScript and Svelte also in users of it
         #[arg(long)]
         diagnostics: bool,
     },

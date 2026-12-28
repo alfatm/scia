@@ -111,9 +111,16 @@ with `still_mentioned`, when it leaves lines that you have to look at first: see
 
 With `--diagnostics` the answer has what the change added (`new`) and removed (`gone`) in the files it wrote. Fix the
 `new` ones first; one on a line you edited is under both. An empty `new` is no build: these are the server's own checks,
-and rust-analyzer finds only a part of the compiler's errors. Nor does it say anything of other files, such as those that
-call a function whose parameters you changed. With a `status` other than `ok` the files under `unchecked` are not known, and empty lists mean nothing for
-them; the apply itself is done all the same.
+and rust-analyzer finds only a part of the compiler's errors.
+
+For TypeScript and Svelte it covers the files that use what the edit changed too, also by way of something else in the same
+file, and `users` names them: use it there for each edit that a caller may notice. `moreUsers` counts those beyond the first
+20, which it did not check. A file that depends on the change by way of a third is not among them, so the project's own check
+has the last word. For Rust build instead: a changed parameter breaks files
+that this does not look into.
+
+With a `status` other than `ok` the files under `unchecked` are not known, or there may be more users
+(`users_not_all_known`), and empty lists mean nothing for them; the apply itself is done all the same.
 
 Let it end by itself: `--timeout` does not bound it, and a killed `apply` leaves some files written and others not.
 

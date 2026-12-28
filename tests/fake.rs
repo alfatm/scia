@@ -1495,6 +1495,8 @@ fn an_apply_is_told_whatever_becomes_of_the_diagnostics() {
             "new": [],
             "gone": [],
             "unchecked": [{"file": LIB, "reason": reason}],
+            "users": [],
+            "moreUsers": 0,
         });
         assert_eq!(answer["result"]["diagnostics"], expected);
     };

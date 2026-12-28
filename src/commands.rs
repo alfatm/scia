@@ -216,7 +216,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             } else if let (None, None, Some(file)) = (&target.symbol, &target.locator, &target.file)
             {
                 let file = session.argument(file)?;
-                Scope::File(session.file(&file)?)
+                Scope::File(session.file(&file)?.file.clone())
             } else {
                 Scope::Symbol(resolve_to_read(session, target)?)
             };

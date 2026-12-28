@@ -43,3 +43,4 @@ pub mod text;
 mod tsserver;
 mod unresolved;
 mod untyped;
+mod users;

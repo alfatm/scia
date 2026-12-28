@@ -19,6 +19,7 @@ use crate::resolve::{MAX_FILES, Namesake, Target, inside, place_in_index, resolv
 use crate::rust_text::Used;
 use crate::symbols::{Precision, Symbol, SymbolKind, impl_of_trait, own_type};
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
+use crate::tsserver;
 use crate::unresolved::{Listed, Unresolved};
 use crate::untyped;
 
@@ -998,7 +999,7 @@ fn enclosing<'a>(symbols: &'a [Symbol], range: &Range<usize>) -> Option<&'a Symb
 
 /// What diagnostics are asked for.
 pub enum Scope {
-    File(Rc<SourceFile>),
+    File(String),
     Symbol(Target),
     Workspace,
 }
@@ -1006,7 +1007,7 @@ pub enum Scope {
 pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result<Part, Failure> {
     let file = match scope {
         Scope::File(file) => Some(file),
-        Scope::Symbol(target) => Some(&target.file),
+        Scope::Symbol(target) => Some(&target.file.file),
         Scope::Workspace => None,
     };
     let answer = match file {
@@ -1022,7 +1023,7 @@ pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result
     }
 
     let mut found = match file {
-        Some(file) => reported(&file.file, &answer.result.result)?,
+        Some(file) => reported(file, &answer.result.result)?,
         None => reported_by_file(session, &answer.result.result)?,
     };
     if let Scope::Symbol(target) = scope {
@@ -1051,7 +1052,7 @@ pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result
     }
 
     let files = match file {
-        Some(file) => BTreeSet::from([(file.file.as_str(), false)]),
+        Some(file) => BTreeSet::from([(file.as_str(), false)]),
         None => found
             .iter()
             .map(|(spot, _)| (spot.file.as_str(), spot.external))
@@ -1089,12 +1090,26 @@ pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result
 }
 
 /// Asks for them, or takes what the server last published when it cannot be asked.
-fn file_diagnostics(session: &mut Session, file: &SourceFile) -> Result<Answer, Failure> {
-    let path = Path::new(&file.file);
+fn file_diagnostics(session: &mut Session, file: &str) -> Result<Answer, Failure> {
+    let path = Path::new(file);
     let pulled = session.query(|backend| backend.document_diagnostics(path));
     match pulled {
         Err(failure) if failure.code == "capability_unavailable" => {
-            session.query(|backend| backend.published_diagnostics(path, PAGE))
+            let mut answer = session.query(|backend| backend.published_diagnostics(path, PAGE))?;
+            // This has shown the server the file as it is, and tsserver can be asked what it says of that.
+            let backend = session.backend_of(&answer.result.evidence.server)?;
+            let asked = tsserver::diagnostics(session, &backend, file);
+            if let Some(items) = asked {
+                answer.result.page = None;
+                answer.result.result = json!(items);
+                answer.result.diagnostics = Some(DiagnosticState {
+                    source: "tsserver".to_owned(),
+                    fresh: true,
+                    complete: true,
+                    workspace_complete: None,
+                });
+            }
+            Ok(answer)
         }
         pulled => pulled,
     }
@@ -1106,7 +1121,7 @@ pub fn diagnostics_touching(
     file: &SourceFile,
     range: &Range<usize>,
 ) -> Result<Vec<Value>, Failure> {
-    let answer = file_diagnostics(session, file)?;
+    let answer = file_diagnostics(session, &file.file)?;
     let evidence = &answer.result.evidence;
     session.require_same_bytes(file, evidence)?;
     let mut found = reported(&file.file, &answer.result.result)?;

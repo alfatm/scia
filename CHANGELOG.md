@@ -5,6 +5,13 @@
 - **`rename` lists the lines that keep the old name in comments, strings, documentation and code of another language** (`old_name_in_text`), where before it told you to
   search for them. Lines that name the type too, such as `Store::put`, come first. They hold nothing up: after the `apply`
   change those that mean the symbol. When there are none the answer says so.
+- **`apply --diagnostics` finds the errors in the files that use what you changed**, in TypeScript and Svelte. A changed parameter
+  breaks the callers, which stand in other files, and only those that the edit wrote were compared before. The preview of such an
+  edit names the option. For Rust `cargo check` still answers that.
+- **Diagnostics of TypeScript are up to date with the server that `scia setup` installs.** It only publishes them, some time later,
+  so `scia diagnostics` called them `unknown` and `apply --diagnostics` had nothing to compare.
+- **`replace` of an interface in a Svelte component no longer leaves a `}` behind.** The server ends such an interface before its
+  last bracket.
 - **A workspace that the repository around it ignores is searched like any other**, and so are submodules when the workspace is a
   directory below the top of the repository. Before, the uses there in projects that the server had not loaded were not found.
 

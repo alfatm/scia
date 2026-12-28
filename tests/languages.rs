@@ -890,6 +890,196 @@ fn what_the_server_reads_is_not_warned_of() {
     assert_eq!(new.count(), 2, "{more:?}");
 }
 
+/// An edit of a definition, with what the apply says of the diagnostics.
+fn replaced(fixture: &Fixture, symbol: &str, file: &str, new: &str) -> Value {
+    fixture.write("new.txt", new);
+    let replace = ["replace", symbol, "--file", file, "--from-file", "new.txt"];
+    let preview = fixture.scia(&replace);
+    let id = preview["result"]["previewId"].as_str().unwrap();
+    let applied = fixture.scia(&["apply", id, "--diagnostics"]);
+    applied["result"]["diagnostics"].clone()
+}
+
+fn lines_of(items: &Value) -> Vec<String> {
+    let items = items.as_array().unwrap().iter();
+    let lines = items.map(|item| format!("{}:{}", item["file"].as_str().unwrap(), item["line"]));
+    let mut lines: Vec<String> = lines.collect();
+    // First come the files whose use the server knows, and the servers do not know the same.
+    lines.sort_unstable();
+    lines
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn an_apply_names_the_errors_where_the_changed_symbol_is_used() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let create = |new: &str| replaced(&fixture, "UserService/create", SERVICE, new);
+        let broken = [
+            format!("{TEST}:2"),
+            format!("{APP}:4"),
+            format!("{APP}:6"),
+            format!("{USE}:2"),
+        ];
+
+        let delta = create("  create(name: number): string {\n    return `${name}`;\n  }");
+        assert_eq!(delta["status"], "ok", "{typescript:?} {delta}");
+        assert_eq!(lines_of(&delta["new"]), broken, "{typescript:?}");
+        assert_eq!(delta["users"].as_array().unwrap().len(), 3, "{delta}");
+
+        let delta = create("  create(name: string): string {\n    return name;\n  }");
+        assert_eq!(delta["new"], json!([]), "{typescript:?} {delta}");
+        assert_eq!(lines_of(&delta["gone"]), broken, "{typescript:?}");
+
+        // What it returns is declared and still true, so nobody is asked.
+        let delta = create("  create(name: string): string {\n    return name + name;\n  }");
+        assert_eq!(delta["users"], json!([]), "{typescript:?} {delta}");
+
+        // Its type is that of its value, and an error in its own file is no less told.
+        let user = "packages/ui/src/length.ts";
+        let text = "import { greet } from \"../../api/src/service\";\nexport const length: number = greet(\"a\").length;\n";
+        fixture.write(user, text);
+        let greet = "greet = (name: string) => 7";
+        let delta = replaced(&fixture, "greet", SERVICE, greet);
+        let errors = lines_of(&delta["new"]);
+        assert!(
+            errors.contains(&format!("{user}:2")),
+            "{typescript:?} {delta}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn an_apply_names_the_errors_where_the_changed_component_is_used() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let card = "packages/ui/src/Card.svelte";
+    let page = "packages/ui/src/Page.svelte";
+    fixture.write(card, "<script lang=\"ts\">\n  interface Props {\n    title: string;\n  }\n  let { title }: Props = $props();\n</script>\n\n<p>{title}</p>\n");
+    fixture.write(page, "<script lang=\"ts\">\n  import Card from \"./Card.svelte\";\n</script>\n\n<Card title=\"a\" />\n");
+
+    let delta = replaced(
+        &fixture,
+        "Props",
+        card,
+        "interface Props {\n    title: number;\n  }",
+    );
+
+    assert_eq!(lines_of(&delta["new"]), [format!("{page}:5")], "{delta}");
+    assert_eq!(delta["users"], json!([page]));
+
+    // By way of a script that gives it on.
+    let barrel = "packages/ui/src/card/index.ts";
+    fixture.write(
+        barrel,
+        "export { default as Card } from \"../Card.svelte\";\n",
+    );
+    let other = "packages/ui/src/Other.svelte";
+    fixture.write(other, "<script lang=\"ts\">\n  import { Card } from \"./card\";\n</script>\n\n<Card title={1} />\n");
+    let delta = replaced(
+        &fixture,
+        "Props",
+        card,
+        "interface Props {\n    title: string;\n  }",
+    );
+    assert_eq!(lines_of(&delta["new"]), [format!("{other}:5")], "{delta}");
+    assert_eq!(delta["users"], json!([other, page, barrel]));
+}
+
+/// Whoever makes a value of a type names the type, and need not name the member that has changed.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn an_apply_follows_a_change_to_who_can_see_it() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let user = "packages/api/src/user.ts";
+    let text = "export interface User {\n  name: string;\n  age?: number;\n}\nconst first = () => 1;\nexport const second = () => first();\nexport default { first };\n";
+    fixture.write(user, text);
+    let made = "packages/api/src/made.ts";
+    fixture.write(made, "import { type User, second } from \"./user\";\nexport const user: User = { name: \"a\" };\nexport const two: number = second();\n");
+    // They only hold the word, and the server knows that.
+    for index in 0..25 {
+        let file = format!("packages/ui/src/Word{index}.svelte");
+        fixture.write(
+            &file,
+            "<script lang=\"ts\">\n  let age = 1;\n</script>\n\n<p>{age}</p>\n",
+        );
+    }
+
+    let delta = replaced(&fixture, "User/age", user, "age: number;");
+    assert_eq!(lines_of(&delta["new"]), [format!("{made}:2")], "{delta}");
+    assert_eq!(
+        (&delta["users"], &delta["moreUsers"]),
+        (&json!([made]), &json!(0))
+    );
+
+    let delta = replaced(&fixture, "/first", user, "first = () => \"a\"");
+    assert_eq!(lines_of(&delta["new"]), [format!("{made}:3")], "{delta}");
+    // Who takes it from the default export is not known.
+    assert_eq!(delta["reason"], "users_not_all_known");
+
+    // The missing bracket is told, although tsserver places it outside of the file.
+    let last = "packages/api/src/last.ts";
+    fixture.write(last, "export function last() {\n  return 1;\n}\n");
+    let delta = replaced(
+        &fixture,
+        "last",
+        last,
+        "export function last() {\n  return 1;",
+    );
+    let messages = delta["new"].to_string();
+    assert!(messages.contains("'}' expected"), "{delta}");
+}
+
+/// typescript-language-server publishes them some time later, and does not say of which text.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn diagnostics_of_a_script_are_those_of_its_present_text() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: false });
+    let diagnostics = ["diagnostics", "--file", USE];
+    let answer = fixture.scia(&diagnostics);
+    assert_eq!(answer["result"]["freshness"], "fresh", "{answer}");
+    assert_eq!(answer["result"]["items"], json!([]));
+
+    fixture.write(USE, "// é\nexport const made: number = /* é */ \"a\";\n");
+    let answer = fixture.scia(&diagnostics);
+    let expected = json!([{
+        "file": USE, "line": 2, "column": 14, "endLine": 2, "endColumn": 18,
+        "severity": "error", "code": 2322, "source": "typescript",
+        "message": "Type 'string' is not assignable to type 'number'.",
+    }]);
+    assert_eq!(answer["result"]["items"], expected, "{answer}");
+    assert_eq!(answer["result"]["freshness"], "fresh");
+}
+
+/// The Svelte server ends an interface before its last bracket.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_definition_in_a_component_is_replaced_as_a_whole() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let card = "packages/ui/src/Card.svelte";
+    let definitions = [
+        ("Shape", "export interface Shape {\n    side: number;\n  }"),
+        ("Props", "interface Props {\n    title: \"}\"; // }\n  }"),
+        ("Empty", "interface Empty {}"),
+        ("Box", "class Box {\n    size = 1;\n  }"),
+        (
+            "show",
+            "function show(props: Props) {\n    return props;\n  }",
+        ),
+    ];
+    let [shape, rest @ ..] = definitions.map(|(_, text)| text);
+    let rest = rest.join("\n  ");
+    let text = format!(
+        "<script module lang=\"ts\">\n  {shape}\n</script>\n\n<script lang=\"ts\">\n  {rest}\n</script>\n"
+    );
+    fixture.write(card, &text);
+
+    for (name, whole) in definitions {
+        let read = fixture.scia(&["read", name, "--file", card]);
+        assert_eq!(read["result"]["source"], whole, "{read}");
+    }
+}
+
 /// Why the answer cannot be trusted with a component.
 fn told_of_others(answer: &Value) -> String {
     let mut told = answer["meta"]["warnings"].as_array().unwrap().iter();

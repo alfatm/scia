@@ -27,6 +27,7 @@ use crate::resolve::{
 use crate::symbols::{Precision, SourceLocator, SymbolKind};
 use crate::text::{LspRange, Position, Snapshot, SnapshotError};
 use crate::unresolved::Unresolved;
+use crate::users;
 
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 
@@ -107,8 +108,14 @@ pub fn run(session: &mut Session, command: &Command) -> Result<(Value, Meta), Fa
                 }
             }
             let before = diagnostics.then(|| {
-                let files = previewed_files(session, id);
-                Before::take(session, files)
+                let preview = session.once(|backend| backend.preview_show(id));
+                let preview = preview.map_err(advised);
+                let users = preview
+                    .as_ref()
+                    .map(|preview| users::of_preview(session, preview));
+                let files = preview.as_ref().map_err(Failure::clone);
+                let files = files.and_then(|preview| previewed_files(session, preview));
+                Before::take(session, files, users.unwrap_or_default())
             });
             let answer = session.once(|backend| backend.apply(id));
             let answer = answer.map_err(|failure| apply_failure(id, failure))?;
@@ -839,9 +846,8 @@ fn preview_head(session: &Session, preview: &Value) -> Result<Value, Failure> {
 }
 
 /// The files the preview changes, as answers name them.
-fn previewed_files(session: &Session, id: &str) -> Result<Vec<String>, Failure> {
-    let preview = session.once(|backend| backend.preview_show(id));
-    let head = preview_head(session, &preview.map_err(advised)?)?;
+fn previewed_files(session: &Session, preview: &Value) -> Result<Vec<String>, Failure> {
+    let head = preview_head(session, preview)?;
     let files = list(&head, "files")?.iter();
     files
         .map(|file| Ok(text(file, "file")?.to_owned()))

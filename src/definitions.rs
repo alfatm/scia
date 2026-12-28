@@ -71,6 +71,18 @@ impl Definition {
         key
     }
 
+    /// Whether it says what type it has, or what it returns, so that its body or its value is nobody else's concern.
+    pub fn declares_type(&self) -> bool {
+        let name_end = self.before + self.name().len();
+        let from = self
+            .parameters()
+            .map_or(name_end, |parameters| parameters.end);
+        let after = self.head.get(from..).unwrap_or_default();
+        after
+            .trim_start_matches([')', '?', '!', ' '])
+            .starts_with(':')
+    }
+
     /// How far it can be seen, as far as that is a word before it; more is wider.
     pub fn reach(&self) -> u8 {
         let mut words = self.before_name().split(' ');

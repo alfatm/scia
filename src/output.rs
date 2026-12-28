@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::edit::UNCHECKED;
 use crate::gain::rounded;
 use crate::pages::shortened;
+use crate::projects::{COMPONENTS, SCRIPTS, has_extension};
 use crate::unresolved::{UNRESOLVED, shown_of_each};
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -921,7 +922,17 @@ fn changes(text: &mut String, result: &Value, files: &[Value], short: bool) {
                 "look at each line that the rename listed under still_mentioned, then write it with: scia apply {id} --mentions-checked"
             )
         } else {
-            format!("write it with: scia apply {id}")
+            // Only the project's own checker would tell else, and that is a step more. In Rust it has to be asked anyway.
+            let checked = |file: &Value| {
+                let name = file["file"].as_str().unwrap_or_default();
+                has_extension(name, &SCRIPTS) || has_extension(name, &COMPONENTS)
+            };
+            let option = if !short && files.iter().any(checked) {
+                " --diagnostics"
+            } else {
+                ""
+            };
+            format!("write it with: scia apply {id}{option}")
         };
         line(text, &next);
     }
@@ -1011,8 +1022,22 @@ fn changed_diagnostics(text: &mut String, delta: &Value) {
             );
         }
     }
+    let users = list("users").len();
     if status == "ok" && list("new").is_empty() {
-        line(text, "no new diagnostics in the changed files");
+        let users = match users {
+            0 => String::new(),
+            1 => " and in the one that may use what changed".to_owned(),
+            users => format!(" and in the {users} that may use what changed"),
+        };
+        line(
+            text,
+            &format!("no new diagnostics in the changed files{users}"),
+        );
+    }
+    let more = delta["moreUsers"].as_u64().unwrap_or_default();
+    if more > 0 {
+        let message = format!("! {more} more files may use what changed and were not checked");
+        line(text, &message);
     }
 }
 
@@ -2384,6 +2409,13 @@ mod tests {
             success_compact(&success(preview)),
             "previewId  prv_1\na.rs  2\n@@\n-  a \n+\tb\nwrite it with: scia apply prv_1\n"
         );
+        let script = json!({
+            "previewId": "prv_1",
+            "files": [{"file": "a.ts", "edits": 1}],
+            "diff": "@@\n-a\n+b\n",
+        });
+        let text = success_compact(&success(script));
+        assert!(text.ends_with("scia apply prv_1 --diagnostics\n"), "{text}");
     }
 
     #[test]

@@ -264,7 +264,7 @@ $ scia apply prv_…
 | `act TITLE`, with the same place | previews one of them. Refused when it changes other files or only runs a command of the server's (`action_refused`) |
 | `delete SYMBOL` | refused when the server knows a use (`still_used` lists them), when the name stands anywhere else in the Rust files (`still_mentioned`; `--mentions-checked` goes on after you have looked), and for what may be used out of its sight: what is `pub`, implements a trait, or has an attribute such as `#[test]` or `#[no_mangle]` (`delete_refused`). Rust only |
 | `preview show ID`, `preview discard ID` | show the diff and why it can no longer be applied; drop it |
-| `apply ID [--diagnostics]` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing; `--diagnostics` tells which ones the change added to and removed from the files it wrote |
+| `apply ID [--diagnostics]` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing; `--diagnostics` tells which ones the change added to and removed from the files it wrote and, in TypeScript and Svelte, from those that use what it changed |
 | `receipt show ID`, `recovery status` | tell what an apply did, and which one was interrupted |
 
 The new text gets the line ends of the file. A BOM and its own line end at the end are dropped, and so is the first

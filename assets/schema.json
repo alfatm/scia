@@ -987,9 +987,19 @@
                 "required": ["file", "reason"],
                 "additionalProperties": false
               }
+            },
+            "users": {
+              "type": "array",
+              "description": "the files that were compared because they use what the apply changed in the others, or hold its name where the server does not look; scripts and components only",
+              "items": {"type": "string"}
+            },
+            "moreUsers": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "how many more such files were not compared"
             }
           },
-          "required": ["status", "new", "gone", "unchecked"],
+          "required": ["status", "new", "gone", "unchecked", "users", "moreUsers"],
           "additionalProperties": false
         },
         "filesTruncated": {"const": true}
