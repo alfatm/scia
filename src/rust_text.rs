@@ -225,17 +225,25 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// The Rust files whose contents are wanted, by the paths that the server has for them, with these contents.
 fn reading(
     session: &Session,
-    mut wanted: impl FnMut(&str) -> bool,
+    wanted: impl FnMut(&str) -> bool,
 ) -> Result<Vec<(String, String)>, String> {
-    let root = session.root();
-    let in_time = || {
+    read_below(session.root(), wanted, || {
         let late = || "the time ran out; raise --timeout".to_owned();
         session.has_time().then_some(()).ok_or_else(late)
-    };
+    })
+}
+
+fn read_below(
+    root: &Path,
+    mut wanted: impl FnMut(&str) -> bool,
+    in_time: impl Fn() -> Result<(), String>,
+) -> Result<Vec<(String, String)>, String> {
     let mut found = Vec::new();
-    for (path, shown) in sources(root, in_time)? {
+    for (path, shown) in sources(root, &in_time)? {
         in_time()?;
-        let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let Some(bytes) = unless_gone(&path, std::fs::read(&path))? else {
+            continue;
+        };
         let contents = String::from_utf8_lossy(&bytes);
         if wanted(&contents) {
             // Outside of the workspace only the link has a path in it.
@@ -245,6 +253,16 @@ fn reading(
         }
     }
     Ok(found)
+}
+
+/// What was read, or nothing when it is gone since it was listed: a build or a checkout replaces files at any time, and none
+/// that is not there can hold what is searched.
+fn unless_gone<T>(path: &Path, read: std::io::Result<T>) -> Result<Option<T>, String> {
+    match read {
+        Ok(read) => Ok(Some(read)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
 }
 
 /// Some Rust file of the workspace.
@@ -265,23 +283,20 @@ pub fn sources(
     root: &Path,
     in_time: impl Fn() -> Result<(), String>,
 ) -> Result<BTreeMap<PathBuf, PathBuf>, String> {
-    let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
     let mut found = BTreeMap::new();
     let mut seen = BTreeSet::from([root.to_owned()]);
     let mut directories = vec![root.to_owned()];
     while let Some(directory) = directories.pop() {
         in_time()?;
-        let entries = std::fs::read_dir(&directory).map_err(|error| failed(&directory, error))?;
-        for entry in entries {
-            let entry = entry.map_err(|error| failed(&directory, error))?;
+        let entries = unless_gone(&directory, std::fs::read_dir(&directory))?;
+        for entry in entries.into_iter().flatten() {
+            let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
             let path = entry.path();
             let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
             let rust = path.extension().is_some_and(|extension| extension == "rs");
-            let canonical = match path.canonicalize() {
-                Ok(canonical) => canonical,
-                // A link to nothing.
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                Err(error) => return Err(failed(&path, error)),
+            // Also a link to nothing.
+            let Some(canonical) = unless_gone(&path, path.canonicalize())? else {
+                continue;
             };
             let directory = canonical.is_dir();
             let built = path.join("CACHEDIR.TAG").is_file();
@@ -781,6 +796,33 @@ mod tests {
         assert_eq!(shown, expected.iter().collect());
         let late = || Err("late".to_owned());
         assert_eq!(sources(&root, late).unwrap_err(), "late");
+    }
+
+    #[test]
+    fn what_is_gone_since_it_was_listed_does_not_end_the_search() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        for file in ["a.rs", "b.rs", "built/c.rs"] {
+            let file = root.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "fn f() {}").unwrap();
+        }
+        // The time is asked for before each directory is listed, then before each file is read.
+        let asked = std::cell::Cell::new(0);
+        let build = || {
+            asked.set(asked.get() + 1);
+            match asked.get() {
+                2 => std::fs::remove_dir_all(root.join("built")).unwrap(),
+                3 => std::fs::remove_file(root.join("a.rs")).unwrap(),
+                _ => {}
+            }
+            Ok(())
+        };
+        let found = read_below(&root, |_| true, build).unwrap();
+        assert_eq!(found, [("b.rs".to_owned(), "fn f() {}".to_owned())]);
+        // What is there and cannot be read may hold the name.
+        let failed = std::io::Error::from(ErrorKind::PermissionDenied);
+        assert!(unless_gone::<()>(&root, Err(failed)).is_err());
     }
 
     #[test]
