@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::backend::{text_of, workspace_root};
 use crate::cli::{Client, GlobalOptions};
 use crate::output::{Exit, Failure, Meta};
+use crate::paths;
 use crate::text::digest;
 
 /// Its path below the directory, and its text.
@@ -183,9 +184,7 @@ fn stay_inside(root: &Path, directory: &Path) -> Result<(), Failure> {
         let link = path
             .symlink_metadata()
             .is_ok_and(|metadata| metadata.is_symlink());
-        let inside = path
-            .canonicalize()
-            .is_ok_and(|target| target.starts_with(root));
+        let inside = paths::canonical(&path).is_ok_and(|target| target.starts_with(root));
         if link && !inside {
             let message = format!("{} is a symlink out of the workspace", path.display());
             return Err(Failure::new("outside_workspace", Exit::Conflict, message));

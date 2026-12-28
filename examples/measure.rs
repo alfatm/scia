@@ -193,7 +193,7 @@ mod linux {
                 directory,
                 scia,
                 lspctl: lspctl
-                    .map(|path| path.canonicalize().expect("--lspctl"))
+                    .map(|path| scia::paths::canonical(path).expect("--lspctl"))
                     .unwrap_or_default(),
                 toolchain: Path::new(&server).parent().unwrap().to_owned(),
             };
@@ -245,7 +245,9 @@ mod linux {
         }
 
         fn place(&self, name: &str) -> Place<'_> {
-            let root = self.directory.path().canonicalize().unwrap().join(name);
+            let root = scia::paths::canonical(self.directory.path())
+                .unwrap()
+                .join(name);
             Place { bench: self, root }
         }
 
@@ -919,7 +921,7 @@ mod linux {
 
     /// What an agent waits for that gets to know a project: the first answer, and each question after it.
     fn project(bench: &Bench, directory: &Path, symbols: &[&str]) -> Value {
-        let root = directory.canonicalize().unwrap();
+        let root = scia::paths::canonical(directory).unwrap();
         let place = Place { bench, root };
         let cold = progress("cold", || place.cold(&["find", symbols[0]]));
         let of_symbol = |symbol: &&str| {

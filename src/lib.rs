@@ -33,6 +33,7 @@ pub mod navigation;
 mod old_name;
 pub mod output;
 pub mod pages;
+pub mod paths;
 mod projects;
 mod repl;
 pub mod resolve;

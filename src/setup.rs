@@ -4,7 +4,7 @@
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::LazyLock;
 
 use serde_json::{Value, json};
@@ -13,7 +13,8 @@ use crate::cli::{Client, GlobalOptions};
 use crate::doctor::{Problem, SVELTE_PLUGIN, Server, configuration, installed, real};
 use crate::mcp::{Registration, register};
 use crate::output::{Exit, Failure, Meta};
-use crate::repl::PYTHON;
+use crate::paths;
+use crate::repl;
 use crate::skill::install_hint;
 
 /// A language server that is found by the name of its program.
@@ -89,10 +90,8 @@ pub const NOWHERE: &str = "/";
 
 pub fn run(options: &GlobalOptions, repl: bool) -> Result<(Value, Meta), Failure> {
     // Before anything is written: an agent would be told of a tool that cannot answer.
-    let without_python = repl && !ran(PYTHON, &["--version"]);
-    if without_python {
-        let message =
-            format!("--repl takes `{PYTHON}`, which is not there; install it, or leave --repl out");
+    let no_repl = if repl { repl::refusal() } else { None };
+    if let Some(message) = no_repl {
         return Err(failure(message));
     }
     let backend = lspctl::Backend::open(Path::new(NOWHERE), None, Some(options.timeout))?;
@@ -186,7 +185,7 @@ fn hinted(client: Client) -> Value {
 
 /// Whether the server that the client knows is the one with the REPL.
 fn has_repl(client: Client) -> bool {
-    let told = Command::new(client.name())
+    let told = paths::command(client.name())
         .args(["mcp", "get", "scia"])
         .current_dir(NOWHERE)
         .stdin(Stdio::null())
@@ -316,7 +315,8 @@ fn own_directory() -> Result<PathBuf, &'static str> {
 }
 
 fn program_in(directory: &Path, language: &Language) -> PathBuf {
-    directory.join("node_modules/.bin").join(language.program)
+    let programs = directory.join("node_modules").join(".bin");
+    programs.join(paths::script_of(language.program))
 }
 
 /// Whether npm has finished there, whatever it was asked for: it writes its own list last.
@@ -419,7 +419,7 @@ fn removed(directory: &Path) -> io::Result<()> {
 
 /// Whether it did what it was told. If not, it has said why on standard error.
 fn ran(program: &str, arguments: &[&str]) -> bool {
-    let status = Command::new(program)
+    let status = paths::command(program)
         .args(arguments)
         .current_dir(NOWHERE)
         .stdin(Stdio::null())
@@ -430,7 +430,7 @@ fn ran(program: &str, arguments: &[&str]) -> bool {
 
 /// The program whose path a proxy prints, unless that is a proxy too.
 fn printed(proxy: &str, arguments: &[&str]) -> Option<String> {
-    let output = Command::new(proxy)
+    let output = paths::command(proxy)
         .args(arguments)
         .current_dir(NOWHERE)
         .stdin(Stdio::null())
@@ -523,7 +523,7 @@ fn write(path: &Path, old: Option<&str>, text: &str) -> io::Result<Option<PathBu
         kept = Some(place);
     }
     // Half a file would be taken for its user's. What is only linked stays so.
-    match fs::canonicalize(path) {
+    match paths::canonical(path) {
         Ok(file) => replace(&file, &text)?,
         Err(_) if path.is_symlink() => fs::write(path, text)?,
         Err(_) => replace(path, &text)?,

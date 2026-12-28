@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use scia::paths::canonical;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -113,12 +114,15 @@ impl Fixture {
         std::fs::write(fixture.path("outside.rs"), "fn outside() {}\n").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(fixture.path("outside.rs"), workspace.join("link.rs")).unwrap();
-        let git = Command::new("git")
-            .args(["init", "--quiet"])
-            .current_dir(&workspace)
-            .status()
-            .unwrap();
-        assert!(git.success());
+        // Git for Windows would write other line ends than the tests have.
+        for arguments in [
+            &["init", "--quiet"][..],
+            &["config", "core.autocrlf", "false"],
+        ] {
+            let mut git = Command::new("git");
+            let git = git.args(arguments).current_dir(&workspace).status();
+            assert!(git.unwrap().success());
+        }
 
         std::fs::create_dir_all(fixture.path("config/lspctl")).unwrap();
         std::fs::create_dir_all(fixture.path("state")).unwrap();
@@ -146,8 +150,7 @@ impl Fixture {
         let mut scia = Command::new(env!("CARGO_BIN_EXE_scia"));
         scia.args(arguments)
             .current_dir(directory)
-            .env("XDG_CONFIG_HOME", self.path("config"))
-            .env("XDG_STATE_HOME", self.path("state"))
+            .envs(self.directories())
             .env("PATH", path_without_lspctl())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -170,6 +173,17 @@ impl Fixture {
         std::fs::write(self.path("config/lspctl/config.toml"), text).unwrap();
     }
 
+    /// Where the backend looks, on Windows by names of its own.
+    fn directories(&self) -> [(&'static str, PathBuf); 4] {
+        let (config, state) = (self.path("config"), self.path("state"));
+        [
+            ("XDG_CONFIG_HOME", config.clone()),
+            ("XDG_STATE_HOME", state.clone()),
+            ("APPDATA", config),
+            ("LOCALAPPDATA", state),
+        ]
+    }
+
     fn doctor(&self, arguments: &[&str]) -> Value {
         self.scia(&[&["doctor"], arguments].concat()).ok()["result"].take()
     }
@@ -182,7 +196,8 @@ impl Fixture {
             .args(["skill", "install", "--target"])
             .args(arguments)
             .current_dir(self.workspace())
-            .env("HOME", home)
+            .env("HOME", &home)
+            .env("USERPROFILE", home)
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
             .envs(variables.iter().copied())
@@ -261,7 +276,7 @@ impl Fixture {
     /// Runs cargo on the workspace, with its output elsewhere.
     #[track_caller]
     fn cargo(&self, command: &str) {
-        let output = Command::new(env!("CARGO"))
+        let output = Command::new(own_cargo().unwrap_or(Path::new("cargo")))
             .args([command, "--offline", "--quiet"])
             .current_dir(self.workspace())
             .env("CARGO_TARGET_DIR", self.path("target"))
@@ -365,6 +380,11 @@ fn copy(from: &Path, to: &Path) {
 
 /// The real binary: the backend follows symlinks, and rustup's proxy only works under the proxy's own name.
 fn rust_analyzer() -> String {
+    // Where neither of them runs, as under wine.
+    let given = std::env::var("SCIA_TEST_RUST_ANALYZER");
+    if let Ok(given) = given {
+        return given;
+    }
     let asked = [["rustup", "which"], ["mise", "which"]]
         .iter()
         .filter_map(|[tool, which]| {
@@ -381,10 +401,18 @@ fn rust_analyzer() -> String {
 }
 
 /// Scia must not need the lspctl binary. The toolchain that runs the tests comes first, for rust-analyzer.
+/// The cargo that has built the tests, unless that was on another system.
+fn own_cargo() -> Option<&'static Path> {
+    let cargo = Path::new(env!("CARGO"));
+    let runs_here = cargo.extension().unwrap_or_default() == std::env::consts::EXE_EXTENSION;
+    runs_here.then_some(cargo)
+}
+
 fn path_without_lspctl() -> OsString {
-    let toolchain = Path::new(env!("CARGO")).parent().unwrap().to_owned();
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let directories = std::iter::once(toolchain)
+    let toolchain = own_cargo().map(|cargo| cargo.parent().unwrap().to_owned());
+    let directories = toolchain
+        .into_iter()
         .chain(std::env::split_paths(&path))
         .filter(|directory| !directory.join("lspctl").exists());
     std::env::join_paths(directories).unwrap()
@@ -1125,20 +1153,23 @@ fn lines_of_files_that_git_leaves_out_come_last() {
     assert_eq!(all.len(), 37);
     let last = "24 of them, the last, in files that git leaves out; look at each:";
     assert!(all[0].ends_with(last), "{all:?}");
-    let mut repl = Repl::new(&fixture);
-    let code = "r = s.refs('UserService/create')\n[{u.file for u in l} for l in (r.unresolved, r.foreign)] + [len(r.foreign)]";
-    let split = repl.answer("a", code);
-    assert!(split.contains("\n[{'src/loose.rs'}, {"), "{split}");
-    assert!(split.ends_with(", 24]"), "{split}");
-    let several = "r = s.refs(['UserService/create', 'OrderService/create'])\n\
+    #[cfg(unix)]
+    {
+        let mut repl = Repl::new(&fixture);
+        let code = "r = s.refs('UserService/create')\n[{u.file for u in l} for l in (r.unresolved, r.foreign)] + [len(r.foreign)]";
+        let split = repl.answer("a", code);
+        assert!(split.contains("\n[{'src/loose.rs'}, {"), "{split}");
+        assert!(split.ends_with(", 24]"), "{split}");
+        let several = "r = s.refs(['UserService/create', 'OrderService/create'])\n\
                    ([(len(one.unresolved), len(one.foreign)) for one in r], len(r.unresolved))";
-    let each = repl.answer("a", several);
-    assert!(each.contains("([(12, 0), (12, 0)], 12)"), "{each}");
-    assert!(
-        each.contains(" unresolved_uses: 36 lines") && each.contains("and 24 more"),
-        "{each}"
-    );
-    repl.end();
+        let each = repl.answer("a", several);
+        assert!(each.contains("([(12, 0), (12, 0)], 12)"), "{each}");
+        assert!(
+            each.contains(" unresolved_uses: 36 lines") && each.contains("and 24 more"),
+            "{each}"
+        );
+        repl.end();
+    }
 
     // They would hide what an answer in numbers says, and stay behind when their directory is named.
     let numbers = told(&["--all", "--count"]);
@@ -1207,9 +1238,9 @@ fn broken(service: &UserService) {
 }
 struct Pipe;
 impl Pipe {
-    #[cfg(unix)]
+    #[cfg(not(target_os = \"none\"))]
     fn open(&self) {}
-    #[cfg(not(unix))]
+    #[cfg(target_os = \"none\")]
     fn open(&self) {}
 }
 macro_rules! count { () => { 0 }; ($h:tt $($t:tt)*) => { 1 + count!($($t)*) }; }
@@ -1519,6 +1550,7 @@ impl Shop {
 }
 
 /// What was not searched may hold a use, so the list proves less, and a rename would guess.
+#[cfg(unix)]
 #[test]
 fn sources_that_cannot_be_searched_are_no_proof() {
     let fixture = Fixture::cold_with(|workspace| {
@@ -1716,7 +1748,7 @@ fn a_file_is_taken_from_the_root_too_and_refused_when_it_fits_two() {
 
     let here = outline("./tests/service.rs").ok();
     assert_eq!(here["result"]["file"], "src/tests/service.rs");
-    let root = fixture.workspace().canonicalize().unwrap();
+    let root = canonical(&fixture.workspace()).unwrap();
     let absolute = root.join("tests/service.rs");
     let absolute = absolute.to_str().unwrap();
     assert!(message.contains(absolute) && message.contains("./tests/service.rs"));
@@ -1771,6 +1803,11 @@ fn version_needs_no_workspace_and_backend_takes_only_its_groups() {
     let outside = fixture.path("state");
     let version = fixture.scia_in(&outside, &["version"]).ok();
     assert_eq!(version["result"]["scia"], env!("CARGO_PKG_VERSION"));
+    let short = fixture.scia_in(&outside, &["--version"]);
+    assert_eq!(
+        short.stdout(),
+        format!("scia {}\n", env!("CARGO_PKG_VERSION"))
+    );
     let commit = version["result"]["backend"]["commit"].as_str().unwrap();
     assert_eq!(commit.len(), 40);
     assert!(include_str!("../Cargo.toml").contains(&format!("rev = \"{commit}\"")));
@@ -2482,7 +2519,7 @@ fn a_definition_outside_the_workspace_is_named_and_not_opened() {
     let item = &answer["result"]["items"][0];
     let file = item["file"].as_str().unwrap();
     assert!(
-        file.starts_with('/') && file.ends_with("option.rs"),
+        Path::new(file).is_absolute() && file.ends_with("option.rs"),
         "{file}"
     );
     assert_eq!(item["external"], true);
@@ -2595,9 +2632,9 @@ fn inspect_answers_everything_with_one_resolution() {
     assert!(bare["meta"].get("timings").is_none());
 
     for arguments in [&in_file[..], &parts] {
-        let small = [arguments, &["--max-output-bytes", "1024"]].concat();
+        let small = [arguments, &["--max-output-bytes", "1200"]].concat();
         let ran = fixture.scia(&small);
-        assert!(ran.stdout().len() <= 1024);
+        assert!(ran.stdout().len() <= 1200);
         let cut = ran.ok();
         assert_eq!(cut["meta"]["truncated"], true);
         assert_eq!(cut["result"]["refs"]["status"], "partial");
@@ -2956,7 +2993,7 @@ fn an_unused_definition_is_deleted_with_its_lines() {
 fn what_something_may_still_use_is_not_deleted() {
     let fixture = Fixture::start_with(|workspace| {
         let own = "\
-#[cfg(windows)]
+#[cfg(any())]
 fn inactive() {}
 #[unsafe(no_mangle)]
 extern \"C\" fn exported() {}
@@ -3400,7 +3437,7 @@ fn a_rename_that_cannot_be_trusted_is_refused() {
     let error = error.refused(5, "mutation_refused");
     assert_eq!(error["backend"]["code"], "unexpected_target");
     let unexpected = error["backend"]["data"]["unexpected"].as_array().unwrap();
-    assert!(unexpected[0].as_str().unwrap().ends_with("src/api.rs"));
+    assert!(Path::new(unexpected[0].as_str().unwrap()).ends_with("src/api.rs"));
     assert_eq!(unexpected.len(), 1);
     fixture
         .scia(&["rename", "UserService/create"])
@@ -3484,7 +3521,7 @@ fn a_link_out_of_the_workspace_is_never_written_through() {
     let digests = fixture.digests();
     let digest = format!("sha256:{}", digest(&fixture.path("outside.rs")));
     let locator = json!({
-        "workspace": fixture.workspace().canonicalize().unwrap(),
+        "workspace": canonical(&fixture.workspace()).unwrap(),
         "file": "link.rs",
         "startByte": 0,
         "endByte": 15,
@@ -3836,7 +3873,7 @@ fn kill_apply(fixture: &Fixture, preview: &Value, reached: impl Fn() -> bool) {
     let ended = apply.wait().unwrap();
     assert_eq!(
         ended.code(),
-        None,
+        if cfg!(windows) { Some(1) } else { None },
         "the apply has ended before it was killed"
     );
 }
@@ -4139,7 +4176,7 @@ fn schema_lists_the_commands_and_describes_one() {
 #[test]
 fn doctor_without_configuration_gives_the_text_to_write() {
     let fixture = Fixture::cold();
-    let config = fixture.path("config/lspctl/config.toml");
+    let config = fixture.path("config").join("lspctl").join("config.toml");
     std::fs::remove_file(&config).unwrap();
     let before = fixture.digests();
     // "no symbols" would be an answer, and nobody was asked.
@@ -4156,10 +4193,9 @@ fn doctor_without_configuration_gives_the_text_to_write() {
     let doctor = fixture.doctor(&["--start"]);
     assert_eq!(doctor["ready"], false);
     assert_eq!(problems(&doctor), ["configuration_missing"]);
-    assert_eq!(
-        doctor["config"]["user"],
-        json!({"path": config, "exists": false})
-    );
+    let user = &doctor["config"]["user"];
+    assert_eq!(Path::new(user["path"].as_str().unwrap()), config);
+    assert_eq!(user["exists"], false);
     assert_eq!(fixture.digests(), before);
     assert!(!config.exists() && !fixture.has_owner_files());
 
@@ -4253,7 +4289,8 @@ fn doctor_leaves_the_trust_in_a_project_to_the_user() {
     assert_eq!(problems(&doctor), ["project_trust_required"]);
     assert_eq!(doctor["config"]["project"]["exists"], true);
     let fix = doctor["problems"][0]["fix"].as_str().unwrap();
-    let words: Vec<&str> = fix.split(' ').collect();
+    let words = fix.split(' ').map(|word| word.trim_matches('\''));
+    let words: Vec<&str> = words.collect();
     assert_eq!(words[..4], ["scia", "backend", "trust", "grant"]);
     assert!(!fixture.has_owner_files());
     // Still refused: doctor has not granted it.
@@ -4261,8 +4298,7 @@ fn doctor_leaves_the_trust_in_a_project_to_the_user() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_scia"))
         .args(&words[1..])
-        .env("XDG_CONFIG_HOME", fixture.path("config"))
-        .env("XDG_STATE_HOME", fixture.path("state"))
+        .envs(fixture.directories())
         .output()
         .unwrap();
     assert!(output.status.success(), "{fix}");
@@ -4330,7 +4366,8 @@ fn a_pending_recovery_is_not_ready() {
 #[test]
 fn a_server_that_does_not_start_is_a_problem_and_not_a_failure() {
     let fixture = Fixture::cold();
-    fixture.configure(&configuration(env!("CARGO_BIN_EXE_scia")));
+    let no_server = canonical(Path::new(env!("CARGO_BIN_EXE_scia"))).unwrap();
+    fixture.configure(&configuration(no_server.to_str().unwrap()));
     let doctor = fixture.doctor(&["--start"]);
     assert_eq!(doctor["ready"], false);
     assert_eq!(problems(&doctor), ["initialization_failed"]);
@@ -4343,7 +4380,7 @@ fn doctor_works_outside_git_and_starts_nothing_there() {
     std::fs::create_dir_all(&outside).unwrap();
     let answer = fixture.scia_in(&outside, &["doctor", "--start"]).ok();
     let doctor = &answer["result"];
-    assert_eq!(answer["workspace"], json!(outside.canonicalize().unwrap()));
+    assert_eq!(answer["workspace"], json!(canonical(&outside).unwrap()));
     assert_eq!(problems(doctor), ["workspace_not_found"]);
     assert_eq!(doctor["ready"], false);
     assert!(!fixture.has_owner_files());
@@ -4392,14 +4429,9 @@ fn the_skill_goes_where_each_client_looks() {
     ] {
         let first = fixture.install(arguments, variables).ok();
         assert_eq!(actions(&first), ["written"; 3]);
-        let directory = fixture
-            .directory
-            .path()
-            .canonicalize()
-            .unwrap()
-            .join(directory);
+        let directory = canonical(fixture.directory.path()).unwrap().join(directory);
         let told = Path::new(first["result"]["directory"].as_str().unwrap());
-        assert_eq!(told.canonicalize().unwrap(), directory);
+        assert_eq!(canonical(told).unwrap(), directory);
         let mut present: Vec<String> = std::fs::read_dir(&directory)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -4917,7 +4949,7 @@ fn a_client_is_told_of_the_mcp_server_by_its_own_command() {
     };
     client("claude", "echo \"$PWD $*\"");
     client("opencode", "echo \"$PWD $*\"");
-    let root = fixture.workspace().canonicalize().unwrap();
+    let root = canonical(&fixture.workspace()).unwrap();
     let project = |arguments: &str| format!("{} {arguments}", root.display());
     let said = |arguments: &[&str]| {
         let mut answer = install(arguments).ok();
@@ -4985,7 +5017,7 @@ fn put_program(path: &Path, script: &str) {
 #[test]
 fn setup_that_fails_again_loses_nothing_that_worked() {
     let directory = tempfile::tempdir().unwrap();
-    let home = directory.path().canonicalize().unwrap();
+    let home = canonical(directory.path()).unwrap();
     let program = |name: &str| home.join("programs").join(name);
     let toolchain = home.join("toolchain");
     let rust_analyzer = toolchain.join("bin/rust-analyzer");
@@ -5139,7 +5171,7 @@ fn setup_makes_scia_ready_for_all_projects_in_one_step() {
     use std::os::unix::fs::PermissionsExt;
 
     let directory = tempfile::tempdir().unwrap();
-    let home = directory.path().canonicalize().unwrap();
+    let home = canonical(directory.path()).unwrap();
     let programs = home.join("programs");
     std::fs::create_dir(&programs).unwrap();
     let program = |name: &str, script: &str| {
@@ -5391,6 +5423,38 @@ const NOTHING: ([&str; 0], [&str; 0]) = ([], []);
 fn both<'a>((changes, lines): &'a (Vec<String>, Vec<String>)) -> (Vec<&'a str>, Vec<&'a str>) {
     let all = |list: &'a [String]| list.iter().map(String::as_str).collect();
     (all(changes), all(lines))
+}
+
+/// As git for Windows checks files out.
+#[test]
+fn the_line_ends_of_a_checkout_are_no_change() {
+    const SERVICE: &str = "src/service.rs";
+    let fixture = Fixture::cold();
+    let git = |arguments: &[&str]| {
+        let mut git = Command::new("git");
+        let git = git.args(arguments).current_dir(fixture.workspace());
+        assert!(git.status().unwrap().success());
+    };
+    fixture.commit();
+    git(&["config", "core.autocrlf", "true"]);
+    std::fs::remove_file(fixture.workspace().join(SERVICE)).unwrap();
+    git(&["checkout", "--quiet", "--", SERVICE]);
+    assert!(fixture.text(SERVICE).contains("\r\n"));
+    assert_eq!(
+        both(&fixture.left(&[])),
+        (NOTHING.0.to_vec(), NOTHING.1.to_vec())
+    );
+    fixture.replace(
+        SERVICE,
+        "pub fn create(&mut self, name",
+        "pub fn add(&mut self, name",
+    );
+    let left = fixture.left(&[]);
+    assert_eq!(
+        both(&left).0,
+        ["impl UserService/create removed"],
+        "{left:?}"
+    );
 }
 
 #[test]
@@ -5759,12 +5823,14 @@ fn what_a_change_has_forgotten_is_told_with_its_doubts() {
 }
 
 /// `scia mcp --repl` with one client.
+#[cfg(unix)]
 struct Repl {
     scia: std::process::Child,
     requests: std::process::ChildStdin,
     answers: std::io::Lines<BufReader<std::process::ChildStdout>>,
 }
 
+#[cfg(unix)]
 impl Repl {
     fn new(fixture: &Fixture) -> Self {
         let mut scia = fixture
@@ -5807,6 +5873,7 @@ impl Repl {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
     let fixture = Fixture::cold();
@@ -5915,6 +5982,7 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
     repl.end();
 }
 
+#[cfg(unix)]
 #[test]
 fn what_an_answer_in_the_repl_lacks_is_told_whatever_the_code_keeps() {
     let fixture = Fixture::cold();
@@ -5959,6 +6027,7 @@ fn what_an_answer_in_the_repl_lacks_is_told_whatever_the_code_keeps() {
     repl.end();
 }
 
+#[cfg(unix)]
 #[test]
 fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
     let fixture = Fixture::cold();
@@ -6054,6 +6123,7 @@ fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
     repl.end();
 }
 
+#[cfg(unix)]
 #[test]
 fn code_in_the_repl_that_does_not_end_is_stopped_and_keeps_its_variables() {
     let fixture = Fixture::cold();

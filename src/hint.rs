@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::backend::enclosing_workspace;
+use crate::paths;
 use crate::projects::first_of_output;
 use crate::setup::extensions;
 use crate::text::digest;
@@ -496,7 +497,7 @@ fn place(search: &Search) -> Option<PathBuf> {
         let start = first[..at].rfind('/').map_or(0, |slash| slash + 1);
         &first[..start]
     });
-    let place = joined(&search.directory, given).canonicalize().ok()?;
+    let place = paths::canonical(&joined(&search.directory, given)).ok()?;
     let directory = place.is_dir();
     if directory {
         return Some(place);
@@ -954,7 +955,7 @@ mod tests {
     /// A repository with this text in `src/a.rs`, and what `hint` says of `command`, which has printed `output`.
     fn told(code: &str, command: &str, output: &str) -> Option<String> {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = paths::canonical(directory.path()).unwrap();
         fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("src/a.rs"), code).unwrap();
         fs::write(root.join(".gitattributes"), "*.rs diff=rust\n").unwrap();
@@ -1208,12 +1209,16 @@ cat a.rs | rg not_this; git grep -n it's\ odd"#;
             ("grep -r one a", &[("/w", "one", "a")]),
         ] {
             let found = searches_of(command, PathBuf::from("/w"));
-            let found: Vec<(&str, &str, &str)> = found
+            let found: Vec<(&Path, &str, &str)> = found
                 .iter()
                 .map(|search| {
-                    let directory = search.directory.to_str().unwrap();
+                    let directory = search.directory.as_path();
                     (directory, search.pattern.as_str(), search.paths[0].as_str())
                 })
+                .collect();
+            let expected = expected.iter();
+            let expected: Vec<(&Path, &str, &str)> = expected
+                .map(|(directory, pattern, path)| (Path::new(*directory), *pattern, *path))
                 .collect();
             assert_eq!(found, expected, "{command}");
         }

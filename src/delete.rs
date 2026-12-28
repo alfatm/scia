@@ -18,6 +18,7 @@ use crate::mentions::{Mentions, SHOWN, is_word};
 use crate::navigation::{self, Occurrence, Refs};
 use crate::output::{Exit, Failure, Warning};
 use crate::pages::Page;
+use crate::paths;
 use crate::projects::is_rust;
 use crate::resolve::{Target, range_unknown, resolve_named};
 use crate::rust_text::sources;
@@ -436,7 +437,7 @@ fn nowhere_mentioned(session: &Session, target: &Target) -> Result<(), Failure> 
         let text = String::from_utf8_lossy(&bytes);
         let file = shown_path.strip_prefix(root).unwrap_or(&shown_path);
         let own = (path == own_path).then_some(&target.symbol.range);
-        mentions.add(&file.to_string_lossy(), &text, name, own);
+        mentions.add(&paths::shown(file), &text, name, own);
     }
     if mentions.total == 0 {
         return Ok(());

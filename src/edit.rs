@@ -20,6 +20,7 @@ use crate::mentions::Mentions;
 use crate::navigation::Occurrence;
 use crate::old_name::Renamed;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
+use crate::paths;
 use crate::projects::{COMPONENTS, SCRIPTS, has_extension};
 use crate::resolve::{
     Target, inside, parse_selector, range_unknown, readings, resolve_locator, resolve_target,
@@ -992,10 +993,7 @@ fn manifest_files(session: &Session, record: &Value, name: &str) -> Result<Vec<V
 
 fn relative(session: &Session, path: &str) -> String {
     let inside = Path::new(path).strip_prefix(session.workspace()).ok();
-    inside
-        .and_then(Path::to_str)
-        .unwrap_or(path)
-        .replace(std::path::MAIN_SEPARATOR, "/")
+    paths::slashed(inside.and_then(Path::to_str).unwrap_or(path))
 }
 
 fn backend_warnings(answer: &Value) -> Vec<Warning> {

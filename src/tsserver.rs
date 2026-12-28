@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile};
 use crate::mentions::is_word;
+use crate::paths;
 use crate::projects::{SCRIPTS, has_extension, may_define, project_of};
 
 const REQUEST: &str = "typescript.tsserverRequest";
@@ -77,8 +78,11 @@ impl Loaded {
         let answer = ask(session, backend, "projectInfo", arguments);
         self.unknown = answer.is_none();
         let project = answer.unwrap_or_default();
-        let root = path(session, "");
-        let inside = |name: &Value| Some(name.as_str()?.strip_prefix(&root)?.to_owned());
+        let root = paths::comparable(&path(session, ""));
+        let inside = |name: &Value| {
+            let name = paths::comparable(name.as_str()?);
+            name.strip_prefix(&root).map(str::to_owned)
+        };
         let configuration = inside(&project["configFileName"]);
         let names = project["fileNames"].as_array().into_iter().flatten();
         let files: BTreeSet<String> = names.filter_map(inside).collect();
@@ -153,9 +157,10 @@ fn moved(metadata: &std::fs::Metadata) -> Option<SystemTime> {
     SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
 }
 
+/// Windows moves a file with all the times that can be asked for here. So every file may have been moved a moment ago.
 #[cfg(not(unix))]
-fn moved(metadata: &std::fs::Metadata) -> Option<SystemTime> {
-    metadata.created().ok()
+fn moved(_: &std::fs::Metadata) -> Option<SystemTime> {
+    Some(SystemTime::now())
 }
 
 /// Whether the server knows the types in a Svelte component: it could parse it, and the component is written in TypeScript.

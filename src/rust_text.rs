@@ -11,6 +11,7 @@ use crate::definitions::{self, Definition, split};
 use crate::mentions::is_word;
 use crate::modules::Module;
 use crate::navigation::MAX_LINE_CHARACTERS;
+use crate::paths;
 use crate::projects::{MAX_READ, rust_files_with};
 use crate::symbols::{Selector, SymbolKind, impl_target};
 
@@ -295,7 +296,7 @@ fn read_below(
         if wanted(&contents) {
             // Outside of the workspace only the link has a path in it.
             let file = path.strip_prefix(root).or(shown.strip_prefix(root));
-            let file = file.unwrap_or(&shown).to_string_lossy().into_owned();
+            let file = paths::shown(file.unwrap_or(&shown));
             found.push((file, contents.into_owned()));
         }
     }
@@ -311,7 +312,7 @@ pub fn any_file(session: &Session) -> Option<String> {
         .filter(|(file, _)| file.starts_with(session.root()));
     let (_, file) = inside.next()?;
     let file = file.strip_prefix(session.root()).unwrap_or(&file);
-    Some(file.to_string_lossy().into_owned())
+    Some(paths::shown(file))
 }
 
 /// The Rust files below `root` by their canonical paths, each with a path that leads to it. Links are followed, also out
@@ -332,7 +333,7 @@ pub fn sources(
             let path = entry.path();
             let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
             let rust = path.extension().is_some_and(|extension| extension == "rs");
-            let canonical = match path.canonicalize() {
+            let canonical = match paths::canonical(&path) {
                 Ok(canonical) => canonical,
                 // A link to nothing.
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -829,7 +830,7 @@ mod tests {
         ] {
             std::os::unix::fs::symlink(target, root.join(link)).unwrap();
         }
-        let root = root.canonicalize().unwrap();
+        let root = paths::canonical(root).unwrap();
         let found = sources(&root, || Ok(())).unwrap();
         let expected = ["b.rs", "linked/e.rs", "src/a.rs"].map(|file| root.join(file));
         let shown: BTreeSet<&PathBuf> = found.values().collect();
@@ -841,7 +842,7 @@ mod tests {
     #[test]
     fn all_is_read_again_when_a_build_takes_something_away() {
         let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path().canonicalize().unwrap();
+        let root = paths::canonical(temporary.path()).unwrap();
         for file in ["a.rs", "b.rs", "built/c.rs"] {
             let file = root.join(file);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::backend::{Session, SourceFile, enclosing_workspace};
 use crate::mentions::mentions;
 use crate::output::{Exit, Failure};
+use crate::paths;
 use crate::tsserver::{Loaded, understands};
 
 /// How many files are shown to one server before a question.
@@ -712,7 +713,7 @@ pub fn project_of(root: &Path, file: &str) -> String {
         names.any(|name| directory.join(name).is_file())
     });
     let project = projects.next().unwrap_or(Path::new(""));
-    project.to_string_lossy().into_owned()
+    paths::shown(project)
 }
 
 /// The files that hold `text`, by the server that answers for them; `None` when none does. What git ignores is left out:
@@ -930,7 +931,7 @@ pub fn main_repository(root: &Path, time: Duration) -> PathBuf {
     let own = own.and_then(|own| String::from_utf8(own).ok());
     let own = own.map(|own| PathBuf::from(own.trim_end_matches('\n')));
     let own = own.filter(|own| own.ends_with(".git"));
-    let main = own.and_then(|own| own.parent().map(Path::to_owned));
+    let main = own.and_then(|own| paths::canonical(own.parent()?).ok());
     main.unwrap_or_else(|| root.to_owned())
 }
 
@@ -1166,7 +1167,7 @@ mod tests {
     #[test]
     fn a_worktree_belongs_to_its_repository() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = paths::canonical(directory.path()).unwrap();
         let time = Duration::from_secs(10);
         assert_eq!(main_repository(&root, time), root);
         let main = root.join("main");
@@ -1212,7 +1213,7 @@ mod tests {
     #[test]
     fn text_is_searched_in_a_directory_that_the_repository_ignores() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = paths::canonical(directory.path()).unwrap();
         git(&root, &["init", "--quiet"]);
         std::fs::write(root.join(".gitignore"), "/tmp\n").unwrap();
         let own = root.join("tmp/own");
@@ -1270,6 +1271,7 @@ mod tests {
         assert!(may_define("class Я {}", "я", false));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_search_that_takes_too_long_is_ended() {
         let mut slow = Command::new("sleep");

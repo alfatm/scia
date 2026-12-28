@@ -13,6 +13,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use scia::paths::canonical;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -103,7 +104,7 @@ impl Fixture {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.directory.path().canonicalize().unwrap().join(name)
+        canonical(self.directory.path()).unwrap().join(name)
     }
 
     fn write(&self, file: &str, text: &str) {
@@ -1893,7 +1894,7 @@ console.log(JSON.stringify(parts))
 #[ignore = "needs Node"]
 fn the_plugin_of_opencode_reminds_and_never_costs_an_answer() {
     let directory = tempfile::tempdir().unwrap();
-    let home = directory.path().canonicalize().unwrap();
+    let home = canonical(directory.path()).unwrap();
     std::fs::create_dir_all(home.join("project/src")).unwrap();
     std::fs::create_dir(home.join("programs")).unwrap();
     let (_, text) = FILES[2];

@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::cli::{default_bytes, parse_duration};
 use crate::mcp::{Parameter, Place, Tool};
 use crate::output::Format;
+use crate::paths;
 use crate::schema::ANSWERS;
 
 pub const NAME: &str = "repl";
@@ -26,7 +27,14 @@ const DESCRIPTION: &str = include_str!("../skills/repl-tool.md");
 
 const PROGRAM: &str = include_str!("repl.py");
 
-pub const PYTHON: &str = "python3";
+const PYTHON: &str = "python3";
+
+/// `None` where there can be a REPL: its time limits and pipes are those of Unix.
+pub const REFUSAL: Option<&str> = if cfg!(unix) {
+    None
+} else {
+    Some("--repl does not work on Windows; leave it out, and there is a tool for each command")
+};
 
 /// The one that is longest unused ends when there would be more.
 const MAX_SESSIONS: usize = 16;
@@ -241,8 +249,23 @@ impl Repl {
     }
 }
 
+/// Why nobody should be told of the REPL here.
+pub fn refusal() -> Option<String> {
+    let there = || paths::command(PYTHON).arg("--version").output();
+    match REFUSAL {
+        Some(why) => Some(why.to_owned()),
+        None if there().is_ok_and(|told| told.status.success()) => None,
+        None => Some(format!(
+            "--repl takes `{PYTHON}`, which is not there; install it, or leave --repl out"
+        )),
+    }
+}
+
 impl Python {
     fn start(tools: &[Tool]) -> std::io::Result<Self> {
+        if let Some(why) = REFUSAL {
+            return Err(std::io::Error::new(ErrorKind::Unsupported, why));
+        }
         // Isolated: a module of the project must not take the place of one of Python's.
         let mut child = Command::new(PYTHON)
             .args(["-I", "-X", "utf8", "-c", PROGRAM])

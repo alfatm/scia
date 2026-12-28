@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::cli::GlobalOptions;
 use crate::definitions::code_of;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
+use crate::paths;
 use crate::projects::{self, COMPONENTS, Routes, has_extension};
 use crate::symbols::{Symbol, SymbolError, end_with_their_bracket, from_document_symbols};
 use crate::text::{Snapshot, SnapshotError};
@@ -297,7 +298,7 @@ impl Session {
         if matches!(first, Some(Component::CurDir | Component::ParentDir)) {
             return self.relative(&here);
         }
-        match (here.canonicalize(), from_root.canonicalize()) {
+        match (paths::canonical(&here), paths::canonical(&from_root)) {
             (Ok(one), Ok(other)) if one != other => Err(Failure::new(
                 "ambiguous_file",
                 Exit::Input,
@@ -314,7 +315,7 @@ impl Session {
 
     /// The canonical path relative to the workspace, `/` separated; the root itself is empty.
     pub fn relative(&self, path: &Path) -> Result<String, Failure> {
-        let canonical = path.canonicalize().map_err(|error| {
+        let canonical = paths::canonical(path).map_err(|error| {
             let message = format!("cannot open {}: {error}", path.display());
             Failure::new("file_not_found", Exit::Input, message)
         })?;
@@ -322,24 +323,18 @@ impl Session {
             let message = format!("{} is outside the workspace", path.display());
             Failure::new("outside_workspace", Exit::Conflict, message)
         })?;
-        let text = text_of(relative)?;
-        Ok(if std::path::MAIN_SEPARATOR == '/' {
-            text.to_owned()
-        } else {
-            text.replace(std::path::MAIN_SEPARATOR, "/")
-        })
+        text_of(relative).map(paths::slashed)
     }
 
     /// The decoded workspace-relative path in a file URI; `None` when it points elsewhere.
     pub fn file_of_uri(&self, uri: &str) -> Option<String> {
-        percent_decoded(uri.strip_prefix(self.backend.workspace_uri())?)
+        let root = local_path(self.backend.workspace_uri())?;
+        local_path(uri)?.strip_prefix(&root).map(str::to_owned)
     }
 
     /// The absolute path in a file URI; another kind of URI stays as it is.
     pub fn path_of_uri(&self, uri: &str) -> String {
-        uri.strip_prefix("file://")
-            .and_then(percent_decoded)
-            .unwrap_or_else(|| uri.to_owned())
+        local_path(uri).unwrap_or_else(|| uri.to_owned())
     }
 
     /// Whether the backend itself showed the file to the server, so that its bytes are known.
@@ -877,7 +872,7 @@ pub fn workspace_root(options: &GlobalOptions) -> Result<PathBuf, Failure> {
 }
 
 pub fn canonical_root(path: &Path) -> Result<PathBuf, Failure> {
-    path.canonicalize().map_err(|error| {
+    paths::canonical(path).map_err(|error| {
         let message = format!(
             "cannot open the workspace {}: {error}; pass --workspace PATH",
             path.display()
@@ -888,7 +883,7 @@ pub fn canonical_root(path: &Path) -> Result<PathBuf, Failure> {
 
 pub fn current_directory() -> Result<PathBuf, Failure> {
     std::env::current_dir()
-        .and_then(|path| path.canonicalize())
+        .and_then(|path| paths::canonical(&path))
         .map_err(|error| {
             let message =
                 format!("cannot read the current directory: {error}; pass --workspace PATH");
@@ -909,6 +904,12 @@ pub fn text_of(path: &Path) -> Result<&str, Failure> {
         let message = format!("the path {} is not valid UTF-8", path.display());
         Failure::new("unsupported_path", Exit::Input, message)
     })
+}
+
+/// The path in a file URI. A server may write the drive of Windows otherwise than the backend does.
+fn local_path(uri: &str) -> Option<String> {
+    let path = percent_decoded(uri.strip_prefix("file://")?)?;
+    Some(paths::comparable(&path))
 }
 
 fn percent_decoded(text: &str) -> Option<String> {

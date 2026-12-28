@@ -16,6 +16,7 @@ use crate::backend::{
 };
 use crate::cli::GlobalOptions;
 use crate::output::{Completeness, Exit, Failure, Meta};
+use crate::paths;
 use crate::projects::{PROJECT_FILES, Routes, named, svelte_projects};
 use crate::schema;
 use crate::setup::text_for_rust;
@@ -214,7 +215,7 @@ fn toolchain_problem(root: &Path) -> Option<Problem> {
     std::env::var_os("RUSTUP_TOOLCHAIN")?;
     let cargo_home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
     let cargo_home = cargo_home.or_else(|| Some(std::env::home_dir()?.join(".cargo")))?;
-    let building = sysroot(&cargo_home.join("bin/rustc"), root)?;
+    let building = sysroot(&cargo_home.join("bin").join("rustc"), root)?;
     let loading = sysroot(Path::new("rustc"), root)?;
     if building == loading {
         return None;
@@ -240,7 +241,7 @@ fn sysroot(rustc: &Path, root: &Path) -> Option<PathBuf> {
         .ok()
         .filter(|output| output.status.success())?;
     let sysroot = String::from_utf8(output.stdout).ok()?;
-    Path::new(sysroot.trim()).canonicalize().ok()
+    paths::canonical(Path::new(sysroot.trim())).ok()
 }
 
 /// The server a command would ask: the named one, or the default.
@@ -286,8 +287,10 @@ pub fn configuration(
             return (Files { user, project }, Vec::new());
         }
     };
+    // On Windows the backend has put both separators into it.
+    let user_config: PathBuf = setup.user_config.components().collect();
     let files = Files {
-        user: Some(setup.user_config.clone()),
+        user: Some(user_config.clone()),
         project: setup.project_config,
     };
     if files.named().is_empty() {
@@ -295,11 +298,11 @@ pub fn configuration(
             "configuration_missing",
             format!(
                 "no language server is configured; {} does not exist",
-                setup.user_config.display()
+                user_config.display()
             ),
             format!(
                 "`scia setup` writes it, and installs the language servers. By hand write this to {}, here for Rust:\n{}",
-                setup.user_config.display(),
+                user_config.display(),
                 minimal_configuration()
             ),
         ));
@@ -536,15 +539,15 @@ fn minimal_configuration() -> String {
 
 /// The first of that name in PATH that is no proxy. The proxies are not asked: that could download a toolchain.
 pub fn installed(name: &str) -> Option<PathBuf> {
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let files = paths::files_of(name);
     std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|directory| directory.is_absolute())
-        .find_map(|directory| real(&directory.join(&file)))
+        .find_map(|directory| files.iter().find_map(|file| real(&directory.join(file))))
 }
 
 /// The file `path` leads to, unless that is a proxy.
 pub fn real(path: &Path) -> Option<PathBuf> {
-    let path = path.canonicalize().ok()?;
+    let path = paths::canonical(path).ok()?;
     (path.is_file() && proxy(&path).is_none()).then_some(path)
 }
 

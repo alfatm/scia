@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
+use scia::paths::canonical;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -78,7 +79,7 @@ impl Fake {
 
     /// Canonical, as the server is told.
     fn path(&self, name: &str) -> PathBuf {
-        self.directory.path().canonicalize().unwrap().join(name)
+        canonical(self.directory.path()).unwrap().join(name)
     }
 
     fn uri(&self, file: &str) -> String {
@@ -1970,7 +1971,7 @@ fn a_toolchain_beside_that_of_rustc_is_told() {
         std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     };
-    let toolchains = fake.directory.path().canonicalize().unwrap();
+    let toolchains = canonical(fake.directory.path()).unwrap();
     let toolchains = toolchains.display();
     rustc("path/rustc", format!("echo {toolchains}/december"));
     // As the proxy of rustup does it.

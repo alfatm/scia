@@ -21,6 +21,7 @@ use crate::backend::{
 use crate::cli::{Client, GlobalOptions, default_bytes, names_in};
 use crate::gain::{Question, Session};
 use crate::output::{Exit, Failure, Format, Meta, of_each_symbol, other_symbols, tells_failure};
+use crate::paths;
 use crate::repl::{self, Repl};
 use crate::schema;
 use crate::setup::NOWHERE;
@@ -661,7 +662,7 @@ pub fn register(client: Client, user: bool, repl: bool, directory: &Path) -> Reg
     let interface: &[&str] = if repl { &["--repl"] } else { &[] };
     let server = ["scia", "--", "scia", "mcp"];
     let arguments = [&["mcp", "add"], scope, &server, interface].concat();
-    let output = Command::new(client.name())
+    let output = paths::command(client.name())
         .args(&arguments)
         .current_dir(directory)
         .stdin(Stdio::null())
@@ -683,6 +684,9 @@ pub fn install(
     repl: bool,
     workspace: &mut Option<String>,
 ) -> Result<(Value, Meta), Failure> {
+    if let Some(why) = repl::REFUSAL.filter(|_| repl) {
+        return Err(Failure::new("invalid_input", Exit::Input, why));
+    }
     let next = match (client, user) {
         (Client::Claude, false) => {
             "commit .mcp.json, or another worktree does not have it (`--user` needs no commit); start a new session and let it use the server, for which Claude Code asks once"

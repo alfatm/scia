@@ -27,6 +27,12 @@ test-languages:
     npm ci --silent --ignore-scripts --prefix target/language-servers
     cargo test --locked --test languages -- --ignored
 
+# scia for Windows and macOS, under target/; needs cargo-xwin, cargo-zigbuild and zig 0.15, and the Rust targets
+build-others:
+    cargo xwin build --release --locked --target x86_64-pc-windows-msvc
+    cargo zigbuild --release --locked --target aarch64-apple-darwin
+    cargo zigbuild --release --locked --target x86_64-apple-darwin
+
 # an agent on four tasks, with text search and with scia, in at most ten minutes; needs Claude Code or OpenCode
 bench-agents *args:
     cargo build --release --locked
