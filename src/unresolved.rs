@@ -20,6 +20,8 @@ use crate::untyped::Untyped;
 
 /// How many lines a warning shows.
 const SHOWN: usize = 20;
+/// What the warning says of the lines in downloaded sources and the like.
+pub const FOREIGN: &str = "in files that git leaves out";
 /// The code of the warning about them.
 pub const UNRESOLVED: &str = "unresolved_uses";
 const SHOWN_NAMESAKES: usize = 5;
@@ -33,22 +35,22 @@ pub fn shown_of_each(among: usize) -> usize {
 #[derive(Debug, Clone, Copy)]
 pub struct Shown {
     pub lines: usize,
-    /// Those of files that git leaves out too. Of a common name there are hundreds in downloaded sources, which hide the
-    /// answer when it is about several symbols, or only numbers were asked for.
-    pub foreign: bool,
+    /// Those of files that git leaves out are only counted, unless a path was asked for. Of a common name there are hundreds
+    /// in downloaded sources, which hide an answer about several symbols, or one in numbers.
+    foreign_counted: bool,
 }
 
 impl Shown {
     pub const USUAL: Self = Self {
         lines: SHOWN,
-        foreign: true,
+        foreign_counted: false,
     };
 
     /// For one of `among` symbols, when what is asked for are numbers or the uses themselves.
     pub fn of(among: usize, numbers: bool) -> Self {
         Self {
             lines: shown_of_each(among),
-            foreign: among <= 1 && !numbers,
+            foreign_counted: among > 1 || numbers,
         }
     }
 }
@@ -59,8 +61,11 @@ pub struct Unresolved {
     pub lines: Vec<Line>,
     /// The files among theirs that git leaves out, such as downloaded sources.
     foreign: BTreeSet<String>,
-    /// How many more there are outside of the path that was asked for.
+    /// How many more there are outside of the path that was asked for, and how many of them git leaves out.
     outside: usize,
+    foreign_outside: usize,
+    /// Only the lines below a path were asked for.
+    within: bool,
     /// Why there may be more.
     pub cut: Option<String>,
     /// How many places of plain code were left out.
@@ -251,9 +256,16 @@ impl Unresolved {
 
     /// Leaves the other lines to their count.
     pub fn keep_within(&mut self, path: &str) {
-        let all = self.lines.len();
-        self.lines.retain(|line| is_in(path, &line.file));
-        self.outside = all - self.lines.len();
+        let (inside, outside): (Vec<Line>, Vec<Line>) = std::mem::take(&mut self.lines)
+            .into_iter()
+            .partition(|line| is_in(path, &line.file));
+        let foreign = outside
+            .iter()
+            .filter(|line| self.foreign.contains(&line.file));
+        self.foreign_outside = foreign.count();
+        self.outside = outside.len();
+        self.lines = inside;
+        self.within = true;
     }
 
     /// With the first of the lines; those in the examples of the documentation come after the code, and those of
@@ -268,9 +280,18 @@ impl Unresolved {
 
     fn message(&self, name: &str, shown: Shown) -> String {
         const REASON: &str = "and are in no list of uses, because the server does not know what it is there or has left them out";
+        // Without the path those of files that git leaves out would only be counted again.
+        let outside = if shown.foreign_counted && self.foreign_outside > 0 {
+            format!(
+                ", {} of them {FOREIGN}: `refs --all` for this symbol alone, without `--in` and `--count`, shows them",
+                self.foreign_outside
+            )
+        } else {
+            ": `refs` without `--in` shows them".to_owned()
+        };
         if self.lines.is_empty() {
             return format!(
-                "{} lines outside of the path hold `{name}` {REASON}: `refs` without `--in` shows them",
+                "{} lines outside of the path hold `{name}` {REASON}{outside}",
                 self.outside
             );
         }
@@ -282,20 +303,19 @@ impl Unresolved {
             .into_iter()
             .partition(|line| !line.text.starts_with("//"));
         let count = self.lines.len();
-        let advice = if shown.foreign {
+        let foreign_shown = self.within || !shown.foreign_counted;
+        let advice = if foreign_shown {
             "`refs --all` lists them all"
         } else {
             "`refs --all` for this symbol alone, without `--count`, lists them all"
         };
         let advice = format!("{advice}, `refs --in PATH` those of one file or directory");
-        let with_foreign: &[&Line] = if shown.foreign { &foreign } else { &[] };
+        let with_foreign: &[&Line] = if foreign_shown { &foreign } else { &[] };
         let listed = code.iter().chain(&examples).chain(with_foreign);
         let listed: Vec<&&Line> = listed.take(shown.lines).collect();
         let more = count - listed.len();
         let mut message = if listed.is_empty() {
-            format!(
-                "{count} lines hold `{name}` {REASON}, all of them in files that git leaves out: {advice}"
-            )
+            format!("{count} lines hold `{name}` {REASON}, all of them {FOREIGN}: {advice}")
         } else {
             format!("{count} lines hold `{name}` {REASON}; look at each:")
         };
@@ -305,10 +325,7 @@ impl Unresolved {
         if more > 0 && !listed.is_empty() {
             let of_foreign = more.min(foreign.len());
             let of_examples = (more - of_foreign).min(examples.len());
-            let kinds = [
-                (of_examples, "in doc comments"),
-                (of_foreign, "in files that git leaves out"),
-            ];
+            let kinds = [(of_examples, "in doc comments"), (of_foreign, FOREIGN)];
             let kinds = kinds.into_iter().filter(|(count, _)| *count > 0);
             let kinds: String = kinds
                 .map(|(count, place)| format!(", {count} of them {place}"))
@@ -317,7 +334,7 @@ impl Unresolved {
         }
         if self.outside > 0 {
             message.push_str(&format!(
-                "\nand {} outside of the path: `refs` without `--in` shows them",
+                "\nand {} outside of the path{outside}",
                 self.outside
             ));
         }

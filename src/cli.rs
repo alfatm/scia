@@ -113,7 +113,7 @@ pub struct SymbolArgs {
 pub struct PlaceArgs {
     #[command(flatten)]
     pub symbol: SymbolArgs,
-    /// Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters
+    /// A place in FILE, alone or with its SYMBOL; numbers from 1, the column in characters
     #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position, requires = "file", conflicts_with = "locator")]
     pub position: Option<SourcePosition>,
 }

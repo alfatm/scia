@@ -197,7 +197,7 @@
         "kind": {"$ref": "#/$defs/symbolKind"},
         "type": {
           "type": "object",
-          "description": "`implementations`: where the type of an `impl Trait for Type` is defined, when that is another file",
+          "description": "`implementations`: where the type of an `impl Trait for path::Type` is defined, when that is another file; see the warning `types_not_located`",
           "properties": {
             "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
             "line": {"type": "integer", "minimum": 1},

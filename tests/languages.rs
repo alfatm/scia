@@ -1617,6 +1617,26 @@ fn uses_through_a_value_without_a_type_are_told() {
     }
 }
 
+/// The server begins the name of a private member at its `#`.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_symbol_may_stand_beside_the_position_of_a_private_member() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let file = "packages/ui/src/hidden.ts";
+    let text = "export class Safe {\n  #code = 1;\n  open() {\n    return this.#code;\n  }\n}\nexport const code = 2;\n";
+    fixture.write(file, text);
+    let error = |symbol: &str, at: &str| {
+        let output = fixture.run(&["refs", symbol, "--file", file, "--position", at]);
+        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+        answer["error"]["code"].clone()
+    };
+    for at in ["2:3", "4:17", "4:18"] {
+        assert_eq!(error("Safe/#code", at), json!(null), "{at}");
+    }
+    assert_eq!(error("Safe/#code", "7:14"), "position_mismatch");
+    assert_eq!(error("Safe/open", "4:18"), "position_mismatch");
+}
+
 /// These have a container, and a value without a type may still have them. A constructor is called by the name of its class.
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]

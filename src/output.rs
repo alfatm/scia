@@ -10,7 +10,7 @@ use crate::edit::UNCHECKED;
 use crate::gain::rounded;
 use crate::pages::shortened;
 use crate::projects::{COMPONENTS, SCRIPTS, has_extension};
-use crate::unresolved::{UNRESOLVED, shown_of_each};
+use crate::unresolved::{FOREIGN, UNRESOLVED, shown_of_each};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -477,6 +477,13 @@ fn left_out(line: &str) -> Option<usize> {
     count.parse().ok()
 }
 
+/// How many of them stand in files that git leaves out.
+fn foreign_in(line: &str) -> usize {
+    let before = line.split_once(&format!(" of them {FOREIGN}"));
+    let count = before.and_then(|(before, _)| before.rsplit([' ', ',']).next()?.parse().ok());
+    count.unwrap_or_default()
+}
+
 /// The answer with at most `shown` of the lines in each of these warnings; `None` when none has more.
 fn with_lines(success: &Success, shown: usize) -> Option<Success> {
     let cut = |message: &str| {
@@ -484,15 +491,25 @@ fn with_lines(success: &Success, shown: usize) -> Option<Success> {
         let (places, after) = places_in(message);
         let mut left = places.len().saturating_sub(shown);
         let first = message.lines().next().filter(|_| left > 0)?;
-        // Those left out before are of the same kind; those outside of the path that was asked for are not.
+        // Those outside of the path that was asked for are not among them.
         let mut others = Vec::new();
+        let mut foreign = 0;
         for line in after {
             match left_out(line) {
-                Some(count) => left += count,
+                Some(count) => {
+                    left += count;
+                    foreign += foreign_in(line);
+                }
                 None => others.push(line),
             }
         }
-        let rest = format!("and {left} more that do not fit here: {REST}");
+        let rest = if foreign > 0 {
+            format!(
+                "and {left} more, {foreign} of them {FOREIGN}, which do not all fit here: {REST}"
+            )
+        } else {
+            format!("and {left} more that do not fit here: {REST}")
+        };
         let none = format!("{first} they do not fit here, {REST}");
         let lines = if shown == 0 {
             vec![&*none]
@@ -2090,6 +2107,29 @@ mod tests {
     fn items(count: usize) -> Value {
         let item = |line: usize| json!({"path": format!("f{line}"), "kind": "function", "file": "a.rs", "startLine": line, "endLine": line});
         json!({"items": (1..=count).map(item).collect::<Vec<_>>()})
+    }
+
+    /// No larger limit would bring the lines of downloaded sources back, so they are told apart, however often it is cut.
+    #[test]
+    fn a_shorter_warning_still_counts_the_lines_that_git_leaves_out() {
+        let message = "15 lines hold `f` here; look at each:\na.rs:1  f()\na.rs:2  f()\na.rs:3  f()\nand 12 more, 2 of them in doc comments, 10 of them in files that git leaves out: `refs --all` lists them\nand 4 outside of the path, 3 of them in files that git leaves out: advice";
+        let mut whole = success(json!({}));
+        whole.meta.warnings.push(Warning {
+            code: UNRESOLVED,
+            message: message.to_owned(),
+        });
+        let mut shorter = whole;
+        for shown in [2, 1] {
+            shorter = with_lines(&shorter, shown).unwrap();
+            let told: Vec<&str> = shorter.meta.warnings[0].message.lines().collect();
+            let left = 15 - shown;
+            let rest = format!(
+                "and {left} more, 10 of them in files that git leaves out, which do not all fit here: "
+            );
+            assert_eq!(told.len(), shown + 3, "{told:?}");
+            assert!(told[shown + 1].starts_with(&rest), "{told:?}");
+            assert!(told[shown + 2].starts_with("and 4 outside"), "{told:?}");
+        }
     }
 
     #[test]

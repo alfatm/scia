@@ -1026,6 +1026,8 @@ fn lines_of_files_that_git_leaves_out_come_last() {
     let inside = told(&["--all", "--count", "--in", "downloaded"]);
     let shown = inside.iter().filter(|line| line.starts_with("downloaded/"));
     assert_eq!(shown.count(), 12, "{inside:?}");
+    let outside = "and 24 outside of the path, 12 of them in files that git leaves out: `refs --all` for this symbol alone, without `--in` and `--count`";
+    assert!(inside[13].starts_with(outside), "{inside:?}");
 
     let both = fixture.scia(&["refs", "UserService/create|UserService/created", "--all"]);
     let both = both.ok();
@@ -2119,6 +2121,34 @@ fn a_symbol_beside_a_position_must_stand_there() {
     kind("struct").refused(2, "position_mismatch");
 }
 
+/// One name for a field and a variable: the server lists the uses of the variable.
+#[test]
+fn a_field_in_the_short_form_is_not_certain_to_be_the_symbol_of_that_name() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let text = "\
+pub struct Size {
+    pub size: u32,
+}
+impl Size {
+    pub fn of(size: u32) -> Self {
+        Self { size }
+    }
+    pub fn read(&self) -> u32 {
+        self.size
+    }
+}
+";
+        std::fs::write(workspace.join("src/api.rs"), text).unwrap();
+    });
+    let refs = |symbol: &str, at: &str| {
+        fixture.scia(&["refs", symbol, "--file", "src/api.rs", "--position", at])
+    };
+    refs("Size/size", "6:16").refused(2, "position_mismatch");
+    refs("Size/size", "9:14").ok();
+    // The name in the head of an impl block is that of the type.
+    refs("api::Size", "4:6").ok();
+}
+
 #[test]
 fn an_implementation_names_the_file_of_a_type_that_is_defined_elsewhere() {
     let fixture = Fixture::cold_with(|workspace| {
@@ -2141,11 +2171,29 @@ impl Repository for String {
         None
     }
 }
+type Short = crate::api::Aliased;
+impl Repository for Short {
+    fn load(&self, _: u32) -> Option<String> {
+        None
+    }
+}
+mod inner {
+    pub struct Twice;
+}
+impl Repository for crate::api::Twice {
+    fn load(&self, _: u32) -> Option<String> {
+        None
+    }
+}
 ";
         std::fs::write(&service, text + more).unwrap();
         let api = workspace.join("src/api.rs");
         let text = std::fs::read_to_string(&api).unwrap();
-        std::fs::write(&api, format!("pub struct Far<T>(pub T);\n{text}")).unwrap();
+        std::fs::write(
+            &api,
+            format!("pub struct Far<T>(pub T);\npub struct Aliased;\npub struct Twice;\n{text}"),
+        )
+        .unwrap();
     });
     let found = fixture.scia(&["implementations", "Repository"]).ok();
     let items = found["result"]["items"].as_array().unwrap();
@@ -2157,6 +2205,11 @@ impl Repository for String {
     assert!(of("impl Repository for Near<T>").is_null());
     let far = of("impl Repository for crate::api::Far<u8>");
     assert_eq!(*far, json!({"file": "src/api.rs", "line": 1}));
+    for (path, line) in [("Short", 2), ("crate::api::Twice", 3)] {
+        let place = of(&format!("impl Repository for {path}"));
+        assert_eq!(*place, json!({"file": "src/api.rs", "line": line}));
+    }
+    assert_eq!(found["meta"]["warnings"], json!([]));
     let string = of("impl Repository for String");
     assert_eq!(string["external"], true, "{string}");
     let text = fixture.scia(&["implementations", "Repository", "--format", "compact"]);
@@ -2165,6 +2218,27 @@ impl Repository for String {
         text.contains("Far<u8>  object  type in src/api.rs:1\n"),
         "{text}"
     );
+}
+
+/// The server is asked about 50 of them, and the answer says which it knows nothing of.
+#[test]
+fn implementations_whose_type_was_not_looked_up_are_named() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let each = |text: &dyn Fn(usize) -> String| (0..51).map(text).collect::<String>();
+        let types = each(&|at| format!("pub struct Far{at};\n"));
+        let impls = each(&|at| format!("impl crate::Marker for crate::api::Far{at} {{}}\n"));
+        std::fs::write(workspace.join("src/api.rs"), types).unwrap();
+        let root = workspace.join("src/lib.rs");
+        let text = std::fs::read_to_string(&root).unwrap();
+        std::fs::write(&root, format!("{text}pub trait Marker {{}}\n{impls}")).unwrap();
+    });
+    let found = fixture.scia(&["implementations", "Marker"]).ok();
+    let items = found["result"]["items"].as_array().unwrap();
+    let placed = items.iter().filter(|item| item["type"].is_object());
+    assert_eq!((items.len(), placed.count()), (51, 50));
+    let told = "for 1 of the implementations it was not found out in which file the type is defined, such as `impl crate::Marker for crate::api::Far50`";
+    let warning = json!({"code": "types_not_located", "message": told});
+    assert_eq!(found["meta"]["warnings"], json!([warning]));
 }
 
 #[test]

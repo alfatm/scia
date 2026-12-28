@@ -33,6 +33,11 @@ pub const PAGE: usize = 1000;
 pub const MAX_LINE_CHARACTERS: usize = 200;
 /// For how many implementations the server is asked where the type is defined.
 const MAX_TYPES: usize = 50;
+/// How many of those without an answer are named.
+const MAX_UNKNOWN_TYPES: usize = 5;
+
+/// A definition and its file.
+type Defined = (Rc<SourceFile>, Symbol);
 
 /// The name an LSP question is asked about.
 pub struct Occurrence {
@@ -81,15 +86,23 @@ impl Occurrence {
         kind: Option<SymbolKind>,
     ) -> Result<(), Failure> {
         let selector = parse_selector(symbol)?;
-        let word = self.name();
-        let mut same = bare(word) == bare(last_part(selector.name()));
+        let word = match self.name() {
+            // A private member of a script, `#name`, of which the word is only the rest.
+            "" => word_at(&self.file.snapshot, after(self.at)),
+            word => word,
+        };
+        let plain = |name: &str| bare(name).trim_start_matches('#').to_owned();
+        let mut same = !word.is_empty() && plain(word) == plain(last_part(selector.name()));
         if same && (selector.is_path() || kind.is_some()) {
             let defined = self.defined(session)?;
-            same = defined.iter().any(|(file, defined)| {
-                let mut readings = readings(session, &selector, &file.file).into_iter();
-                kind.is_none_or(|kind| kind == defined.kind)
-                    && readings.any(|selector| selector.matches(defined))
-            });
+            // `S { size }` names a field and a variable, and the server lists the uses of one of them.
+            same = !defined.is_empty()
+                && defined.iter().flatten().count() == defined.len()
+                && defined.iter().flatten().all(|(file, defined)| {
+                    let mut readings = readings(session, &selector, &file.file).into_iter();
+                    kind.is_none_or(|kind| kind == defined.kind)
+                        && readings.any(|selector| selector.matches(defined))
+                });
         }
         if same {
             return Ok(());
@@ -100,24 +113,28 @@ impl Occurrence {
             format!("no name stands at {place}, so not {symbol} either; leave out one of the two")
         } else {
             format!(
-                "`{word}` stands at {place}, and not as far as is known {symbol}; leave out one of the two"
+                "it is not certain that the `{word}` at {place} is {symbol}; leave out one of the two"
             )
         };
         Err(Failure::new("position_mismatch", Exit::Input, message))
     }
 
-    /// The definition whose name this is, or else those that the server names for it.
-    fn defined(&self, session: &mut Session) -> Result<Vec<(Rc<SourceFile>, Symbol)>, Failure> {
+    /// The definition whose name this is, or else those that the server names for it; `None` for one that is not among
+    /// the symbols of its file, such as a variable.
+    fn defined(&self, session: &mut Session) -> Result<Vec<Option<Defined>>, Failure> {
         let snapshot = &self.file.snapshot;
         let mut symbols = self.file.symbols.iter();
         let own = symbols.find(|symbol| {
             let ends = [symbol.selection.start, symbol.selection.end];
             let ends = ends.map(|byte| snapshot.scalar_position(byte));
             let at = (self.at.line, self.at.column);
-            ends[0].is_some_and(|start| start <= at) && ends[1].is_some_and(|end| at <= end)
+            // The name of an impl block is that of its type.
+            !symbol.is_impl_block()
+                && ends[0].is_some_and(|start| start <= at)
+                && ends[1].is_some_and(|end| at <= end)
         });
         if let Some(own) = own {
-            return Ok(vec![(Rc::clone(&self.file), own.clone())]);
+            return Ok(vec![Some((Rc::clone(&self.file), own.clone()))]);
         }
         let answer = self.ask(session, lspctl::Backend::definition)?;
         let spots = spots(session, &answer.result.result)?;
@@ -127,7 +144,7 @@ impl Occurrence {
         for spot in &spots {
             let found = items.add(session, &answer.result.evidence, spot);
             let found = found.as_ref().and_then(Found::definition);
-            defined.extend(found.map(|(file, symbol)| (Rc::clone(file), symbol.clone())));
+            defined.push(found.map(|(file, symbol)| (Rc::clone(file), symbol.clone())));
         }
         Ok(defined)
     }
@@ -319,6 +336,20 @@ impl Occurrence {
         Ok(listed.is_empty())
     }
 
+    /// The place that the server names, when it is one.
+    fn only(
+        &self,
+        session: &mut Session,
+        call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
+    ) -> Option<Spot> {
+        let answer = self.ask(session, call).ok()?;
+        let spots = spots(session, &answer.result.result).ok()?;
+        let [spot] = spots.as_slice() else {
+            return None;
+        };
+        Some(spot.clone())
+    }
+
     /// The word that is asked about; empty when the position is in none.
     pub fn name(&self) -> &str {
         word_at(&self.file.snapshot, self.at)
@@ -404,6 +435,14 @@ impl Everywhere {
     pub fn files(&self) -> BTreeSet<String> {
         let inside = self.spots.iter().filter(|spot| !spot.external);
         inside.map(|spot| spot.file.clone()).collect()
+    }
+}
+
+/// The next position of the line.
+fn after(at: SourcePosition) -> SourcePosition {
+    SourcePosition {
+        column: at.column.saturating_add(1),
+        ..at
     }
 }
 
@@ -779,7 +818,7 @@ pub fn go_to(
 /// stands there.
 fn places(session: &mut Session, answer: &Answer, spots: &[Spot], types: bool) -> Part {
     let mut items = Items::default();
-    let (mut asked, mut unknown) = (0, 0);
+    let (mut asked, mut unknown) = (0, Vec::new());
     // A file over the limit costs its items `path` and `kind`, which are extra.
     items.open(session, spots);
     for spot in spots {
@@ -789,9 +828,8 @@ fn places(session: &mut Session, answer: &Answer, spots: &[Spot], types: bool) -
             items.set("path", json!(symbol.qualified()));
             items.set("kind", json!(symbol.kind));
         }
-        let foreign =
-            definition.filter(|(file, symbol)| types && is_of_type_elsewhere(file, symbol));
-        let Some((file, symbol)) = foreign else {
+        let elsewhere = definition.filter(|(file, symbol)| types && may_be_elsewhere(file, symbol));
+        let Some((file, symbol)) = elsewhere else {
             continue;
         };
         asked += 1;
@@ -803,12 +841,15 @@ fn places(session: &mut Session, answer: &Answer, spots: &[Spot], types: bool) -
         match place {
             Some(place) if place["file"] != spot.file.as_str() => items.set("type", place),
             Some(_) => {}
-            None => unknown += 1,
+            None => unknown.push(format!("`{}`", symbol.qualified())),
         }
     }
-    if unknown > 0 {
+    if !unknown.is_empty() {
+        let count = unknown.len();
+        unknown.truncate(MAX_UNKNOWN_TYPES);
         let message = format!(
-            "where the type is defined is not known for {unknown} of the implementations; it is not in the file of the `impl`"
+            "for {count} of the implementations it was not found out in which file the type is defined, such as {}",
+            unknown.join(", ")
         );
         session.warn("types_not_located", message);
     }
@@ -818,33 +859,52 @@ fn places(session: &mut Session, answer: &Answer, spots: &[Spot], types: bool) -
     part
 }
 
-/// Whether this is `impl Trait for Type` in a file that does not define the type.
-fn is_of_type_elsewhere(file: &SourceFile, symbol: &Symbol) -> bool {
-    let name = impl_target(symbol.name()).filter(|_| symbol.is_trait_impl());
+/// Whether this is `impl Trait for Type`, and the type is not seen to be defined next to it.
+fn may_be_elsewhere(file: &SourceFile, block: &Symbol) -> bool {
+    let name = impl_target(block.name()).filter(|_| block.is_trait_impl());
+    let written = file.snapshot.slice(&block.selection).unwrap_or_default();
     name.is_some_and(|name| {
         let mut symbols = file.symbols.iter();
-        // An alias is a `TypeParameter`.
-        let is_type = |kind| {
-            use SymbolKind::{Class, Enum, Struct, TypeParameter};
-            matches!(kind, Class | Enum | Struct | TypeParameter)
-        };
-        !symbols.any(|symbol| bare(symbol.name()) == bare(name) && is_type(symbol.kind))
+        let beside = symbols.any(|symbol| {
+            let modules = |symbol: &Symbol| symbol.path[..symbol.depth()].to_vec();
+            matches!(symbol.kind, SymbolKind::Enum | SymbolKind::Struct)
+                && bare(symbol.name()) == bare(name)
+                && modules(symbol) == modules(block)
+        });
+        !beside || before_generics(written).contains("::")
     })
 }
 
-/// Where the type of the impl block is defined.
-fn type_of_impl(session: &mut Session, file: &Rc<SourceFile>, symbol: &Symbol) -> Option<Value> {
+fn before_generics(name: &str) -> &str {
+    name.split('<').next().unwrap_or(name)
+}
+
+/// Where the type of the impl block is defined, behind an alias too.
+fn type_of_impl(session: &mut Session, file: &Rc<SourceFile>, block: &Symbol) -> Option<Value> {
     // The server points at the whole type, `a::Type<T>`.
-    let written = file.snapshot.slice(&symbol.selection)?;
-    let path = written.split('<').next()?;
-    let name = path.rfind(impl_target(symbol.name())?)?;
-    let name = file.snapshot.scalar_position(symbol.selection.start + name);
+    let written = file.snapshot.slice(&block.selection)?;
+    let name = before_generics(written).rfind(impl_target(block.name())?)?;
+    let name = file.snapshot.scalar_position(block.selection.start + name);
     let (line, column) = name?;
     let place = Occurrence::at(Rc::clone(file), SourcePosition { line, column }).ok()?;
-    let answer = place.ask(session, lspctl::Backend::definition).ok()?;
-    let spots = spots(session, &answer.result.result).ok()?;
-    let [spot] = spots.as_slice() else {
-        return None;
+    let spot = place.only(session, lspctl::Backend::definition)?;
+    let source = if spot.external {
+        None
+    } else {
+        Some(session.file(&spot.file).ok()?)
+    };
+    let alias = source.is_some_and(|source| {
+        let mut symbols = source.symbols.iter();
+        symbols.any(|symbol| {
+            let start = source.snapshot.scalar_position(symbol.selection.start);
+            symbol.kind == SymbolKind::TypeParameter
+                && start.is_some_and(|(line, _)| line == spot.name.start.line)
+        })
+    });
+    let spot = if alias {
+        place.only(session, lspctl::Backend::type_definition)?
+    } else {
+        spot
     };
     let mut place = json!({"file": spot.file, "line": u64::from(spot.name.start.line) + 1});
     if spot.external {
@@ -966,8 +1026,6 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     if options.page.limit == usize::MAX {
         shown.lines = usize::MAX;
     }
-    // A path that git leaves out is named on purpose.
-    shown.foreign |= options.within.is_some();
     unresolved.warn_with(session, place.name(), shown);
     let known = !unknown && whole_page && unsearched.is_none() && answer.gap.is_none();
     let searched = searched.filter(|_| first && !unknown);

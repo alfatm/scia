@@ -26,8 +26,8 @@
   with `--count`, such lines are only counted; those of your own files are shown as before.
 - **`implementations` names the file in which the type is defined** when it is another one than that of the `impl`. Agents looked for
   the type's own methods beside the `impl` and took them for missing.
-- **A symbol may stand beside `--position`**, where it was refused. It must be what stands there, or the answer is
-  `position_mismatch`.
+- **A symbol may stand beside `--position`**, where it was refused. When it is not certain that it stands there, the
+  answer is `position_mismatch`.
 
 ## 1.4.0
 
