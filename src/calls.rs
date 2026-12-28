@@ -34,8 +34,9 @@ struct Called {
     name: String,
     kind: SymbolKind,
     spot: Spot,
-    /// Where it is called, or calls: line and character, from 0.
-    places: BTreeSet<(u32, u32)>,
+    /// Where it is called, or calls: line and character of start and end, from 0. The calls of a chain, as in
+    /// `a.f().f()`, may have one start.
+    places: BTreeSet<[(u32, u32); 2]>,
 }
 
 /// A function whose calls are still to be asked for.
@@ -318,8 +319,9 @@ fn functions(session: &Session, result: &Value, end: Option<&str>) -> Result<Vec
             place.clone()
         })?;
         for range in entry["fromRanges"].as_array().into_iter().flatten() {
-            let start = lsp_range(range)?.start;
-            called.places.insert((start.line, start.character));
+            let range = lsp_range(range)?;
+            let at = [range.start, range.end].map(|at| (at.line, at.character));
+            called.places.insert(at);
         }
         found
             .entry(called.key())
@@ -364,7 +366,11 @@ fn list(
         items.mark_stale();
     }
     let (path, kind) = called.described(found.as_ref());
-    let mut lines: Vec<u64> = called.places.iter().map(|at| u64::from(at.0) + 1).collect();
+    let mut lines: Vec<u64> = called
+        .places
+        .iter()
+        .map(|at| u64::from(at[0].0) + 1)
+        .collect();
     lines.dedup();
     if lines.len() > MAX_LINES {
         lines.truncate(MAX_LINES);

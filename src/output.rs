@@ -1700,8 +1700,14 @@ fn calls_told(result: &Value, items: &[Value], with: &str) -> String {
         .filter(|item| item["depth"] == 1)
         .map(|item| item["calls"].as_u64().unwrap_or_default())
         .collect();
-    let whole = result["page"]["total"] == items.len();
-    let here = if whole { "" } else { "on this page " };
+    let page = &result["page"];
+    let here = if page["next"].is_string() || page["offset"].as_u64() > Some(0) {
+        "on this page "
+    } else if page["total"].is_null() {
+        "at least "
+    } else {
+        ""
+    };
     let told = if direct.is_empty() {
         "none".to_owned()
     } else {
@@ -1712,7 +1718,7 @@ fn calls_told(result: &Value, items: &[Value], with: &str) -> String {
         )
     };
     let deeper = if direct.len() < items.len() {
-        " directly; those with `depth` only through others"
+        " directly; the rows with `depth` go through the function after `via`"
     } else {
         ""
     };
@@ -2650,42 +2656,54 @@ mod tests {
             }
             call
         };
-        let shown = |direction: &str, items: Value, total: Value| {
-            let result = json!({"symbol": "x", "direction": direction, "items": items, "page": {"offset": 0, "total": total}});
+        let shown = |direction: &str, items: Value, page: Value| {
+            let result =
+                json!({"symbol": "x", "direction": direction, "items": items, "page": page});
             success_compact(&Success {
                 command: "calls",
                 ..success(result)
             })
         };
+        let whole = json!({"offset": 0, "total": 2});
         // Two of the three calls of `f` share a line.
         let direct = [call("f", 1, 3, json!([7, 9])), call("g", 1, 1, json!([5]))];
         let rows =
             "  a.rs:1:4  f  function  3 calls at 7, 9\n  a.rs:1:4  g  function  1 call at 5\n";
         assert_eq!(
-            shown("incoming", json!(direct), json!(2)),
+            shown("incoming", json!(direct), whole.clone()),
             format!("callers of x: 4 calls in 2 functions\n{rows}")
         );
         assert_eq!(
-            shown("outgoing", json!(direct), json!(2)),
+            shown("outgoing", json!(direct), whole.clone()),
             format!("x calls: 4 calls of 2 functions\n{rows}")
         );
-        let page = shown("incoming", json!(direct), Value::Null);
-        assert!(
-            page.contains("callers of x: on this page 4 calls in 2 functions\n"),
-            "{page}"
-        );
+        let parts = [
+            (
+                json!({"offset": 0, "total": null, "next": "2/a"}),
+                "on this page",
+            ),
+            (json!({"offset": 9, "total": 11}), "on this page"),
+            (json!({"offset": 0, "total": null}), "at least"),
+        ];
+        for (page, here) in parts {
+            let part = shown("incoming", json!(direct), page);
+            let head = format!("callers of x: {here} 4 calls in 2 functions\n");
+            assert!(part.contains(&head), "{part}");
+        }
 
         let further = call("h", 2, 1, json!([3]));
         let row = "  a.rs:1:4  h  function  1 call at 3  depth 2, via f\n";
-        let both = shown("incoming", json!([direct[1], further]), json!(2));
-        let head =
-            "callers of x: 1 call in 1 function directly; those with `depth` only through others\n";
+        let both = shown("incoming", json!([direct[1], further]), whole);
+        let head = "callers of x: 1 call in 1 function directly; the rows with `depth` go through the function after `via`\n";
         assert!(both.starts_with(head), "{both}");
         assert!(both.ends_with(row), "{both}");
-        let last = shown("incoming", json!([further]), json!(2));
-        let head =
-            "callers of x: on this page none directly; those with `depth` only through others\n";
-        assert!(last.starts_with(head), "{last}");
+        let last = shown(
+            "incoming",
+            json!([further]),
+            json!({"offset": 1, "total": 2}),
+        );
+        let head = "callers of x: on this page none directly; the rows with `depth` go through the function after `via`\n";
+        assert!(last.contains(head), "{last}");
     }
 
     #[test]
