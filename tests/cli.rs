@@ -5791,6 +5791,10 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
          n.line == n.startLine, n.symbol == n.path, len(s.refs('UserService/create', 'src/service.rs', 'method'))";
     let expected = format!("(True, True, {})", items.len());
     assert_eq!(repl.answer(session, code), expected);
+    let code = "import json\nuses.refs.total == uses.total, json.loads(json.dumps(uses))['total'] == uses.total, \\\n\
+                len(s.refs('UserService/create', kind='Method', timeout=60)) == len(uses)";
+    let (text, failed) = repl.call(json!({"code": code, "session": session, "timeout": 60}));
+    assert!(!failed && text == "(True, True, True)", "{text}");
     let known = repl.answer(session, "s.info('refs')");
     for part in [
         "in_: Only the uses",

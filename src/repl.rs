@@ -170,6 +170,8 @@ impl<'a> Call<'a> {
         };
         let timeout = match given.get("timeout") {
             Some(Value::Null) | None => TIMEOUT,
+            Some(Value::Number(seconds)) => parse_duration(&format!("{seconds}s"))
+                .map_err(|why| format!("\"timeout\": {why}"))?,
             Some(given) => parse_duration(given.as_str().unwrap_or_default())
                 .map_err(|why| format!("\"timeout\": {why}"))?,
         };

@@ -894,7 +894,7 @@ fn parse_max_bytes(text: &str) -> Result<usize, String> {
 }
 
 fn parse_kind(text: &str) -> Result<SymbolKind, String> {
-    SymbolKind::parse(text).ok_or_else(|| {
+    SymbolKind::parse(&text.to_ascii_lowercase()).ok_or_else(|| {
         "use a symbol kind, such as function, method, struct, enum, interface or module".to_owned()
     })
 }

@@ -89,6 +89,9 @@ class Node:
         other = next((other for other in OTHERS.get(name, ()) if other in self._fields), None)
         if name not in known and other:
             return self[other]
+        # As the answer about several symbols has it, for each.
+        if name not in known and name == "refs" and "total" in self._fields:
+            return self
         if name not in known and name == "name" and "path" in self._fields:
             return self._fields["path"].rsplit("/", 1)[-1]
         if name not in known:
@@ -141,6 +144,14 @@ class Node:
     def __str__(self):
         self._source.check()
         return in_full(self._fields) or "the server has nothing to say"
+
+
+def as_json(_encoder, value):
+    """So that `json.dumps` of the code takes an answer."""
+    if not isinstance(value, Node):
+        raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+    value._source.check()
+    return value._fields
 
 
 def resolved(schema):
@@ -389,6 +400,8 @@ def plain(name, key, value):
     """What stands in a command line for this value."""
     if isinstance(value, (list, tuple, set)):
         return "|".join(str(plain(name, key, one)) for one in value)
+    if key == "timeout" and isinstance(value, int):
+        return f"{value}s"
     if not isinstance(value, Node):
         return value
     if key == "id" and "previewId" in value:
@@ -733,6 +746,7 @@ own, module = sys.modules["__main__"], types.ModuleType("__main__")
 sys.modules["__main__"] = module
 space = module.__dict__
 space.update(s=s, SciaError=SciaError, __builtins__=__builtins__)
+json.JSONEncoder.default = as_json
 os.register_at_fork(after_in_child=in_child)
 try:
     for line in incoming:
