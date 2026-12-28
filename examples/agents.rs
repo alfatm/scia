@@ -91,7 +91,7 @@ mod linux {
 
     pub fn main() -> i32 {
         let given = arguments(std::env::args().skip(1)).and_then(|mut given| {
-            let tasks = fs::read(tasks().join("agent-tasks.json"))?;
+            let tasks = with_patches()?;
             for variant in &mut given.variants {
                 variant.find(&tasks)?;
             }
@@ -202,7 +202,9 @@ mod linux {
             let mut digest = Sha256::new().chain_update(tasks);
             if let Some(program) = self.command.first_mut() {
                 digest.update(fs::read(&*program).map_err(|error| format!("{program}: {error}"))?);
-                *program = fs::canonicalize(&*program)?.display().to_string();
+                *program = scia::paths::canonical(Path::new(&*program))?
+                    .display()
+                    .to_string();
                 digest.update(self.command[1..].join(" "));
             }
             self.build = hex::encode(&digest.finalize()[..4]);
@@ -447,6 +449,17 @@ mod linux {
 
     fn tasks() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/benchmarks")
+    }
+
+    /// All that decides what an agent is asked and which answer is right.
+    fn with_patches() -> Fallible<Vec<u8>> {
+        let mut all = fs::read(tasks().join("agent-tasks.json"))?;
+        let given: Value = serde_json::from_slice(&all)?;
+        let named = given["tasks"].as_object().into_iter().flatten();
+        for patch in named.filter_map(|(_, task)| task["patch"].as_str()) {
+            all.extend(fs::read(tasks().join(patch))?);
+        }
+        Ok(all)
     }
 
     fn compare(given: &Given) -> Fallible<()> {
@@ -850,10 +863,14 @@ mod linux {
 
     impl std::fmt::Display for Cell {
         fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            let thousands = self.tokens / 1000.0;
+            // Of runs that were all cut nobody knows them.
+            let tokens = match self.tokens {
+                0.0 => "–".to_owned(),
+                tokens => format!("{:.0}k", tokens / 1000.0),
+            };
             write!(
                 f,
-                "{} of {}, {:.0} s, {thousands:.0}k",
+                "{} of {}, {:.0} s, {tokens}",
                 self.right, self.runs, self.seconds
             )?;
             if self.dollars > 0.0 {
@@ -996,15 +1013,19 @@ mod linux {
                 json!({"comparison": comparison, "model": model, "task": task, "variant": variant, "build": build,
                     "right": right, "seconds": seconds, "inputTokens": 1000 * seconds, "dollars": 0.01})
             };
-            let mut slow = row(2, "m", "c1", "new", false, 240);
-            slow["inputTokens"] = Value::Null;
+            let cut = |mut row: Value| {
+                row["inputTokens"] = Value::Null;
+                row
+            };
             let rows = [
                 row(1, "m", "c1", "", true, 30),
                 row(1, "m", "c1", "new", true, 10),
                 row(2, "m", "c1", "", false, 40),
-                slow,
+                cut(row(2, "m", "c1", "new", false, 240)),
                 row(3, "m", "c2", "", true, 5),
                 row(3, "m", "c2", "new", true, 6),
+                row(6, "m", "c3", "", true, 5),
+                cut(row(6, "m", "c3", "new", false, 240)),
                 // None of these has both.
                 row(4, "m", "c1", "", true, 1),
                 row(4, "m", "c1", "old", true, 1),
@@ -1014,7 +1035,8 @@ mod linux {
             let expected = "| task | search | scia |\n|---|---|---|\n\
                 | c1 | 1 of 2, 35 s, 30k, $0.02 | 1 of 2, 125 s, 10k, $0.02 |\n\
                 | c2 | 1 of 1, 5 s, 5k, $0.01 | 1 of 1, 6 s, 6k, $0.01 |\n\
-                | all | 2 of 3, 40 s, 35k, $0.03 | 2 of 3, 131 s, 16k, $0.03 |\n";
+                | c3 | 1 of 1, 5 s, –, $0.01 | 0 of 1, 240 s, –, $0.01 |\n\
+                | all | 3 of 4, 45 s, 35k, $0.04 | 2 of 4, 371 s, 16k, $0.04 |\n";
             assert_eq!(table(&rows, &given), expected);
         }
 
