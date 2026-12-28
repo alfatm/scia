@@ -559,7 +559,30 @@ does, each tool by itself. Qwen 4, five runs of each.
 - **The wrong answers are those of before.** All seven in `c2` miss `Info`, whose type is in another crate. Three of the four of the REPL
   did not call scia, nor did two of the three of the tools. In `c4` one agent lost a method when it typed the list of names again.
 - 15 runs of the REPL with earlier builds are not in the table: 14 were right. With them it is 29 of 35.
-- A larger model, and Claude Code, were not measured.
+- Haiku in Claude Code came out the other way: [below](#before-the-next-release-nothing-worse-and-what-it-brings).
+
+### Before the next release: nothing worse, and what it brings
+
+`just bench-agents` on its four tasks in helix: `c1`, one list without another, `c2`, uses of the `new` of 13 types, `c3`, what only
+tests use, and `r1`, a rename. Sums of the medians of the tasks.
+
+| Agent | Compared | Runs of each | Right | Seconds | Input tokens |
+|---|---|---|---|---|---|
+| Qwen 4 | 1.4.0, `0f42c61` | 12 | 11, 11 | 109, 106 | 1,380,000, 1,046,000 |
+| Qwen 4 | `0f42c61`, with the fix below | 9 | 8, 9 | 112, 130 | 1,400,000, 1,303,000 |
+| Qwen 4 | text search, scia | 12 | 11, 12 | 124, 115 | 1,702,000, 1,076,000 |
+| Haiku 5.5 | tools, REPL | 20 | 15, 19 | 107, 156 | 553,000, 583,000 |
+
+- **No loss since 1.4.0 is seen.** So few runs would show a plain one, not one of a few percent.
+- **scia against text search: a third fewer tokens, as many right answers.** One run between them is chance. In one of the three runs
+  of `c2` with scia the agent did not call it.
+- **On Haiku the REPL is not worse than the tools.** All of the difference is in `c2`: 0 of 5 against 4 of 5. The other three tasks are
+  15 of 15 on both sides. It takes half as much time again, most of it in `c3`, and costs the same: $0.15 against $0.14.
+- **Every wrong answer of the tools misses the uses of `Info/new`.** In three runs the agent looked for the types by text, took `Info` for a
+  type without a `new`, because it is defined in another crate, and never asked. With the REPL all five asked for the
+  `implementations`, which name that file.
+- **In the other two scia was wrong.** To the first question after the start of the server it said `symbol_not_found` for types that are
+  there: the build script of helix replaced a file while scia read the sources. That is fixed. Without these two runs the tools have 15 of 18.
 
 ### What `scia gain` counts, against what the runs saved
 
@@ -588,7 +611,7 @@ such as the 44% of the README, would be wrong in both.
 | whether the reminder brings agents in Claude Code to scia | needs paid runs, or some days of ordinary work with it |
 | Opus without scia beside Opus with MCP | needs paid runs; the table of 2026-12-25 is of scia as a command |
 | other tools on the same tasks | needs paid runs |
-| questions in several steps in Claude Code, which joins calls only in a shell, and the REPL there | needs paid runs |
+| the REPL with a larger model | needs paid runs |
 | times on an idle machine | the machine has not been idle |
 | memory of the TypeScript and Svelte servers | the benchmark is for Rust only |
 
@@ -596,6 +619,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-28 | 1.4.0, `0f42c61`, `8ed700f` and `36b6ce5`: before the next release | four tasks in helix, without scia, through MCP and in the REPL, Qwen 4 35B in OpenCode, free, and Haiku 5.5, $0.29 | 66 and 40 | not taken | [agents](benchmarks/2026-12-28-agents.json) |
 | 2026-12-28 | `dfeb2f0` and `b7ffe1b`: the REPL against the tools | four questions in helix through MCP, Qwen 4 35B in OpenCode, free | 40 | 2 to 202 | [repl](benchmarks/2026-12-28-repl.json) |
 | 2026-12-28 | `738787f` and `fff528e`: shorter answers about several symbols | three of these questions, the same setting | 15 | 36 to 339 | [chained](benchmarks/2026-12-28-chained.json), `less` |
 | 2026-12-28 | `40fb709`: names from the answer before, and `jq` | four questions in helix through MCP, Qwen 4 35B in OpenCode, free | 40 | 2 to 121 | [chained](benchmarks/2026-12-28-chained.json) |
