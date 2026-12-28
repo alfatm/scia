@@ -9,9 +9,10 @@ use lspctl::{DocumentEvidence, Evidence, QueryResult, ServerStatus, SourcePositi
 use serde_json::{Value, json};
 
 use crate::cli::GlobalOptions;
+use crate::definitions::code_of;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
-use crate::projects::{self, Routes};
-use crate::symbols::{Symbol, SymbolError, from_document_symbols};
+use crate::projects::{self, COMPONENTS, Routes, has_extension};
+use crate::symbols::{Symbol, SymbolError, end_with_their_bracket, from_document_symbols};
 use crate::text::{Snapshot, SnapshotError};
 
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -478,8 +479,12 @@ impl Session {
         };
         let uri = document.uri.clone();
         let encoding = evidence.position_encoding;
-        let symbols = from_document_symbols(&answer.result, &uri, &snapshot, encoding)
+        let mut symbols = from_document_symbols(&answer.result, &uri, &snapshot, encoding)
             .map_err(|error| malformed(&error))?;
+        if has_extension(file, &COMPONENTS) {
+            let code = code_of(file, snapshot.text()).unwrap_or_default();
+            end_with_their_bracket(&code, &mut symbols);
+        }
         Ok(Some(SourceFile {
             file: file.to_owned(),
             uri,

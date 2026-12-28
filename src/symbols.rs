@@ -599,6 +599,19 @@ fn parts(name: &str) -> Vec<&str> {
     }
 }
 
+/// The Svelte server ends an interface in the script of an instance before its last bracket, and an edit in its place
+/// would leave that behind. `code` is the text without comments and strings.
+pub fn end_with_their_bracket(code: &str, symbols: &mut [Symbol]) {
+    for symbol in symbols {
+        let (part, rest) = (&code[symbol.range.clone()], &code[symbol.range.end..]);
+        let open = part.matches('{').count() == part.matches('}').count() + 1;
+        let blanks = rest.len() - rest.trim_start().len();
+        if open && rest[blanks..].starts_with('}') {
+            symbol.range.end += blanks + 1;
+        }
+    }
+}
+
 /// What a selector calls the symbol of this name.
 pub fn last_part(name: &str) -> &str {
     if name.contains(['.', ':']) {
