@@ -1,0 +1,81 @@
+{
+  "repository": {
+    "url": "https://github.com/helix-editor/helix",
+    "commit": "ffcec2edeb996a0169ca50e5d3e707cf1a1fb4b4"
+  },
+  "tasks": {
+    "c1": {
+      "prompt": "In this editor a change of a document is made with `Document::apply` and closed for undo with `Document::append_changes_to_history`, both defined in helix-view/src/document.rs. Which functions call `Document::apply` themselves and do not call `Document::append_changes_to_history` themselves? Only code in the `src` directories of the crates counts, and no test function. A call in a closure belongs to the named function around it. Methods with these names on another type do not count. Read only: change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, with the file and the bare name of each function, without its module or type:\n```json\n{\"functions\": [\"crate/src/file.rs name_of_function\"]}\n```\n",
+      "expected": {
+        "functions": [
+          "helix-term/src/commands.rs add_newline_impl",
+          "helix-term/src/commands.rs align_selections",
+          "helix-term/src/commands.rs append_mode",
+          "helix-term/src/commands.rs delete_by_selection_insert_mode",
+          "helix-term/src/commands.rs delete_char_backward",
+          "helix-term/src/commands.rs delete_selection_impl",
+          "helix-term/src/commands.rs goto_next_tabstop_impl",
+          "helix-term/src/commands.rs increment_impl",
+          "helix-term/src/commands.rs indent",
+          "helix-term/src/commands.rs insert_char",
+          "helix-term/src/commands.rs insert_newline",
+          "helix-term/src/commands.rs insert_tab_impl",
+          "helix-term/src/commands.rs insert_with_indent",
+          "helix-term/src/commands.rs join_selections_impl",
+          "helix-term/src/commands.rs open",
+          "helix-term/src/commands.rs reorder_selection_contents",
+          "helix-term/src/commands.rs replace",
+          "helix-term/src/commands.rs surround_add",
+          "helix-term/src/commands.rs surround_delete",
+          "helix-term/src/commands.rs surround_replace",
+          "helix-term/src/commands.rs switch_case_impl",
+          "helix-term/src/commands.rs toggle_comments_impl",
+          "helix-term/src/commands.rs unindent",
+          "helix-term/src/commands/typed.rs insert_final_newline",
+          "helix-term/src/commands/typed.rs trim_final_newlines",
+          "helix-term/src/commands/typed.rs trim_trailing_whitespace",
+          "helix-term/src/ui/editor.rs clear_completion",
+          "helix-term/src/ui/editor.rs command_mode",
+          "helix-view/src/editor.rs try_restore_indent"
+        ]
+      }
+    },
+    "c2": {
+      "prompt": "Which types implement the trait `Component` of helix-term/src/compositor.rs with an `impl Component for` of their own, and how often is each one made with its own `new`? Count for each type the uses of the function `new` that the type itself defines, in the `src` directories of the crates; `new` of another type does not count. A type that defines no `new` gets 0. Read only: change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, with each type, without its generic parameters, and its number:\n```json\n{\"types\": [\"TypeName 3\"]}\n```\n",
+      "expected": {
+        "types": [
+          "Completion 1",
+          "EditorView 1",
+          "Hover 1",
+          "Info 7",
+          "Markdown 10",
+          "Menu 3",
+          "Overlay 0",
+          "Picker 17",
+          "Popup 11",
+          "Prompt 9",
+          "Select 2",
+          "SignatureHelp 1",
+          "Text 2"
+        ]
+      }
+    },
+    "c3": {
+      "prompt": "I want to remove what nobody needs from helix-core/src/line_ending.rs and helix-core/src/match_brackets.rs. Of the functions and methods that these two files declare `pub`: which are used only by tests (`#[cfg(test)]` modules), and which are used nowhere at all? The code of the whole workspace counts, also that of the same file. Another function of the same name on another type or in another module is not a use. Read only: change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, with the bare names:\n```json\n{\"only_tests\": [\"name\"], \"nowhere\": [\"name\"]}\n```\n",
+      "expected": {
+        "only_tests": [
+          "from_rope_slice"
+        ],
+        "nowhere": [
+          "is_close_pair",
+          "is_open_pair",
+          "rope_end_without_line_ending"
+        ]
+      }
+    },
+    "r1": {
+      "prompt": "Rename the method `push` of the type `Compositor`, defined in the `impl Compositor` of helix-term/src/compositor.rs, to `add_layer`, and all its uses in the workspace, unit tests too. The methods called `push` of other types and their calls stay as they are, and so do texts and comments. Finish with `cargo check --workspace --tests`, which must pass.\n",
+      "patch": "agents/r1.patch"
+    }
+  }
+}

@@ -1,0 +1,199 @@
+diff --git a/helix-term/src/application.rs b/helix-term/src/application.rs
+index e57c7fd..74e6d4f 100644
+--- a/helix-term/src/application.rs
++++ b/helix-term/src/application.rs
+@@ -137,7 +137,7 @@ pub fn new(
+             &config.keys
+         }));
+         let editor_view = Box::new(ui::EditorView::new(Keymaps::new(keys)));
+-        compositor.push(editor_view);
++        compositor.add_layer(editor_view);
+ 
+         let jobs = Jobs::new();
+ 
+@@ -152,7 +152,7 @@ pub fn new(
+             // If the first file is a directory, skip it and open a picker
+             if let Some((first, _)) = files_it.next_if(|(p, _)| p.is_dir()) {
+                 let picker = ui::file_picker(&editor, first);
+-                compositor.push(Box::new(overlaid(picker)));
++                compositor.add_layer(Box::new(overlaid(picker)));
+             }
+ 
+             // If there are any more files specified, open them
+diff --git a/helix-term/src/commands.rs b/helix-term/src/commands.rs
+index 082b037..9626d35 100644
+--- a/helix-term/src/commands.rs
++++ b/helix-term/src/commands.rs
+@@ -116,7 +116,7 @@ impl Context<'_> {
+     pub fn push_layer(&mut self, component: Box<dyn Component>) {
+         self.callback
+             .push(Box::new(|compositor: &mut Compositor, _| {
+-                compositor.push(component)
++                compositor.add_layer(component)
+             }));
+     }
+ 
+@@ -1567,7 +1567,7 @@ fn open_url_in_callback(
+     let path = &rel_path.join(url.path());
+     if path.is_dir() {
+         let picker = ui::file_picker(editor, path.into());
+-        compositor.push(Box::new(overlaid(picker)));
++        compositor.add_layer(Box::new(overlaid(picker)));
+     } else if let Err(e) = editor.open(path, action) {
+         editor.set_error(format!("Open file failed: {:?}", e));
+     }
+@@ -3661,7 +3661,7 @@ pub fn command_palette(cx: &mut Context) {
+                     }
+                 }
+             });
+-            compositor.push(Box::new(overlaid(picker)));
++            compositor.add_layer(Box::new(overlaid(picker)));
+         },
+     ));
+ }
+@@ -3670,7 +3670,7 @@ fn last_picker(cx: &mut Context) {
+     // TODO: last picker does not seem to work well with buffer_picker
+     cx.callback.push(Box::new(|compositor, cx| {
+         if let Some(picker) = compositor.last_picker.take() {
+-            compositor.push(picker);
++            compositor.add_layer(picker);
+         } else {
+             cx.editor.set_error("no last picker")
+         }
+diff --git a/helix-term/src/commands/dap.rs b/helix-term/src/commands/dap.rs
+index 7a60c4c..f0c1c2e 100644
+--- a/helix-term/src/commands/dap.rs
++++ b/helix-term/src/commands/dap.rs
+@@ -72,7 +72,7 @@ fn thread_picker(
+                 ));
+                 Some((path.into(), pos))
+             });
+-            compositor.push(Box::new(picker));
++            compositor.add_layer(Box::new(picker));
+         },
+     );
+ }
+@@ -287,7 +287,7 @@ pub fn dap_launch(cx: &mut Context) {
+                     let call: Callback =
+                         Callback::EditorCompositor(Box::new(move |_editor, compositor| {
+                             let prompt = debug_parameter_prompt(completions, name, Vec::new());
+-                            compositor.push(Box::new(prompt));
++                            compositor.add_layer(Box::new(prompt));
+                         }));
+                     Ok(call)
+                 });
+@@ -381,7 +381,7 @@ fn debug_parameter_prompt(
+                     let call: Callback =
+                         Callback::EditorCompositor(Box::new(move |_editor, compositor| {
+                             let prompt = debug_parameter_prompt(completions, config_name, params);
+-                            compositor.push(Box::new(prompt));
++                            compositor.add_layer(Box::new(prompt));
+                         }));
+                     Ok(call)
+                 });
+@@ -685,7 +685,7 @@ pub fn dap_edit_condition(cx: &mut Context) {
+                 if let Some(condition) = breakpoint.condition {
+                     prompt.insert_str(&condition, editor)
+                 }
+-                compositor.push(Box::new(prompt));
++                compositor.add_layer(Box::new(prompt));
+             }));
+             Ok(call)
+         });
+@@ -725,7 +725,7 @@ pub fn dap_edit_log(cx: &mut Context) {
+                 if let Some(log_message) = breakpoint.log_message {
+                     prompt.insert_str(&log_message, editor);
+                 }
+-                compositor.push(Box::new(prompt));
++                compositor.add_layer(Box::new(prompt));
+             }));
+             Ok(call)
+         });
+diff --git a/helix-term/src/commands/lsp.rs b/helix-term/src/commands/lsp.rs
+index e3e79f2..a6be314 100644
+--- a/helix-term/src/commands/lsp.rs
++++ b/helix-term/src/commands/lsp.rs
+@@ -442,7 +442,7 @@ fn nested_to_flat(
+             .with_preview(move |_editor, item| location_to_file_location(&item.location))
+             .truncate_start(false);
+ 
+-            compositor.push(Box::new(overlaid(picker)))
++            compositor.add_layer(Box::new(overlaid(picker)))
+         };
+ 
+         Ok(Callback::EditorCompositor(Box::new(call)))
+@@ -938,7 +938,7 @@ fn goto_impl(editor: &mut Editor, compositor: &mut Compositor, locations: Vec<Lo
+                 jump_to_location(cx.editor, location, action)
+             })
+             .with_preview(|_editor, location| location_to_file_location(location));
+-            compositor.push(Box::new(overlaid(picker)));
++            compositor.add_layer(Box::new(overlaid(picker)));
+         }
+     }
+ }
+@@ -1279,7 +1279,7 @@ fn create_rename_prompt(
+ 
+                 let prompt = create_rename_prompt(editor, prefill, history_register, Some(ls_id));
+ 
+-                compositor.push(prompt);
++                compositor.add_layer(prompt);
+             },
+         );
+     } else {
+diff --git a/helix-term/src/commands/typed.rs b/helix-term/src/commands/typed.rs
+index 4ba0525..5215d56 100644
+--- a/helix-term/src/commands/typed.rs
++++ b/helix-term/src/commands/typed.rs
+@@ -157,7 +157,7 @@ fn open_impl(cx: &mut compositor::Context, args: Args, action: Action) -> anyhow
+                     move |editor: &mut Editor, compositor: &mut Compositor| {
+                         let picker =
+                             ui::file_picker(editor, path.into_owned()).with_default_action(action);
+-                        compositor.push(Box::new(overlaid(picker)));
++                        compositor.add_layer(Box::new(overlaid(picker)));
+                     },
+                 ));
+                 Ok(call)
+@@ -1732,7 +1732,7 @@ fn lsp_workspace_command(
+                             cx.editor.execute_lsp_command(command.clone(), *ls_id);
+                         },
+                     );
+-                    compositor.push(Box::new(overlaid(picker)))
++                    compositor.add_layer(Box::new(overlaid(picker)))
+                 },
+             ));
+             Ok(call)
+diff --git a/helix-term/src/compositor.rs b/helix-term/src/compositor.rs
+index bd7c98b..e6100d8 100644
+--- a/helix-term/src/compositor.rs
++++ b/helix-term/src/compositor.rs
+@@ -102,7 +102,7 @@ pub fn resize(&mut self, area: Rect) {
+     }
+ 
+     /// Add a layer to be rendered in front of all existing layers.
+-    pub fn push(&mut self, mut layer: Box<dyn Component>) {
++    pub fn add_layer(&mut self, mut layer: Box<dyn Component>) {
+         // immediately clear last_picker field to avoid excessive memory
+         // consumption for picker with many items
+         if layer.id() == Some(picker::ID) {
+@@ -120,7 +120,7 @@ pub fn replace_or_push<T: Component>(&mut self, id: &'static str, layer: T) {
+         if let Some(component) = self.find_id(id) {
+             *component = layer;
+         } else {
+-            self.push(Box::new(layer))
++            self.add_layer(Box::new(layer))
+         }
+     }
+ 
+diff --git a/helix-term/src/ui/mod.rs b/helix-term/src/ui/mod.rs
+index dc7cd1d..96d1810 100644
+--- a/helix-term/src/ui/mod.rs
++++ b/helix-term/src/ui/mod.rs
+@@ -350,7 +350,7 @@ pub fn file_explorer(root: PathBuf, editor: &Editor) -> Result<FileExplorer, std
+                     let call: Callback =
+                         Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                             if let Ok(picker) = file_explorer(new_root, editor) {
+-                                compositor.push(Box::new(overlay::overlaid(picker)));
++                                compositor.add_layer(Box::new(overlay::overlaid(picker)));
+                             }
+                         }));
+                     Ok(call)
