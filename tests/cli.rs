@@ -5878,33 +5878,59 @@ fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
     assert_eq!(fixture.digests(), before);
     let made = repl.answer(session, "print('ID', p.previewId)");
     let id = made.rsplit(' ').next().unwrap().to_owned();
-    let shown = format!("p = s.preview_show('{id}')");
     for (session, code) in [
-        // Another session has not shown it, and here only a part was.
         ("b", format!("s.apply('{id}')")),
-        ("c", format!("{shown}\nprint(str(p)[:40])\nprint(p.files)")),
-        ("c", format!("s.apply('{id}')")),
+        // It would not tell which lines the rename leaves.
+        ("b", format!("print(s.preview_show('{id}'))\ns.info()")),
+        ("b", format!("s.apply('{id}')")),
         (
-            "d",
-            format!("s.preview_show('{id}', max_output_bytes=1024)"),
+            "c",
+            "q = s.rename('OrderService/create', 'begin')\nprint(str(q)[:40])\nprint(q.files)"
+                .to_owned(),
         ),
+        ("c", "s.apply(q)".to_owned()),
     ] {
         let (text, failed) = repl.call(json!({"code": code, "session": session}));
         assert_eq!(failed, code.starts_with("s.apply"), "{code}: {text}");
         assert!(!failed || text.contains("preview_not_shown"), "{text}");
     }
+    // However it is printed.
+    for code in [
+        "import textwrap\nprint(textwrap.indent(str(s.preview_show(q.previewId)), '  '))",
+        "r = s.rename('OrderService/create', 'start')\n['made', r]",
+    ] {
+        let text = repl.answer("c", code);
+        assert!(
+            text.contains("orders.") && !text.contains("not shown whole"),
+            "{code}: {text}"
+        );
+    }
     assert_eq!(fixture.digests(), before);
 
     // The time is over while the files are written: the agent has to hear of it.
-    let late = "import signal\nsignal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})\n\
-                signal.raise_signal(signal.SIGALRM)\ns.apply(p)";
+    let late = "import os, signal, threading, time\nos.chdir(ROOT)\nover = False\ndef end():\n\
+                \u{20}   while not over:\n        time.sleep(0.01)\n\
+                \u{20}       if 'orders.open()' in open('tests/service.rs').read():\n\
+                \u{20}           os.kill(os.getpid(), signal.SIGALRM)\n\
+                threading.Thread(target=end).start()\n\
+                try:\n    s.apply(p, diagnostics=True)\n    time.sleep(5)\nfinally:\n    over = True"
+        .replace("ROOT", &format!("{:?}", fixture.workspace()));
     let (text, failed) = repl.call(json!({"code": late, "session": session}));
     assert!(
-        failed && text.contains("error timeout") && text.contains("files are written: receipt"),
+        failed && text.contains("error timeout") && text.contains("outcome applied, receipt"),
         "{text}"
     );
     assert!(!text.contains("not shown whole"), "{text}");
     assert!(fixture.text("tests/service.rs").contains("orders.open()"));
+    // Also when the code hides that it has failed.
+    let text = repl.answer(
+        "c",
+        "try:\n    s.apply(q)\nexcept Exception:\n    pass\n'all applied'",
+    );
+    assert!(
+        text.starts_with("! s.apply(") && text.contains(" failed: "),
+        "{text}"
+    );
     for code in ["len(uses)", "uses", "repr(uses)", "uses.keys()"] {
         let text = repl.answer(session, code);
         assert!(
@@ -5953,6 +5979,17 @@ fn code_in_the_repl_that_does_not_end_is_stopped_and_keeps_its_variables() {
     let text = repl.answer(session, forked);
     assert!(text.ends_with("(True, True)"), "{text}");
 
+    // The time limit holds and nothing is lost whatever stands for the output, and whatever thread there is besides.
+    let beside = "import contextlib, io, threading, time\n\
+                  threading.Thread(target=time.sleep, args=(3,), daemon=True).start()\n\
+                  with contextlib.redirect_stderr(io.StringIO()):\n    s.outline('src/service.rs')\n    while True:\n        pass";
+    let (text, _) = repl.call(json!({"code": beside, "session": session, "timeout": "1s"}));
+    assert!(text.contains("error timeout"), "{text}");
+    let wrapped = "import io, sys\nsys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')\nprint('x')";
+    assert_eq!(repl.answer(session, wrapped), "x");
+    let none = repl.answer(session, "s.find('zzzq')");
+    assert!(none.contains("items: 0"), "{none}");
+
     // What the code does to its output, or cannot be sent, does not end the session.
     for (code, expected, fails) in [
         (
@@ -5960,6 +5997,8 @@ fn code_in_the_repl_that_does_not_end_is_stopped_and_keeps_its_variables() {
             "nothing was printed",
             false,
         ),
+        ("import sys\nsys.stdout.detach()\n1", "1", false),
+        ("import os\nprint('y')\nos.close(1)", "y", false),
         ("print('\\ud800')\n'x\\ud800'", "x?", false),
         ("raise ValueError('\\ud800')", "ValueError: ?", true),
         ("s.refs('\\ud800')", "SciaError", true),

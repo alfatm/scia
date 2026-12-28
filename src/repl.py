@@ -1,6 +1,7 @@
 # Runs the code of the tool `repl`. `scia mcp --repl` starts one of these for each session, sends it one JSON a line, and
 # answers what the code asks of scia in between.
 import ast
+import collections
 import faulthandler
 import fcntl
 import json
@@ -139,7 +140,7 @@ class Node:
 
     def __str__(self):
         self._source.check()
-        return in_full(self._fields)
+        return in_full(self._fields) or "the server has nothing to say"
 
 
 def resolved(schema):
@@ -205,7 +206,7 @@ def in_full(fields, indent=""):
     for name, value in sorted(fields.items(), key=lambda field: isinstance(field[1], (dict, list))):
         # What a page lacks and the warnings stand above the answer, these in short. Of an edit they have to be read.
         above = ("meta", "page", "unresolved", "foreign", "warnings")[: 4 if "previewId" in fields else 5]
-        if name == "locator" or name in above or value is None or value == []:
+        if name == "locator" or name in above or value is None or (value == [] and name not in LISTS):
             continue
         if name == "elsewhere":
             if value["total"]:
@@ -230,7 +231,9 @@ def shown(value):
     if isinstance(value, (str, Node)):
         return str(value)
     if isinstance(value, (list, tuple)) and value and all(isinstance(item, (str, Node)) for item in value):
-        return "\n".join(item if isinstance(item, str) else repr(item) for item in value)
+        # Of an edit all has to be seen.
+        in_short = [isinstance(item, Node) and "previewId" not in item for item in value]
+        return "\n".join(repr(item) if short else str(item) for item, short in zip(value, in_short))
     return pprint.pformat(value, width=150, compact=True, sort_dicts=False)
 
 
@@ -248,7 +251,9 @@ def lacks(result, meta):
     found = []
     page = result.get("page") or {}
     if page.get("next"):
-        found.append(f"NOT COMPLETE: only {range_of(page)}; pass `all=True`, or `offset={page['next']!r}`")
+        bytes_only = "output_budget" in (meta.get("truncationReason") or "")
+        more = "a larger `max_output_bytes`" if bytes_only else "`all=True`"
+        found.append(f"NOT COMPLETE: only {range_of(page)}; pass {more}, or `offset={page['next']!r}`")
     for name, command in PARTS.items():
         part = result.get(name)
         if not isinstance(part, dict) or "status" not in part:
@@ -260,6 +265,9 @@ def lacks(result, meta):
             found.append(f"NOT COMPLETE: its `.{name}` is {part['status']}: {part.get('reason')}")
     if meta.get("truncated") and not found:
         found.append(f"NOT COMPLETE: cut by {meta.get('truncationReason')}")
+    short = [item["path"] for item in result.get("items") or [] if item.get("callLinesTruncated")]
+    if short:
+        found.append(f"NOT COMPLETE: `.callLines` of {', '.join(short)[:NOTE]} has fewer lines than `.calls` counts")
     # Of `changes`.
     skipped = result.get("skipped")
     if isinstance(skipped, dict):
@@ -397,7 +405,8 @@ def shown_before(given):
     """The ID as the preview had it, when the agent has seen what it changes."""
     preview = state.previews.get(own_id(given))
     if preview is None:
-        why = f"this session has not shown {given}: print `s.preview_show({given!r})` whole, and apply it in a later call"
+        # `preview_show` does not know which lines a rename leaves.
+        why = f"{given} is not of this session: make the edit here again, print it whole, and apply it in a later call"
         raise SciaError("preview_not_shown", why)
     if not preview.approved:
         raise SciaError("preview_not_shown", f"print the preview {given} whole, and apply it in a later call")
@@ -405,8 +414,8 @@ def shown_before(given):
 
 
 class Preview:
-    def __init__(self, given):
-        self.id = given
+    def __init__(self, given, warnings):
+        self.id, self.warnings = given, warnings
         # Each form that shows all of it.
         self.texts = []
         self.approved = self.told = False
@@ -421,7 +430,7 @@ def ask(name, command, arguments):
         if time.monotonic() >= state.deadline:
             raise OutOfTime
         # An answer that nobody waits for would be taken for that of the next question.
-        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+        state.asking = threading.current_thread() is threading.main_thread()
         faulthandler.cancel_dump_traceback_later()
         try:
             left = max(1, int(state.deadline - time.monotonic()))
@@ -431,8 +440,8 @@ def ask(name, command, arguments):
                 # Here, because the time may be over now, and the code does not get to see it.
                 state.applied.append(f"{label} {outcome(answer)}")
         finally:
+            state.asking = False
             guard()
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
     if "refusal" in answer:
         raise SciaError("not_run", answer["refusal"])
     envelope = answer["answer"]
@@ -448,10 +457,20 @@ def ask(name, command, arguments):
     files_in(result, source.files)
     result = with_places(result, meta)
     if "previewId" in result and "receiptId" not in result:
-        preview = state.previews.setdefault(own_id(result["previewId"]), Preview(result["previewId"]))
-        if "diff" in result and not result.get("diffTruncated"):
-            preview.texts.append(in_full(result))
+        own = own_id(result["previewId"])
+        if name != "preview_show":
+            state.previews.setdefault(own, Preview(result["previewId"], result["warnings"]))
+        preview = state.previews.get(own)
+        if preview:
+            result["warnings"] = preview.warnings
+        if preview and "diff" in result and not result.get("diffTruncated"):
+            preview.texts.append(lines_of(in_full(result)))
     return Node(result, state.schemas.get(command, {}), source)
+
+
+def lines_of(text):
+    """How often each stands there, so that a preview may be printed with an indent or among other text."""
+    return collections.Counter(line.strip() for line in text.split("\n"))
 
 
 def outcome(answer):
@@ -459,7 +478,7 @@ def outcome(answer):
         return "was not run"
     envelope = answer["answer"]
     if envelope["ok"]:
-        return f"was carried out, and files are written: receipt {envelope['result']['receiptId']}"
+        return f"outcome {envelope['result']['outcome']}, receipt {envelope['result']['receiptId']}"
     return f"failed: {envelope['error']['code']}"
 
 
@@ -532,8 +551,8 @@ class State:
         self.tools = {about["name"]: Tool(about) for about in hello["tools"]}
         self.call = 0
         self.deadline = 0.0
-        # Whether the code runs, and may be stopped.
-        self.running = False
+        # Whether the code runs, and may be stopped, and whether it waits for an answer, which it has to read first.
+        self.running = self.asking = False
         # Why nothing can be asked now.
         self.closed = "nothing has been called yet"
         self.notes = []
@@ -562,11 +581,13 @@ def receive():
 
 def guard():
     """Ends the process when the code cannot be stopped, however often it asks."""
-    faulthandler.dump_traceback_later(max(0.1, state.deadline + GRACE - time.monotonic()), exit=True)
+    left = max(0.1, state.deadline + GRACE - time.monotonic())
+    # The code may have replaced `sys.stderr`.
+    faulthandler.dump_traceback_later(left, exit=True, file=printed_to)
 
 
 def out_of_time(_signal, _frame):
-    if state.running:
+    if state.running and not state.asking:
         raise OutOfTime
 
 
@@ -594,8 +615,7 @@ def execute(code):
 
 def failure(error, seconds):
     if isinstance(error, OutOfTime):
-        text = f"error timeout: stopped after {seconds} s; what was set before is kept. Ask for less, or pass `timeout`"
-        return "\n".join([text, *state.applied])
+        return f"error timeout: stopped after {seconds} s; what was set before is kept. Ask for less, or pass `timeout`"
     # Without the frames of this file.
     frames = [frame for frame in traceback.extract_tb(error.__traceback__) if frame.filename != "<string>"]
     text = "".join(traceback.format_list(frames) + traceback.format_exception_only(type(error), error)).rstrip()
@@ -603,7 +623,7 @@ def failure(error, seconds):
         text += "\nThe answer is the value of the last line: leave out `return`"
     if isinstance(error, NameError) and state.call == 1:
         text += "\nThis `session` is new, or has ended since: it has no variables of earlier calls"
-    return "\n".join(["error in your code; what was set before is kept", text, *state.applied])
+    return "error in your code; what was set before is kept\n" + text
 
 
 def cut(text, limit):
@@ -623,6 +643,15 @@ def fresh_output():
     return sys.stdout
 
 
+def flush(*streams):
+    for stream in streams:
+        try:
+            stream.flush()
+        except (AttributeError, OSError, ValueError):
+            # Closed, or no stream at all.
+            pass
+
+
 def answer(request):
     stream = fresh_output()
     seconds, limit = request["seconds"], request["bytes"]
@@ -632,6 +661,8 @@ def answer(request):
     state.closed = ""
     failed, value = "", ""
     guard()
+    signal.signal(signal.SIGALRM, out_of_time)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
     try:
         state.running = True
         # Again each second, for code that goes on after any exception.
@@ -644,8 +675,7 @@ def answer(request):
         state.running = False
         failed = failure(error, seconds)
     signal.setitimer(signal.ITIMER_REAL, 0)
-    if not stream.closed:
-        stream.flush()
+    flush(sys.stdout, sys.stderr, stream)
     if os.getpid() != process:
         os._exit(1 if failed else 0)
     # A thread that runs on asks no more, and what it has asked is answered first.
@@ -669,13 +699,15 @@ def answer(request):
         notes.insert(0, f"NOT COMPLETE: the output has {whole} bytes, and these are the first {left}: print less")
     if error != failed:
         notes.insert(0, f"NOT COMPLETE: the error has {size_of(failed)} bytes, and these are the first {limit}")
+    there = lines_of(text)
     for preview in state.previews.values():
-        preview.approved = preview.approved or any(form in text for form in preview.texts)
+        preview.approved = preview.approved or any(form <= there for form in preview.texts)
         if not preview.approved and not preview.told:
             preview.told = True
             what = "it" if preview.texts else f"`s.preview_show({preview.id!r})`"
             notes.append(f"preview {preview.id} was made and not shown whole: print {what} before you apply it")
-    lines = [f"! {line}" for line in notes]
+    # Whatever the code has made of it.
+    lines = [f"! {line}" for line in [*state.applied, *notes]]
     text = "\n".join([*lines, *filter(None, (text, error))])
     return {"text": text or "nothing was printed, and the last line has no value", "failed": bool(failed)}
 
@@ -701,7 +733,6 @@ own, module = sys.modules["__main__"], types.ModuleType("__main__")
 sys.modules["__main__"] = module
 space = module.__dict__
 space.update(s=s, SciaError=SciaError, __builtins__=__builtins__)
-signal.signal(signal.SIGALRM, out_of_time)
 os.register_at_fork(after_in_child=in_child)
 try:
     for line in incoming:
