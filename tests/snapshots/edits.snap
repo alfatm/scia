@@ -43,18 +43,17 @@ $ scia rename Stock/add put
 !   src/stock.rs:14  /// stock.add("чай", 2);
 !   downloaded/copy.rs:2  stock.add("a", 1);
 !   downloaded/copy.rs:3  stock.add("b", 2);
-! warning rename_scope: the server renames only the uses it knows: not what stands in doc links and strings, in a file or target added since it started, or on lines it does not know, as behind an inactive cfg; after the apply build the project, and look once with `rg -w add` for the rest
+! warning rename_scope: the server renames only the uses it knows: not a file or target added since it started, or lines it does not know, as behind an inactive cfg; after the apply build the project
+! warning old_name_in_text: add stands on 3 lines in comments, strings and files that the server does not read, and the rename leaves them as they are; after the apply change by hand those that mean impl Stock/add, and no others:
+!   tests/shop.rs:12  assert!(!basket.is_free(), "Stock::add was not called");
+!   src/lib.rs:1  //! A shop whose stock and whose basket both have a method `add`.
+!   src/stock.rs:20  /// Takes as many as there are; `add` puts them back.
 expiresAt  TIME
 previewId  ID-unchecked
 src/lib.rs  2
 src/stock.rs  1
 tests/shop.rs  1
 only the changed lines; `scia preview show` has those around them
---- tests/shop.rs
-+++ tests/shop.rs
-@@ -9 +9 @@
--    stock.add("чай", 2);
-+    stock.put("чай", 2);
 --- src/lib.rs
 +++ src/lib.rs
 @@ -15 +15 @@
@@ -68,6 +67,11 @@ only the changed lines; `scia preview show` has those around them
 @@ -16 +16 @@
 -    pub fn add(&mut self, name: &str, count: u32) {
 +    pub fn put(&mut self, name: &str, count: u32) {
+--- tests/shop.rs
++++ tests/shop.rs
+@@ -9 +9 @@
+-    stock.add("чай", 2);
++    stock.put("чай", 2);
 look at each line that the rename listed under still_mentioned, then write it with: scia apply ID-unchecked --mentions-checked
 
 $ scia apply ID-unchecked
@@ -157,7 +161,7 @@ nothing left: impl Stock/forgotten
 $ scia rename Orders/place order
 ! warning still_mentioned: place stands on 1 lines that the server does not know or leaves out, and the rename leaves them as they are; look at each, apply with --mentions-checked, and then change those that are uses by hand:
 !   packages/api/src/orders.ts:35  export const loose = (orders: any) => orders.place("loose");
-! warning rename_scope: the server renames only the uses it knows: not strings, comments, untyped code in components, or a file of no project; after the apply build the project, and look once with `rg -w place` for the rest
+! warning rename_scope: the server renames only the uses it knows: not untyped code in components, or a file of no project; after the apply build the project; no comment or string holds place, and no file that the server does not read, but for those that git ignores
 expiresAt  TIME
 previewId  ID-unchecked
 packages/api/src/orders.ts  1
@@ -194,7 +198,6 @@ only the changed lines; `scia preview show` has those around them
 look at each line that the rename listed under still_mentioned, then write it with: scia apply ID-unchecked --mentions-checked
 
 $ scia apply ID-unchecked --mentions-checked --diagnostics
-! partial
 filesystemState  changed
 outcome  applied
 previewId  ID
@@ -204,10 +207,8 @@ packages/api/src/orders.ts  sha256:236be1217b471c10170f3bcc96285e10c96558fbe9799
 packages/api/tests/orders.test.ts  sha256:8a1b8d028295e860711cab98dffced5f0d7ab19757c6e52f7af7b90ff6d93bea
 packages/web/src/Shop.svelte  sha256:a5b78454943f9864c36b0ebe0e05644767ce77c3a89b51015d33132fe4bb81f0
 packages/web/src/shop.ts  sha256:044e95f8804ba264f136daa7a91d21ee8edc7927c5e0244e002acaa18396060d
-diagnostics: partial (diagnostics_unknown)
-! unchecked  packages/api/src/orders.ts  diagnostics_unknown
-! unchecked  packages/api/tests/orders.test.ts  diagnostics_unknown
-! unchecked  packages/web/src/shop.ts  diagnostics_unknown
+diagnostics: ok
+no new diagnostics in the changed files
 
 $ scia replace label --stdin
 expiresAt  TIME
@@ -226,28 +227,51 @@ packages/api/src/orders.ts  1
  }
  
  export function unused(): number {
-write it with: scia apply ID
+write it with: scia apply ID --diagnostics
 
 $ scia apply ID --diagnostics
-! partial
 filesystemState  changed
 outcome  applied
 previewId  ID
 receiptId  ID
 sessionSynchronized  true
 packages/api/src/orders.ts  sha256:8e44459f0a2d0d405c879ead2a37aca3c1787efcb49baf5ab1434e348e64fe19
-diagnostics: unavailable (diagnostics_unknown)
-! unchecked  packages/api/src/orders.ts  diagnostics_unknown
+diagnostics: ok
+new  packages/api/src/orders.ts:26:37  hint  6133  'long' is declared but its value is never read.
+new  packages/web/src/shop.ts:5:22  error  2554  Expected 2 arguments, but got 1.
 
 $ scia delete unused
-error delete_refused: unused is not deleted: only Rust is supported; when you know better, use an ordinary edit
-(exit 5)
+! warning delete_scope: that nothing uses it is likely and not proven: it is exported, and what is outside of this workspace, or takes it by a name that is put together, is not known; `apply --diagnostics` tells what no longer compiles
+expiresAt  TIME
+previewId  ID
+packages/api/src/orders.ts  1
+--- packages/api/src/orders.ts
++++ packages/api/src/orders.ts
+@@ -27,9 +27,5 @@
+   return named.name;
+ }
+ 
+-export function unused(): number {
+-  return 1;
+-}
+-
+ // `any` hides the type from the server.
+ export const loose = (orders: any) => orders.place("loose");
+write it with: scia apply ID --diagnostics
+
+$ scia apply ID
+filesystemState  changed
+outcome  applied
+previewId  ID
+receiptId  ID
+sessionSynchronized  true
+packages/api/src/orders.ts  sha256:211e723e7f0e55bc67b5bb3c2ee700cde9958a1440a366aeed418445c1d30db8
 
 $ scia changes
-since 0bca3b8243b2, 7 changed files read: 5 definitions removed, moved or with another signature or type; 8 lines that may use them not changed: look at each; 7 changed only inside, not looked into
+since 0bca3b8243b2, 7 changed files read: 6 definitions removed, moved or with another signature or type; 8 lines that may use them not changed: look at each; 7 changed only inside, not looked into
 Orders/place removed  packages/api/src/orders.ts  lines left: 1
   was  place(name: string): number
-  packages/api/src/orders.ts:35  export const loose = (orders: any) => orders.place("loose");
+  packages/api/src/orders.ts:31  export const loose = (orders: any) => orders.place("loose");
 label changed  packages/api/src/orders.ts  lines left: 1; it has 1 use
   was  export function label(named: Named): string
   now  export function label(named: Named, long: boolean): string
@@ -263,11 +287,11 @@ impl Stock/len changed  src/stock.rs  lines left: 1; it has 1 use
   was  pub fn len(&self) -> usize
   now  pub fn len(&self, all: bool) -> usize
   src/price.rs:15  self.len() as u32
-nothing left: impl Stock/forgotten
+nothing left: unused, impl Stock/forgotten
 
 $ git diff
 diff --git a/packages/api/src/orders.ts b/packages/api/src/orders.ts
-index aa179bc..7ab1096 100644
+index aa179bc..c19f051 100644
 --- a/packages/api/src/orders.ts
 +++ b/packages/api/src/orders.ts
 @@ -3,7 +3,7 @@ export class Orders {
@@ -279,17 +303,21 @@ index aa179bc..7ab1096 100644
      this.names.push(name);
      return this.names.length;
    }
-@@ -23,8 +23,8 @@ export interface Named {
+@@ -23,12 +23,8 @@ export interface Named {
    name: string;
  }
  
 -export function label(named: Named): string {
 -  return `order of ${named.name}`;
+-}
+-
+-export function unused(): number {
+-  return 1;
 +export function label(named: Named, long: boolean): string {
 +  return named.name;
  }
  
- export function unused(): number {
+ // `any` hides the type from the server.
 diff --git a/packages/api/tests/orders.test.ts b/packages/api/tests/orders.test.ts
 index 62061df..e993438 100644
 --- a/packages/api/tests/orders.test.ts

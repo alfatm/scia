@@ -53,27 +53,27 @@ stock.add("чай", 2);
 ```
 
 $ scia refs Stock/add
-! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
 !   downloaded/copy.rs:2  stock.add("a", 1);
 !   downloaded/copy.rs:3  stock.add("b", 2);
+checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
 3 references (LSP scope)
-checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: do not count them
   src/lib.rs:15:15  stock.add(name, 0);
   src/lib.rs:23:15  stock.add(&name, count);
   tests/shop.rs:9:11  stock.add("чай", 2);
 
 $ scia refs Stock/add --group-by=symbol
-! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
 !   downloaded/copy.rs:2  stock.add("a", 1);
 !   downloaded/copy.rs:3  stock.add("b", 2);
+checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
 3 references (LSP scope)
-checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: do not count them
   src/lib.rs:15:15  buy  stock.add(name, 0);
   src/lib.rs:23:15  cancel  stock.add(&name, count);
   tests/shop.rs:9:11  what_is_bought_leaves_the_stock  stock.add("чай", 2);
@@ -83,22 +83,21 @@ $ scia refs Stock/add --count
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
-!   downloaded/copy.rs:2  stock.add("a", 1);
-!   downloaded/copy.rs:3  stock.add("b", 2);
+!   and 2 more, 2 of them in files that git leaves out: `refs --all` for this symbol alone, without `--count`, lists them all, `refs --in PATH` those of one file or directory
+checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
 3 references (LSP scope)
-checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: do not count them
   src/lib.rs  2
   tests/shop.rs  1
 
 $ scia refs Stock/add --in=tests
 ! warning unresolved_uses: 5 lines outside of the path hold `add` and are in no list of uses, because the server does not know what it is there or has left them out: `refs` without `--in` shows them
+checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
 1 of 3 references (LSP scope), those in tests
-checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: do not count them
   tests/shop.rs:9:11  stock.add("чай", 2);
 
 $ scia refs Stock/add --limit=2
 ! NOT COMPLETE: uses 1-2 of 3; for the next ones make the same call with offset 2/3-9f03fc
-! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
@@ -106,33 +105,32 @@ $ scia refs Stock/add --limit=2
 !   downloaded/copy.rs:3  stock.add("b", 2);
 ! partial
 ! truncated: limit
+checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
 3 references (LSP scope)
 not shown: tests/shop.rs 1; `--in PATH` gives those of one file or directory
-checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: do not count them
   src/lib.rs:15:15  stock.add(name, 0);
   src/lib.rs:23:15  stock.add(&name, count);
 
 $ scia refs Stock/add --format=json
-{"command":"refs","meta":{"completeness":"unknown","server":"rust","truncated":false,"warnings":[{"code":"unresolved_uses","message":"5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:\nsrc/lib.rs:29  stock.add(\"late\", 1);\nsrc/lib.rs:35  $stock.add($name, 100)\nsrc/stock.rs:14  /// stock.add(\"чай\", 2);\ndownloaded/copy.rs:2  stock.add(\"a\", 1);\ndownloaded/copy.rs:3  stock.add(\"b\", 2);"}]},"ok":true,"result":{"elsewhere":{"namesakes":[],"total":1,"unknown":5},"items":[{"column":15,"endColumn":18,"endLine":15,"file":"src/lib.rs","line":15},{"column":15,"endColumn":18,"endLine":23,"file":"src/lib.rs","line":23},{"column":11,"endColumn":14,"endLine":9,"file":"tests/shop.rs","line":9}],"page":{"left":[],"list":"3-9f03fc","offset":0,"total":3},"total":3},"schemaVersion":1,"workspace":"/tmp/answers/rust/shop"}
+{"command":"refs","meta":{"completeness":"unknown","server":"rust","truncated":false,"warnings":[{"code":"unresolved_uses","message":"5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:\nsrc/lib.rs:29  stock.add(\"late\", 1);\nsrc/lib.rs:35  $stock.add($name, 100)\nsrc/stock.rs:14  /// stock.add(\"чай\", 2);\ndownloaded/copy.rs:2  stock.add(\"a\", 1);\ndownloaded/copy.rs:3  stock.add(\"b\", 2);"}]},"ok":true,"result":{"elsewhere":{"namesakes":[],"total":1,"unknown":5},"items":[{"column":15,"endColumn":18,"endLine":15,"file":"src/lib.rs","line":15},{"column":15,"endColumn":18,"endLine":23,"file":"src/lib.rs","line":23},{"column":11,"endColumn":14,"endLine":9,"file":"tests/shop.rs","line":9}],"page":{"left":[],"list":"3-9f03fc","offset":0,"total":3},"total":3},"schemaVersion":1,"workspace":"/tmp/answers/rust/shop"}
 
 $ scia refs Stock/add|Basket/add|Stock/gone
 ! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
-!   downloaded/copy.rs:2  stock.add("a", 1);
-!   downloaded/copy.rs:3  stock.add("b", 2);
+!   and 2 more, 2 of them in files that git leaves out: `refs --all` for this symbol alone, without `--count`, lists them all, `refs --in PATH` those of one file or directory
 ! warning symbols_failed: 1 of 3 symbols gave no answer; what each lacks stands under its name
 ! partial
 symbol Stock/add
+checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
 3 references (LSP scope)
-checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: do not count them
   src/lib.rs:15:15  stock.add(name, 0);
   src/lib.rs:23:15  stock.add(&name, count);
   tests/shop.rs:9:11  stock.add("чай", 2);
 symbol Basket/add
+checked: 3 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
 1 references (LSP scope)
-checked: 3 other places in Rust files look like a use, and the server says that each is another symbol: do not count them
   src/lib.rs:13:12  basket.add(name, taken);
 symbol Stock/gone
 error symbol_not_found: no symbol matches "Stock/gone" in the workspace index, which may leave out impl blocks and local symbols; name their file with --file FILE
@@ -141,7 +139,7 @@ $ scia refs Stock/forgotten
 0 references (LSP scope)
 
 $ scia refs --file=src/lib.rs --position=13:12
-! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
@@ -151,47 +149,47 @@ $ scia refs --file=src/lib.rs --position=13:12
   src/lib.rs:13:12  basket.add(name, taken);
 
 $ scia calls Stock/add
-! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
 !   downloaded/copy.rs:2  stock.add("a", 1);
 !   downloaded/copy.rs:3  stock.add("b", 2);
-callers of impl Stock/add
-  1  src/lib.rs:11:8  buy  function  at 15
-  1  src/lib.rs:21:8  cancel  function  at 23
-  1  tests/shop.rs:7:4  what_is_bought_leaves_the_stock  function  at 9
+callers of impl Stock/add: 3 calls in 3 functions
+  src/lib.rs:11:8  buy  function  1 call at 15
+  src/lib.rs:21:8  cancel  function  1 call at 23
+  tests/shop.rs:7:4  what_is_bought_leaves_the_stock  function  1 call at 9
 
 $ scia calls Stock/add --depth=2
-! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
 !   downloaded/copy.rs:2  stock.add("a", 1);
 !   downloaded/copy.rs:3  stock.add("b", 2);
-callers of impl Stock/add
-  1  src/lib.rs:11:8  buy  function  at 15
-  1  src/lib.rs:21:8  cancel  function  at 23
-  1  tests/shop.rs:7:4  what_is_bought_leaves_the_stock  function  at 9
-  2  tests/shop.rs:7:4  what_is_bought_leaves_the_stock  function  at 11  via buy
-  2  tests/shop.rs:7:4  what_is_bought_leaves_the_stock  function  at 14  via cancel
+callers of impl Stock/add: 3 calls in 3 functions directly; the rows with `depth` go through the function after `via`
+  src/lib.rs:11:8  buy  function  1 call at 15
+  src/lib.rs:21:8  cancel  function  1 call at 23
+  tests/shop.rs:7:4  what_is_bought_leaves_the_stock  function  1 call at 9
+  tests/shop.rs:7:4  what_is_bought_leaves_the_stock  function  1 call at 11  depth 2, via buy
+  tests/shop.rs:7:4  what_is_bought_leaves_the_stock  function  1 call at 14  depth 2, via cancel
 
 $ scia calls buy --outgoing
-buy calls
-  1  src/basket.rs:9:12  impl Basket/add  method  at 13
-  1  src/stock.rs:16:12  impl Stock/add  method  at 15
-  1  src/stock.rs:21:12  impl Stock/take  method  at 12
+buy calls: 3 calls of 3 functions
+  src/basket.rs:9:12  impl Basket/add  method  1 call at 13
+  src/stock.rs:16:12  impl Stock/add  method  1 call at 15
+  src/stock.rs:21:12  impl Stock/take  method  1 call at 12
 
 $ scia implementations Priced
 src/basket.rs:14:17  impl Priced for Basket  object
-src/price.rs:13:17  impl Priced for Stock  object
+src/price.rs:13:17  impl Priced for Stock  object  type in src/stock.rs:5
 
 $ scia implementations Priced/price
 src/basket.rs:15:8  impl Priced for Basket/price  method
 src/price.rs:14:8  impl Priced for Stock/price  method
 
 $ scia inspect Stock/add --source --refs=20 --diagnostics
-! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
@@ -211,8 +209,8 @@ source: ok
         *self.goods.entry(name.to_owned()).or_default() += count;
     }
 refs: ok
+checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
 3 references (LSP scope)
-checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: do not count them
   src/lib.rs:15:15  stock.add(name, 0);
   src/lib.rs:23:15  stock.add(&name, count);
   tests/shop.rs:9:11  stock.add("чай", 2);
@@ -263,5 +261,11 @@ error file_not_found: cannot open /tmp/answers/rust/shop/src/gone.rs: No such fi
 (exit 2)
 
 $ scia refs Basket/add --file=src/lib.rs --position=13:12
-error invalid_arguments: the argument '[SYMBOL]' cannot be used with '--position <LINE:COLUMN>'
-(exit 2)
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
+!   src/lib.rs:29  stock.add("late", 1);
+!   src/lib.rs:35  $stock.add($name, 100)
+!   src/stock.rs:14  /// stock.add("чай", 2);
+!   downloaded/copy.rs:2  stock.add("a", 1);
+!   downloaded/copy.rs:3  stock.add("b", 2);
+1 references (LSP scope)
+  src/lib.rs:13:12  basket.add(name, taken);

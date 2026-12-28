@@ -38,8 +38,8 @@ place(name: string): number {
 $ scia refs Orders/place
 ! warning unresolved_uses: 1 lines hold `place` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
 !   packages/api/src/orders.ts:35  export const loose = (orders: any) => orders.place("loose");
-5 references
 checked: typescript has read every script and component of this workspace in which git finds `place`, with tests and markup. No list of uses has those through `any` or a failed import (in scripts `refs` warns of these), of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape
+5 references
   packages/api/tests/orders.test.ts:3:14  new Orders().place("test");
   packages/web/src/Shop.svelte:4:29  let count = $state(orders.place("я"));
   packages/web/src/Shop.svelte:6:20  count = orders.place(name);
@@ -49,8 +49,8 @@ checked: typescript has read every script and component of this workspace in whi
 $ scia refs Orders/place --group-by=symbol --count
 ! warning unresolved_uses: 1 lines hold `place` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
 !   packages/api/src/orders.ts:35  export const loose = (orders: any) => orders.place("loose");
-5 references
 checked: typescript has read every script and component of this workspace in which git finds `place`, with tests and markup. No list of uses has those through `any` or a failed import (in scripts `refs` warns of these), of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape
+5 references
   packages/api/tests/orders.test.ts  1
   packages/web/src/Shop.svelte  3
   packages/web/src/shop.ts  1
@@ -59,8 +59,8 @@ $ scia refs Orders/place|Places/place|Orders/last
 symbol Orders/place
 ! warning unresolved_uses: 1 lines hold `place` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
 !   packages/api/src/orders.ts:35  export const loose = (orders: any) => orders.place("loose");
-5 references
 checked: typescript has read every script and component of this workspace in which git finds `place`, with tests and markup. No list of uses has those through `any` or a failed import (in scripts `refs` warns of these), of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape
+5 references
   packages/api/tests/orders.test.ts:3:14  new Orders().place("test");
   packages/web/src/Shop.svelte:4:29  let count = $state(orders.place("я"));
   packages/web/src/Shop.svelte:6:20  count = orders.place(name);
@@ -69,12 +69,12 @@ checked: typescript has read every script and component of this workspace in whi
 symbol Places/place
 ! warning unresolved_uses: 1 lines hold `place` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
 !   packages/api/src/orders.ts:35  export const loose = (orders: any) => orders.place("loose");
-1 references
 checked: typescript has read every script and component of this workspace in which git finds `place`, with tests and markup. It is no use of this symbol in the other components that hold it, 1 in all: packages/web/src/Shop.svelte. No list of uses has those through `any` or a failed import (in scripts `refs` warns of these), of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape
+1 references
   packages/api/tests/orders.test.ts:4:14  new Places().place(1);
 symbol Orders/last
-1 references
 checked: typescript has read every script and component of this workspace in which git finds `last`, with tests and markup. No list of uses has those through `any` or a failed import (in scripts `refs` warns of these), of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape
+1 references
   packages/web/src/Shop.svelte:10:52  <button onclick={() => again("x")}>{count} {orders.last}</button>
 
 $ scia calls Orders/place
@@ -93,7 +93,6 @@ function label(named: Named): string
 ```
 
 $ scia inspect label --source --refs=20 --diagnostics
-! partial
 label  function  packages/api/src/orders.ts:26-28
 
 source: ok
@@ -101,16 +100,16 @@ export function label(named: Named): string {
   return `order of ${named.name}`;
 }
 refs: ok
-2 references
 checked: typescript has read every script and component of this workspace in which git finds `label`, with tests and markup. No list of uses has those through `any` or a failed import (in scripts `refs` warns of these), of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape
+2 references
   packages/web/src/shop.ts:1:18  import { Orders, label } from "../../api/src/orders";
   packages/web/src/shop.ts:5:22  export const title = label({ name: "web" });
-diagnostics: partial (diagnostics_unknown)
-! diagnostics unknown
+diagnostics: ok
+no diagnostics
 
 $ scia diagnostics --file=packages/web/src/Shop.svelte
 no diagnostics
 
 $ scia refs unused
-0 references
 checked: typescript has read every script and component of this workspace in which git finds `unused`, with tests and markup. No list of uses has those through `any` or a failed import (in scripts `refs` warns of these), of a built copy, of an export under another name, by the name in a string or as an event, or of another type of the same shape
+0 references

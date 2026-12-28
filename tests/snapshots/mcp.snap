@@ -117,7 +117,7 @@ $ scia mcp <<< null
       "inputSchema": {
         "properties": {
           "diagnostics": {
-            "description": "Tell which diagnostics the change added to and removed from the files it wrote",
+            "description": "Tell which diagnostics came and went in the files written",
             "type": "boolean"
           },
           "id": {
@@ -182,7 +182,7 @@ $ scia mcp <<< null
             "type": "boolean"
           },
           "position": {
-            "description": "Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters: LINE:COLUMN",
+            "description": "A place in FILE, alone or with its SYMBOL; numbers from 1, the column in characters: LINE:COLUMN",
             "type": "string"
           },
           "symbol": {
@@ -254,7 +254,7 @@ $ scia mcp <<< null
             "type": "integer"
           },
           "position": {
-            "description": "Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters: LINE:COLUMN",
+            "description": "A place in FILE, alone or with its SYMBOL; numbers from 1, the column in characters: LINE:COLUMN",
             "type": "string"
           },
           "symbol": {
@@ -482,7 +482,7 @@ $ scia mcp <<< null
             "type": "integer"
           },
           "position": {
-            "description": "Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters: LINE:COLUMN",
+            "description": "A place in FILE, alone or with its SYMBOL; numbers from 1, the column in characters: LINE:COLUMN",
             "type": "string"
           },
           "symbol": {
@@ -524,7 +524,7 @@ $ scia mcp <<< null
             "type": "integer"
           },
           "position": {
-            "description": "Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters: LINE:COLUMN",
+            "description": "A place in FILE, alone or with its SYMBOL; numbers from 1, the column in characters: LINE:COLUMN",
             "type": "string"
           },
           "symbol": {
@@ -903,7 +903,7 @@ $ scia mcp <<< null
             "type": "string"
           },
           "position": {
-            "description": "Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters: LINE:COLUMN",
+            "description": "A place in FILE, alone or with its SYMBOL; numbers from 1, the column in characters: LINE:COLUMN",
             "type": "string"
           },
           "symbol": {
@@ -1023,14 +1023,14 @@ $ scia mcp <<< null
 }
 
 $ scia mcp <<< {"arguments":{"symbol":"Stock/add"},"name":"refs"}
-! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
 !   downloaded/copy.rs:2  stock.add("a", 1);
 !   downloaded/copy.rs:3  stock.add("b", 2);
+checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
 3 references (LSP scope)
-checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: do not count them
   src/lib.rs:15:15  stock.add(name, 0);
   src/lib.rs:23:15  stock.add(&name, count);
   tests/shop.rs:9:11  stock.add("чай", 2);
@@ -1038,3 +1038,79 @@ checked: 1 other places in Rust files look like a use, and the server says that 
 
 $ scia mcp <<< {"arguments":{"name":"add"},"name":"refs"}
 error refs has no parameter "name"; it takes symbol, file, kind, position, limit, offset, all, in, group_by, count, include_declaration, workspace, timeout, max_output_bytes
+
+$ scia mcp --repl <<< null
+{
+  "tools": [
+    {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Runs Python in which `s` asks the project's language server: uses, callers, implementations, definitions, renames. You get what the code prints and the value of its last line; lists that stay in variables cost you nothing. So put a whole question into one call: loop, filter, join and count in the code.\n\ns.act(title, file, text, position, end, kind), s.actions(file, text, position, end, kind), s.apply(id, mentions_checked, diagnostics), s.calls(symbol, file, kind, position, outgoing, depth), s.changes(base), s.definition(symbol, file, kind, position), s.delete(symbol, file, kind, mentions_checked), s.diagnostics(symbol, file, kind), s.doctor(start), s.find(pattern, file, scope, kind), s.hover(symbol, file, kind, position), s.implementations(symbol, file, kind, position), s.insert(symbol, text, before, after, file, kind), s.inspect(symbol, file, kind, source, refs, group_by, count, diagnostics), s.outline(file, depth, tests), s.preview_show(id), s.read(symbol, file, kind), s.receipt_show(id), s.recovery_status(), s.refs(symbol, file, kind, position, in_, group_by, count, include_declaration), s.rename(symbol, new_name, file, kind, mentions_checked), s.replace(symbol, text, file, kind)\n\nA symbol is `name`, `Type/method` or `/name` for the top level of a file; `refs` and `inspect` also take a list of up to 20. An answer is an object: loop over it, or read its fields, which are also printed.\n{u.symbol for u in s.refs(\"Type/method\")}  # u.file, u.line, u.text, u.symbol: the definition it stands in, None in none\n[c.path for c in s.calls(\"run\")]  # c.file, c.line, c.kind, c.calls: how many, c.callLines\n{one.symbol: one.refs.total for one in s.refs([\"Tree/get\", \"Tree/insert\"], count=True)}\ns.implementations(\"Trait\"); s.outline(\"src/a.rs\"); s.find(\"name\"); s.inspect(\"run\", source=True)\n`s.info(\"refs\")` tells the parameters of a function and all fields of its answer.",
+      "inputSchema": {
+        "properties": {
+          "code": {
+            "description": "Python",
+            "type": "string"
+          },
+          "max_output_bytes": {
+            "description": "[default: 16384]",
+            "type": "integer"
+          },
+          "session": {
+            "description": "A name of your own for this task, as `callers-of-apply`: calls with the same one share their variables",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "As 5m [default: 110s]",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "session"
+        ],
+        "type": "object"
+      },
+      "name": "repl"
+    }
+  ]
+}
+
+$ scia mcp --repl <<< {"arguments":{"code":"add = {c.path for c in s.calls('Stock/add')}\nsorted(add - {c.path for c in s.calls('Basket/add')})","session":"a"},"name":"repl"}
+! s.calls('Stock/add') unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each; the lines are in its `.unresolved`, and those that git leaves out in `.foreign`
+! s.calls('Basket/add') unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each; the lines are in its `.unresolved`, and those that git leaves out in `.foreign`
+cancel
+what_is_bought_leaves_the_stock
+
+$ scia mcp --repl <<< {"arguments":{"code":"s.refs(['Stock/add', 'Basket/add'])","session":"a"},"name":"repl"}
+! s.refs('Stock/add|Basket/add') unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each; the lines are in its `.unresolved`, and 2 more, 2 of them in files that git leaves out: `refs --all` for this symbol alone, without `--count`, lists them all, `refs --in PATH` those of one file or directory
+symbols: 2
+  status: ok
+  symbol: Stock/add
+  refs:
+    total: 3
+    checked: 1 other places look like a use, and the server says that each is another symbol
+    items: 3
+      src/lib.rs:15:15  stock.add(name, 0);  in buy
+      src/lib.rs:23:15  stock.add(&name, count);  in cancel
+      tests/shop.rs:9:11  stock.add("чай", 2);  in what_is_bought_leaves_the_stock
+  status: ok
+  symbol: Basket/add
+  refs:
+    total: 1
+    checked: 3 other places look like a use, and the server says that each is another symbol
+    items: 1
+      src/lib.rs:13:12  basket.add(name, taken);  in buy
+
+$ scia mcp --repl <<< {"arguments":{"code":"s.refs('Stock/gone')","session":"a"},"name":"repl"}
+error in your code; what was set before is kept
+  File "<call 1>", line 1, in <module>
+    s.refs('Stock/gone')
+    ~~~~~~^^^^^^^^^^^^^^
+SciaError: symbol_not_found: no symbol matches "Stock/gone" in the workspace index, which may leave out impl blocks and local symbols; name their file with --file FILE
