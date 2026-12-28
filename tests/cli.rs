@@ -624,6 +624,43 @@ fn a_second_definition_is_never_overlooked_when_the_server_cuts_its_list() {
     assert_eq!(unknown["meta"]["warnings"][0]["code"], "definition_unknown");
 }
 
+/// Sources that were downloaded into the project are searched, and stand behind the project's own.
+#[test]
+fn lines_of_files_that_git_leaves_out_come_last() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let calls = "    service.create(\"x\");\n".repeat(12);
+        let text = format!("fn loose(service: &UserService) {{\n{calls}}}\n");
+        for file in ["downloaded/a.rs", "a_clone/a.rs", "src/loose.rs"] {
+            let file = workspace.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, &text).unwrap();
+        }
+        std::fs::write(workspace.join(".gitignore"), "/target\n/downloaded\n").unwrap();
+        let clone = Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(workspace.join("a_clone"))
+            .status();
+        assert!(clone.unwrap().success());
+    });
+    let told = |more: &[&str]| -> Vec<String> {
+        let refs = [&["refs", "UserService/create"], more].concat();
+        let refs = fixture.scia(&refs).ok();
+        let mut warnings = refs["meta"]["warnings"].as_array().unwrap().iter();
+        let told = warnings.find(|one| one["code"] == "unresolved_uses");
+        let told = told.unwrap_or_else(|| panic!("{refs}"))["message"].as_str();
+        told.unwrap().lines().map(str::to_owned).collect()
+    };
+    let first = told(&[]);
+    assert!(first[0].starts_with("36 lines hold"), "{first:?}");
+    let own = first[1..]
+        .iter()
+        .take_while(|line| line.starts_with("src/loose.rs:"));
+    assert_eq!(own.count(), 12, "{first:?}");
+    let more = "and 16 more, 16 of them in files that git leaves out: ";
+    assert!(first[21].starts_with(more), "{first:?}");
+    assert_eq!(told(&["--all"]).len(), 37);
+}
+
 /// The server knows nothing of code behind an inactive `cfg`, in a macro's body, in an example of the documentation and
 /// in a file of no crate: it leaves these uses out and does not say so.
 #[test]

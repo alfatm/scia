@@ -13,6 +13,7 @@ use crate::backend::Session;
 use crate::navigation::{Spot, spots};
 use crate::output::Failure;
 use crate::pages::is_in;
+use crate::projects::left_out_by_git;
 use crate::resolve::Namesake;
 use crate::rust_text::{Candidate, Used, candidates};
 use crate::untyped::Untyped;
@@ -30,7 +31,10 @@ pub fn shown_of_each(among: usize) -> usize {
 
 #[derive(Default)]
 pub struct Unresolved {
+    /// First those of the project itself.
     pub lines: Vec<Line>,
+    /// The files among theirs that git leaves out, such as downloaded sources.
+    foreign: BTreeSet<String>,
     /// How many more there are outside of the path that was asked for.
     outside: usize,
     /// Why there may be more.
@@ -179,6 +183,15 @@ impl Unresolved {
             (&next.file, next.number) == (&line.file, line.number)
         };
         unresolved.lines.dedup_by(same);
+        if !unresolved.lines.is_empty() {
+            let files = unresolved.lines.iter().map(|line| line.file.as_str());
+            let files = files.collect();
+            unresolved.foreign = left_out_by_git(session.root(), &files, session.time_left());
+        }
+        let foreign = &unresolved.foreign;
+        unresolved
+            .lines
+            .sort_by_key(|line| foreign.contains(&line.file));
         Ok(unresolved)
     }
 
@@ -219,7 +232,8 @@ impl Unresolved {
         self.outside = all - self.lines.len();
     }
 
-    /// With the first `shown` of the lines; those in the examples of the documentation come last.
+    /// With the first `shown` of the lines; those in the examples of the documentation come after the code, and those of
+    /// files that git leaves out last.
     pub fn warn_with(&self, session: &mut Session, name: &str, shown: usize) {
         if self.lines.len() + self.outside > 0 {
             let message = self.message(name, shown);
@@ -236,23 +250,32 @@ impl Unresolved {
                 self.outside
             );
         }
-        let (code, examples): (Vec<&Line>, Vec<&Line>) = self
+        let (foreign, own): (Vec<&Line>, Vec<&Line>) = self
             .lines
             .iter()
+            .partition(|line| self.foreign.contains(&line.file));
+        let (code, examples): (Vec<&Line>, Vec<&Line>) = own
+            .into_iter()
             .partition(|line| !line.text.starts_with("//"));
         let count = self.lines.len();
         let mut message = format!("{count} lines hold `{name}` {REASON}; look at each:");
-        for line in code.iter().chain(&examples).take(shown) {
+        for line in code.iter().chain(&examples).chain(&foreign).take(shown) {
             message.push_str(&format!("\n{}:{}  {}", line.file, line.number, line.text));
         }
         let more = count.saturating_sub(shown);
         if more > 0 {
-            let of_examples = match more.min(examples.len()) {
-                0 => String::new(),
-                examples => format!(", {examples} of them in doc comments"),
-            };
+            let of_foreign = more.min(foreign.len());
+            let of_examples = (more - of_foreign).min(examples.len());
+            let kinds = [
+                (of_examples, "in doc comments"),
+                (of_foreign, "in files that git leaves out"),
+            ];
+            let kinds = kinds.into_iter().filter(|(count, _)| *count > 0);
+            let kinds: String = kinds
+                .map(|(count, place)| format!(", {count} of them {place}"))
+                .collect();
             message.push_str(&format!(
-                "\nand {more} more{of_examples}: `refs --all` lists them all, `refs --in PATH` those of one file or directory"
+                "\nand {more} more{kinds}: `refs --all` lists them all, `refs --in PATH` those of one file or directory"
             ));
         }
         if self.outside > 0 {

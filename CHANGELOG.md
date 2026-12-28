@@ -10,6 +10,8 @@
   may be no uses did not fit. Now it shows as many of them as fit and says how many more there are.
 - **Two questions of agents that were refused are answered.** `refs` and `inspect` with `count` and `group_by` give the counts, and
   `inspect` with `refs: 0` leaves the uses out.
+- **Your own code comes first among the lines that the server knows nothing about.** Those in files that git leaves out, such as
+  downloaded sources, come last.
 - **More names lead to their symbol.** `Type/new` is found however many types have a `new`; before, scia read 20 of the files and
   refused when there were more. `width(` is the function where a field has the same name. A constant that a macro writes, such as
   a flag of `bitflags!`, can be asked for by name in `refs` and `definition`.

@@ -853,6 +853,31 @@ pub fn size_of_text_search(
     Ok(size.min(most))
 }
 
+/// Those of the files that are no part of the project for git: it ignores them, or they are of another repository that
+/// stands within this one. None when git cannot tell.
+pub fn left_out_by_git(root: &Path, files: &BTreeSet<&str>, time: Duration) -> BTreeSet<String> {
+    let list = |which: &[&str]| {
+        let mut git = Command::new("git");
+        git.args([
+            "-c",
+            "core.fsmonitor=false",
+            "--literal-pathspecs",
+            "ls-files",
+            "-z",
+        ]);
+        git.args(which).arg("--").args(files);
+        output(git.current_dir(root), time)
+    };
+    let own = list(&["--cached", "--recurse-submodules"]);
+    let own = own.and_then(|own| Ok([own, list(&["--others", "--exclude-standard"])?].concat()));
+    let Ok(own) = own else {
+        return BTreeSet::new();
+    };
+    let own: BTreeSet<&[u8]> = own.split(|byte| *byte == 0).collect();
+    let others = files.iter().filter(|file| !own.contains(file.as_bytes()));
+    others.map(|file| (*file).to_owned()).collect()
+}
+
 /// The directory of the repository itself for one of its worktrees, so that these count as one project.
 pub fn main_repository(root: &Path, time: Duration) -> PathBuf {
     let mut git = Command::new("git");
