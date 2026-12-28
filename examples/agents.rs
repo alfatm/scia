@@ -634,10 +634,14 @@ mod linux {
             })
             .filter(|(_, line)| line.trim_start().starts_with("```"))
             .collect();
-        let Some([(from, _), (to, fence)]) = fences.as_chunks::<2>().0.last() else {
-            return "no block in the answer".to_owned();
+        let block = fences.as_chunks::<2>().0.last();
+        let block = block.map(|[(from, _), (to, fence)]| &answer[*from..to - fence.len()]);
+        // Without a block a right answer is still one.
+        let bare = || answer.lines().rfind(|line| line.starts_with('{'));
+        let Some(block) = block.or_else(bare) else {
+            return "no JSON in the answer".to_owned();
         };
-        let got: Value = match serde_json::from_str(&answer[*from..to - fence.len()]) {
+        let got: Value = match serde_json::from_str(block) {
             Ok(got) => got,
             Err(error) => return format!("no JSON in the answer: {error}"),
         };
@@ -713,7 +717,12 @@ mod linux {
             let part = &event["part"];
             match event["type"].as_str().unwrap_or_default() {
                 "tool_use" => {
-                    let name = part["tool"].as_str().unwrap_or_default().to_owned();
+                    let mut name = part["tool"].as_str().unwrap_or_default().to_owned();
+                    let code = part["state"]["input"]["code"].as_str().unwrap_or_default();
+                    // The model may also call a tool in code that OpenCode runs.
+                    if name == "execute" && code.contains("scia_") {
+                        name += " scia_";
+                    }
                     *ended.tools.entry(name).or_default() += 1;
                 }
                 "step_start" => ended.answer.clear(),
@@ -880,9 +889,11 @@ mod linux {
             assert_eq!(compare_answer(right, &expected), "");
             let wrong = compare_answer("```\n{\"a\": [\"x\", \"z\"], \"b\": 1}\n```", &expected);
             assert_eq!(wrong, r#"missing ["a \"y\""], extra ["a \"z\""]"#);
+            let bare = "So:\n\n{\"b\": 1, \"a\": [\"y\", \"x\"]}\n";
+            assert_eq!(compare_answer(bare, &expected), "");
             assert_eq!(
                 compare_answer("x and y", &expected),
-                "no block in the answer"
+                "no JSON in the answer"
             );
             assert!(compare_answer("```\nx\n```", &expected).starts_with("no JSON"));
         }
@@ -921,12 +932,16 @@ mod linux {
                 format!("{}\n{text}\n{finish}\n", json!({"type": "step_start"}))
             };
             let call = json!({"type": "tool_use", "part": {"tool": "scia_refs"}});
-            let begun = format!("{}{call}\n", step("I look", "tool-calls"));
+            let code = json!({"code": "return await tools.scia_find({})"});
+            let code =
+                json!({"type": "tool_use", "part": {"tool": "execute", "state": {"input": code}}});
+            let begun = format!("{}{call}\n{code}\n", step("I look", "tool-calls"));
             assert_eq!(read_opencode(&begun).unwrap().end, "");
             let ended = read_opencode(&(begun + &step("it", "stop"))).unwrap();
             assert_eq!((&*ended.end, &*ended.answer), ("stop", "it"));
             assert_eq!((ended.input_tokens, ended.output_tokens), (222, 10));
             assert_eq!(ended.tools["scia_refs"], 1);
+            assert_eq!(ended.tools["execute scia_"], 1);
             assert!(read_opencode(r#"{"type": "error", "error": {}}"#).is_err());
         }
 
