@@ -41,7 +41,7 @@
       }
     },
     "c2": {
-      "prompt": "Which types implement the trait `Component` of helix-term/src/compositor.rs with an `impl Component for` of their own, and how often is each one made with its own `new`? Count for each type the uses of the function `new` that the type itself defines, in the `src` directories of the crates; `new` of another type does not count. A type that defines no `new` gets 0. Read only: change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, with each type, without its generic parameters, and its number:\n```json\n{\"types\": [\"TypeName 3\"]}\n```\n",
+      "prompt": "Which types implement the trait `Component` of helix-term/src/compositor.rs with an `impl Component for` of their own, and how often is each one made with its own `new`? Count for each type the uses of the function `new` that the type itself defines, in the `src` directories of the crates; `new` of another type does not count. Only code counts, not comments and documentation. A type that defines no `new` gets 0. Read only: change no file.\n\nEnd your answer with one fenced JSON block, and no other fenced block after it, with each type, without its generic parameters, and its number:\n```json\n{\"types\": [\"TypeName 3\"]}\n```\n",
       "expected": {
         "types": [
           "Completion 1",

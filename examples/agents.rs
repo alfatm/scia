@@ -11,27 +11,30 @@
 //! `search=` and `scia=target/release/scia mcp`.
 //!
 //! All is kept in `target/agents`: a workspace for each variant, where the server is warm and the files are put back after
-//! each run, a log of each run, and `runs.jsonl`. The table is of all its rows with this model and these builds, so that a second
-//! call adds to the first.
+//! each run, a log of each run, and `runs.jsonl`. A comparison is one task, given once to each variant. The table is of all
+//! comparisons of this model, these builds and these tasks, so that a second call adds to the first. A cell has the right
+//! answers and the medians of the time and of the tokens that the model has read; `all` has the sums of those.
+//!
+//! The time includes the start of the servers, but not the download of the repository, which is done once.
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn main() {
-    std::process::exit(unix::main());
+    std::process::exit(linux::main());
 }
 
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("the wrapper around scia is a shell script, so this needs Linux or macOS");
+    eprintln!("what ends an agent, `timeout` and `setpriv`, is that of Linux");
     std::process::exit(2);
 }
 
-#[cfg(unix)]
-mod unix {
+#[cfg(target_os = "linux")]
+mod linux {
     use std::collections::{BTreeMap, BTreeSet};
     use std::error::Error;
     use std::fs;
     use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -43,8 +46,6 @@ mod unix {
     const RULES: &str = "\nDo not build or run the programs of this workspace, only check them. Work only in the current directory. Do not commit.";
     /// The longest run; one that takes longer is wrong.
     const RUN: u64 = 240;
-    /// The most that one run may cost.
-    const RUN_DOLLARS: f64 = 0.5;
     /// What would reach outside of the task, or needs a person.
     const CLOSED: [&str; 8] = [
         "webfetch",
@@ -89,8 +90,9 @@ mod unix {
 
     pub fn main() -> i32 {
         let given = arguments(std::env::args().skip(1)).and_then(|mut given| {
+            let tasks = fs::read(tasks().join("agent-tasks.json"))?;
             for variant in &mut given.variants {
-                variant.find()?;
+                variant.find(&tasks)?;
             }
             Ok(given)
         });
@@ -101,9 +103,15 @@ mod unix {
                 return 2;
             }
         };
-        let outcome = compare(&given);
+        fs::create_dir_all(kept().join("logs")).unwrap();
+        let lock = fs::File::create(kept().join("lock")).unwrap();
+        if lock.try_lock().is_err() {
+            eprintln!("another one is at work in {}", kept().display());
+            return 1;
+        }
+        let mut outcome = compare(&given);
         for variant in &given.variants {
-            variant.stop();
+            outcome = outcome.and(variant.stop());
         }
         // What was measured before an error counts.
         let rows = fs::read_to_string(kept().join("runs.jsonl")).unwrap_or_default();
@@ -156,10 +164,19 @@ mod unix {
         if names.len() < given.variants.len() {
             return Err("two variants have the same name".into());
         }
+        // Else none could be paid for.
+        if given.variants.len() > 4 {
+            return Err("at most four variants".into());
+        }
         Ok(given)
     }
 
     impl Given {
+        /// The most that one run may cost.
+        fn of_a_run(&self) -> f64 {
+            self.dollars / 4.0
+        }
+
         /// Those of OpenCode, whose model may run on a machine that does one thing at a time.
         fn provider(&self) -> Option<&str> {
             Some(self.model.split_once('/')?.0)
@@ -175,19 +192,19 @@ mod unix {
             Ok(Self {
                 name: name.to_owned(),
                 command: command.split_whitespace().map(str::to_owned).collect(),
-                build: "none".to_owned(),
+                build: String::new(),
             })
         }
 
-        /// The binary, wherever it is called from.
-        fn find(&mut self) -> Fallible<()> {
+        /// The binary, wherever it is called from, and what rows must have in common to be compared.
+        fn find(&mut self, tasks: &[u8]) -> Fallible<()> {
+            let mut digest = Sha256::new().chain_update(tasks);
             if let Some(program) = self.command.first_mut() {
-                let binary = fs::read(&*program).map_err(|error| format!("{program}: {error}"))?;
+                digest.update(fs::read(&*program).map_err(|error| format!("{program}: {error}"))?);
                 *program = fs::canonicalize(&*program)?.display().to_string();
-                let arguments = self.command[1..].join(" ");
-                let digest = Sha256::new().chain_update(binary).chain_update(arguments);
-                self.build = hex::encode(&digest.finalize()[..4]);
+                digest.update(self.command[1..].join(" "));
             }
+            self.build = hex::encode(&digest.finalize()[..4]);
             Ok(())
         }
 
@@ -204,6 +221,10 @@ mod unix {
             self.directory().join("bin/scia")
         }
 
+        fn program(&self) -> PathBuf {
+            self.directory().join("scia")
+        }
+
         fn prepare(&self, given: &Given, commit: &str) -> Fallible<()> {
             let (directory, workspace) = (self.directory(), self.workspace());
             for name in ["bin", "tmp", "config", "opencode/config/opencode"] {
@@ -211,6 +232,7 @@ mod unix {
             }
             if !workspace.exists() {
                 let unready = directory.join("unready");
+                let _ = fs::remove_dir_all(&unready);
                 let from = kept().join("helix");
                 run(Command::new("cp")
                     .arg("-a")
@@ -224,7 +246,12 @@ mod unix {
             let backend = directory.join("config/lspctl");
             fs::create_dir_all(&backend)?;
             fs::copy(user.join("lspctl/config.toml"), backend.join("config.toml"))?;
-            fs::write(self.scia(), self.wrapper())?;
+            if let Some(program) = self.command.first() {
+                // A copy, because the other one may be built anew meanwhile. A server may still run the last one.
+                let _ = fs::remove_file(self.program());
+                fs::copy(program, self.program())?;
+            }
+            fs::write(self.scia(), self.wrapper()?)?;
             fs::set_permissions(self.scia(), fs::Permissions::from_mode(0o755))?;
             if let Some(provider) = given.provider() {
                 let own = fs::read_to_string(user.join("opencode/opencode.json"))?;
@@ -243,7 +270,11 @@ mod unix {
                     "autoupdate": false,
                 });
                 let file = directory.join("opencode/config/opencode/opencode.json");
-                fs::write(file, config.to_string())?;
+                let mut options = fs::OpenOptions::new();
+                options.create(true).write(true).truncate(true).mode(0o600);
+                options
+                    .open(file)?
+                    .write_all(config.to_string().as_bytes())?;
             }
             if !self.command.is_empty() {
                 eprintln!("{}: starting the language server", self.name);
@@ -258,18 +289,28 @@ mod unix {
             Ok(())
         }
 
-        fn wrapper(&self) -> String {
-            let Some(program) = self.command.first() else {
-                return "#!/bin/sh\necho 'scia: not found' >&2\nexit 127\n".to_owned();
-            };
+        fn wrapper(&self) -> Fallible<String> {
+            if self.command.is_empty() {
+                return Ok("#!/bin/sh\necho 'scia: not found' >&2\nexit 127\n".to_owned());
+            }
             let directory = self.directory().display().to_string();
-            // The refused ones would write into the user's own settings.
-            format!(
+            let mut own = vec![
+                ("XDG_STATE_HOME", format!("{directory}/state")),
+                ("XDG_CONFIG_HOME", format!("{directory}/config")),
+                ("HOME", std::env::var("HOME")?),
+                ("PATH", std::env::var("PATH")?),
+            ];
+            own.extend(toolchains()?);
+            let own = own.iter().map(|(name, value)| format!("{name}='{value}'"));
+            let own = own.collect::<Vec<_>>().join(" ");
+            let program = self.program().display().to_string();
+            // The refused ones would write into the user's own settings. A server serves one environment, so without the same
+            // one for all the agent would get a cold server beside the one that was warmed up for it.
+            Ok(format!(
                 "#!/bin/sh\n\
                  case \"$1 $2\" in setup*|\"mcp install\"*|\"skill install\"*) echo 'not in this benchmark' >&2; exit 1;; esac\n\
-                 export XDG_STATE_HOME='{directory}/state' XDG_CONFIG_HOME='{directory}/config'\n\
-                 exec '{program}' \"$@\"\n"
-            )
+                 exec env -i {own} '{program}' \"$@\"\n"
+            ))
         }
 
         /// The MCP server as a client has it in its settings, which `shape` gives; none without scia.
@@ -281,11 +322,13 @@ mod unix {
             json!({"scia": shape([&program, &self.command[1..]].concat())})
         }
 
-        fn agent(&self, given: &Given, prompt: &str, seconds: u64, dollars: f64) -> Command {
+        fn agent(&self, given: &Given, prompt: &str, seconds: u64) -> Fallible<Command> {
             let directory = self.directory();
+            // Ends when this program does, for a run may cost money.
+            let mut agent = Command::new("setpriv");
             // Ends with 124, or with 137 when the agent had to be killed.
-            let mut agent = Command::new("timeout");
-            agent.arg("--kill-after=5").arg(seconds.to_string());
+            agent.args(["--pdeathsig", "TERM", "timeout", "--kill-after=5"]);
+            agent.arg(seconds.to_string());
             agent.current_dir(self.workspace()).stdin(Stdio::null());
             for (name, _) in std::env::vars_os() {
                 let text = name.to_string_lossy();
@@ -298,6 +341,8 @@ mod unix {
             agent.env_remove("RUSTUP_TOOLCHAIN");
             let path = std::env::var("PATH").unwrap_or_default();
             agent.env("PATH", format!("{}/bin:{path}", directory.display()));
+            agent.env("TMPDIR", directory.join("tmp"));
+            agent.envs(toolchains()?);
             if given.provider().is_some() {
                 agent.args(["opencode", "run", "--standalone", "--auto", "--format=json"]);
                 agent.args(["--model", &given.model, prompt]);
@@ -308,7 +353,6 @@ mod unix {
                 agent.env("OPENCODE_DISABLE_CLAUDE_CODE", "1");
                 // It works in this directory, whatever the one is that it was started in.
                 agent.env("PWD", self.workspace());
-                agent.env("TMPDIR", directory.join("tmp"));
             } else {
                 let servers =
                     self.server(|command| json!({"command": command[0], "args": command[1..]}));
@@ -325,30 +369,43 @@ mod unix {
                 ]);
                 agent.args(["--no-session-persistence", "--setting-sources", ""]);
                 agent.args(["--strict-mcp-config", "--mcp-config", &servers]);
-                agent.args(["--max-budget-usd", &dollars.to_string()]);
+                agent.args(["--max-budget-usd", &given.of_a_run().to_string()]);
                 agent.args(["--permission-mode", "acceptEdits"]);
                 agent.args(["--allowedTools", tools, "--disallowedTools", closed]);
             }
-            agent
+            Ok(agent)
         }
 
         /// Without the credentials of the provider, and with no server left behind.
-        fn stop(&self) {
+        fn stop(&self) -> Fallible<()> {
             let _ = fs::remove_dir_all(self.directory().join("opencode/config"));
-            if !self.command.is_empty() && self.workspace().exists() {
-                let mut stop = Command::new(self.scia());
-                stop.args([
-                    "backend",
-                    "session",
-                    "stop",
-                    "--workspace",
-                    ".",
-                    "--server",
-                    "rust",
-                ]);
-                let _ = run(stop.current_dir(self.workspace()));
+            if self.command.is_empty() || !self.scia().exists() {
+                return Ok(());
             }
+            // The agent may have asked about the scripts of the repository too.
+            for server in ["typescript", "svelte", "rust"] {
+                let mut stop = Command::new(self.scia());
+                stop.args(["backend", "session", "stop", "--workspace", "."]);
+                stop.args(["--server", server])
+                    .current_dir(self.workspace());
+                let stopped = run(&mut stop);
+                if server == "rust" {
+                    stopped?;
+                }
+            }
+            Ok(())
         }
+    }
+
+    /// Where mise looks for its tools, which it would otherwise do below the directories that a variant has of its own.
+    fn toolchains() -> Fallible<[(&'static str, String); 4]> {
+        let home = std::env::var("HOME")?;
+        Ok([
+            ("MISE_CONFIG_DIR", format!("{home}/.config/mise")),
+            ("MISE_DATA_DIR", format!("{home}/.local/share/mise")),
+            ("MISE_STATE_DIR", format!("{home}/.local/state/mise")),
+            ("MISE_CACHE_DIR", format!("{home}/.cache/mise")),
+        ])
     }
 
     fn kept() -> PathBuf {
@@ -370,9 +427,14 @@ mod unix {
     }
 
     fn put_back(workspace: &Path, commit: &str) -> Fallible<()> {
-        git(workspace, &["checkout", "--quiet", "--force", commit])?;
+        // Of a git that was killed.
+        let _ = fs::remove_file(workspace.join(".git/index.lock"));
+        git(
+            workspace,
+            &["checkout", "--quiet", "--force", "--detach", commit],
+        )?;
         // Not what git ignores, or everything would be built anew.
-        git(workspace, &["clean", "-fdq"])?;
+        git(workspace, &["clean", "-ffdq"])?;
         Ok(())
     }
 
@@ -386,22 +448,25 @@ mod unix {
         let repository = |name: &str| tasks["repository"][name].as_str().ok_or("no repository");
         let (url, commit) = (repository("url")?, repository("commit")?);
         clone(url, commit)?;
+        let until = Instant::now() + Duration::from_secs_f64(given.minutes * 60.0);
         for variant in &given.variants {
             variant.prepare(given, commit)?;
         }
         let tasks: Vec<(&String, &Value)> =
             tasks["tasks"].as_object().into_iter().flatten().collect();
-        let until = Instant::now() + Duration::from_secs_f64(given.minutes * 60.0);
         let (mut longest, mut spent) = (Duration::ZERO, 0.0);
         for number in 0..given.rounds * tasks.len() {
             let began = Instant::now();
-            if until.saturating_duration_since(began) <= longest || spent >= given.dollars {
+            let dollars = given.of_a_run() * given.variants.len() as f64;
+            if until.saturating_duration_since(began) <= longest || spent + dollars > given.dollars
+            {
                 break;
             }
             let task = tasks[number % tasks.len()];
-            let once = |variant| once(given, variant, task, commit, until, given.dollars - spent);
-            // Not always the same one first.
-            let first = number % given.variants.len();
+            let comparison = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+            let once = |variant| once(given, variant, task, commit, until, comparison);
+            // Not always the same one first, in no task.
+            let first = (number + number / tasks.len()) % given.variants.len();
             let (later, sooner) = given.variants.split_at(first);
             let order = sooner.iter().chain(later);
             let rows: Vec<Fallible<Option<Value>>> = if given.provider().is_some() {
@@ -415,6 +480,7 @@ mod unix {
             let rows: Vec<Option<Value>> = rows.into_iter().collect::<Fallible<_>>()?;
             // Without all of them only the quick runs would count.
             let Some(rows) = rows.into_iter().collect::<Option<Vec<Value>>>() else {
+                eprintln!("{}: not counted, the time is over", task.0);
                 break;
             };
             let file = kept().join("runs.jsonl");
@@ -434,7 +500,6 @@ mod unix {
     /// Once, with all that the server needs built.
     fn clone(url: &str, commit: &str) -> Fallible<()> {
         let (ready, unready) = (kept().join("helix"), kept().join("unready"));
-        fs::create_dir_all(kept().join("logs"))?;
         if ready.exists() {
             return Ok(());
         }
@@ -458,16 +523,15 @@ mod unix {
         (name, task): (&String, &Value),
         commit: &str,
         until: Instant,
-        dollars: f64,
+        comparison: u64,
     ) -> Fallible<Option<Value>> {
         let left = until.saturating_duration_since(Instant::now()).as_secs();
         if left == 0 {
             return Ok(None);
         }
-        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        let log = kept().join(format!("logs/{now}-{name}-{}.jsonl", variant.name));
+        let log = kept().join(format!("logs/{comparison}-{name}-{}.jsonl", variant.name));
         let prompt = task["prompt"].as_str().ok_or("no prompt")?.to_owned() + RULES;
-        let mut agent = variant.agent(given, &prompt, RUN.min(left), dollars.min(RUN_DOLLARS));
+        let mut agent = variant.agent(given, &prompt, RUN.min(left))?;
         let began = Instant::now();
         let status = agent.stdout(fs::File::create(&log)?).status()?;
         let seconds = began.elapsed().as_secs();
@@ -497,16 +561,30 @@ mod unix {
         };
         let right = why.is_empty();
         let said = if right { "right" } else { &why };
-        eprintln!("{name} {}: {seconds} s, {said}", variant.name);
+        let asked = ended
+            .tools
+            .iter()
+            .filter(|(name, _)| name.contains("scia_"));
+        let asked: usize = asked.map(|(_, calls)| calls).sum();
+        eprintln!(
+            "{name} {}: {seconds} s, {asked} calls of scia, {said}",
+            variant.name
+        );
+        // What a cut run has used stands in no log.
+        let dollars = if cut { given.of_a_run() } else { ended.dollars };
         Ok(Some(json!({
-            "model": given.model, "task": name, "variant": variant.name, "build": variant.build, "end": end,
-            "right": right, "why": why, "seconds": seconds, "inputTokens": ended.input_tokens,
-            "outputTokens": ended.output_tokens, "dollars": ended.dollars, "tools": ended.tools,
+            "comparison": comparison, "model": given.model, "task": name, "variant": variant.name,
+            "build": variant.build, "end": end, "right": right, "why": why, "seconds": seconds,
+            "inputTokens": (!cut).then_some(ended.input_tokens),
+            "outputTokens": (!cut).then_some(ended.output_tokens),
+            "dollars": dollars, "tools": ended.tools,
         })))
     }
 
     /// What is wrong with the sources that the agent has left.
     fn judge(workspace: &Path, commit: &str, task: &Value) -> Fallible<Option<String>> {
+        // Also what it has committed.
+        git(workspace, &["reset", "--quiet", commit])?;
         let got = changed(workspace)?;
         put_back(workspace, commit)?;
         if let Some(patch) = task["patch"].as_str() {
@@ -660,54 +738,100 @@ mod unix {
     }
 
     fn table(rows: &[Value], given: &Given) -> String {
-        let ours: Vec<&Value> = rows
-            .iter()
-            .filter(|row| row["model"] == given.model)
-            .collect();
-        let tasks: BTreeSet<&str> = ours.iter().filter_map(|row| row["task"].as_str()).collect();
-        let names: Vec<&str> = given.variants.iter().map(|one| one.name.as_str()).collect();
-        let mut table = format!(
-            "| task | {} |\n|---{}|\n",
-            names.join(" | "),
-            "|---".repeat(names.len())
-        );
-        for task in tasks.into_iter().map(Some).chain([None]) {
-            let cells = given.variants.iter().map(|variant| {
-                let of_variant = |row: &&&Value| {
-                    row["variant"] == *variant.name
-                        && row["build"] == *variant.build
-                        && task.is_none_or(|task| row["task"] == task)
-                };
-                cell(&ours.iter().filter(of_variant).copied().collect::<Vec<_>>())
-            });
-            let cells: Vec<String> = cells.collect();
-            table += &format!("| {} | {} |\n", task.unwrap_or("all"), cells.join(" | "));
+        // The comparisons of each task, with one row for each variant.
+        let mut tasks: BTreeMap<&str, BTreeMap<u64, Vec<&Value>>> = BTreeMap::new();
+        for variant in &given.variants {
+            let same = |row: &&Value| {
+                row["model"] == given.model
+                    && row["variant"] == *variant.name
+                    && row["build"] == *variant.build
+            };
+            for row in rows.iter().filter(same) {
+                let task = tasks.entry(row["task"].as_str().unwrap_or_default());
+                let comparison = row["comparison"].as_u64().unwrap_or_default();
+                task.or_default().entry(comparison).or_default().push(row);
+            }
         }
-        table
+        for comparisons in tasks.values_mut() {
+            comparisons.retain(|_, rows| rows.len() == given.variants.len());
+        }
+        let names: Vec<&str> = given.variants.iter().map(|one| one.name.as_str()).collect();
+        let lines = "|---".repeat(names.len());
+        let mut table = format!("| task | {} |\n|---{lines}|\n", names.join(" | "));
+        let mut all: Vec<Cell> = names.iter().map(|_| Cell::default()).collect();
+        for (task, comparisons) in tasks {
+            let cells: Vec<Cell> = (0..names.len())
+                .map(|at| {
+                    Cell::of(
+                        &comparisons
+                            .values()
+                            .map(|rows| rows[at])
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect();
+            all.iter_mut()
+                .zip(&cells)
+                .for_each(|(all, cell)| all.add(cell));
+            table += &line(task, &cells);
+        }
+        table + &line("all", &all)
     }
 
-    /// Right answers, and the medians of the time and of the tokens that the model has read.
-    fn cell(rows: &[&Value]) -> String {
-        if rows.is_empty() {
-            return "–".to_owned();
+    fn line(name: &str, cells: &[Cell]) -> String {
+        let cells: Vec<String> = cells.iter().map(Cell::to_string).collect();
+        format!("| {name} | {} |\n", cells.join(" | "))
+    }
+
+    #[derive(Default)]
+    struct Cell {
+        runs: usize,
+        right: usize,
+        seconds: f64,
+        tokens: f64,
+        dollars: f64,
+    }
+
+    impl Cell {
+        fn of(rows: &[&Value]) -> Self {
+            let median = |name: &str| {
+                let values = rows.iter().filter_map(|row| row[name].as_f64());
+                let mut values: Vec<f64> = values.collect();
+                values.sort_by(f64::total_cmp);
+                let middle = [values.len().saturating_sub(1) / 2, values.len() / 2];
+                middle.iter().filter_map(|at| values.get(*at)).sum::<f64>() / 2.0
+            };
+            Self {
+                runs: rows.len(),
+                right: rows.iter().filter(|row| row["right"] == true).count(),
+                seconds: median("seconds"),
+                tokens: median("inputTokens"),
+                dollars: rows.iter().filter_map(|row| row["dollars"].as_f64()).sum(),
+            }
         }
-        let median = |name: &str| {
-            let mut values: Vec<u64> = rows.iter().filter_map(|row| row[name].as_u64()).collect();
-            values.sort_unstable();
-            values.get(values.len() / 2).copied().unwrap_or_default()
-        };
-        let right = rows.iter().filter(|row| row["right"] == true).count();
-        let dollars: f64 = rows.iter().filter_map(|row| row["dollars"].as_f64()).sum();
-        let mut cell = format!(
-            "{right} of {}, {} s, {}k",
-            rows.len(),
-            median("seconds"),
-            median("inputTokens") / 1000
-        );
-        if dollars > 0.0 {
-            cell += &format!(", ${dollars:.2}");
+
+        fn add(&mut self, other: &Self) {
+            self.runs += other.runs;
+            self.right += other.right;
+            self.seconds += other.seconds;
+            self.tokens += other.tokens;
+            self.dollars += other.dollars;
         }
-        cell
+    }
+
+    impl std::fmt::Display for Cell {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            let thousands = self.tokens / 1000.0;
+            write!(
+                f,
+                "{} of {}, {:.0} s, {thousands:.0}k",
+                self.right, self.runs, self.seconds
+            )?;
+            if self.dollars > 0.0 {
+                write!(f, ", ${:.2}", self.dollars)?;
+            }
+            Ok(())
+        }
     }
 
     #[cfg(test)]
@@ -807,24 +931,66 @@ mod unix {
         }
 
         #[test]
-        fn the_table_has_only_rows_of_this_model_and_these_builds() {
-            let given = given("m,search=,scia=a mcp").unwrap();
-            let row = |model: &str, variant: &str, build: &str, right: bool, seconds: u64| {
-                json!({"model": model, "task": "c1", "variant": variant, "build": build, "right": right,
-                    "seconds": seconds, "inputTokens": 1000 * seconds, "dollars": 0.01})
+        fn the_table_has_only_whole_comparisons_of_this_model_and_these_builds() {
+            let mut given = given("m,search=,scia=a mcp").unwrap();
+            given.variants[1].build = "new".to_owned();
+            let row = |comparison: u64,
+                       model: &str,
+                       task: &str,
+                       build: &str,
+                       right: bool,
+                       seconds: u64| {
+                let variant = if build.is_empty() { "search" } else { "scia" };
+                json!({"comparison": comparison, "model": model, "task": task, "variant": variant, "build": build,
+                    "right": right, "seconds": seconds, "inputTokens": 1000 * seconds, "dollars": 0.01})
             };
+            let mut slow = row(2, "m", "c1", "new", false, 240);
+            slow["inputTokens"] = Value::Null;
             let rows = [
-                row("m", "search", "none", true, 30),
-                row("m", "search", "none", false, 90),
-                row("m", "search", "none", true, 40),
-                row("n", "search", "none", true, 1),
-                row("m", "scia", "of before", true, 1),
+                row(1, "m", "c1", "", true, 30),
+                row(1, "m", "c1", "new", true, 10),
+                row(2, "m", "c1", "", false, 40),
+                slow,
+                row(3, "m", "c2", "", true, 5),
+                row(3, "m", "c2", "new", true, 6),
+                // None of these has both.
+                row(4, "m", "c1", "", true, 1),
+                row(4, "m", "c1", "old", true, 1),
+                row(5, "n", "c1", "", true, 1),
+                row(5, "n", "c1", "new", true, 1),
             ];
-            let cells = "2 of 3, 40 s, 40k, $0.03 | –";
-            let expected = format!(
-                "| task | search | scia |\n|---|---|---|\n| c1 | {cells} |\n| all | {cells} |\n"
-            );
+            let expected = "| task | search | scia |\n|---|---|---|\n\
+                | c1 | 1 of 2, 35 s, 35k, $0.02 | 1 of 2, 125 s, 10k, $0.02 |\n\
+                | c2 | 1 of 1, 5 s, 5k, $0.01 | 1 of 1, 6 s, 6k, $0.01 |\n\
+                | all | 2 of 3, 40 s, 40k, $0.03 | 2 of 3, 131 s, 16k, $0.03 |\n";
             assert_eq!(table(&rows, &given), expected);
+        }
+
+        #[test]
+        fn a_run_is_judged_by_all_it_has_changed() {
+            let place = tempfile::tempdir().unwrap();
+            let place = place.path();
+            let user = ["-c", "user.name=a", "-c", "user.email=a@b.c"];
+            let commit = || {
+                git(
+                    place,
+                    &[&user[..], &["commit", "--quiet", "--message=a"]].concat(),
+                )
+            };
+            fs::write(place.join("a.rs"), "fn a() {}\n").unwrap();
+            git(place, &["init", "--quiet"]).unwrap();
+            git(place, &["add", "."]).unwrap();
+            commit().unwrap();
+            let first = git(place, &["rev-parse", "HEAD"]).unwrap();
+            let read_only = json!({});
+            assert_eq!(judge(place, first.trim(), &read_only).unwrap(), None);
+            fs::write(place.join("a.rs"), "fn b() {}\n").unwrap();
+            git(place, &["add", "."]).unwrap();
+            commit().unwrap();
+            let wrong = Some("wrong changes: a.rs".to_owned());
+            assert_eq!(judge(place, first.trim(), &read_only).unwrap(), wrong);
+            // And all is as before.
+            assert_eq!(judge(place, first.trim(), &read_only).unwrap(), None);
         }
     }
 }
