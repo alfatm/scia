@@ -69,7 +69,12 @@ impl Shop {
     }
 
     fn ask_with(&mut self, line: &str, input: &str) -> String {
-        let words = line.split(' ').map(str::to_owned);
+        // What stands between quotes is one word.
+        let parts = line.split('"').enumerate();
+        let words = parts.flat_map(|(at, part)| match at % 2 {
+            0 => part.split_whitespace().map(str::to_owned).collect(),
+            _ => vec![part.to_owned()],
+        });
         let (text, code) = self.run(&words.collect::<Vec<_>>(), input);
         let failed = if code == 0 {
             String::new()
@@ -88,6 +93,8 @@ impl Shop {
             .current_dir(self.workspace())
             .env("XDG_CONFIG_HOME", self.root.join("config"))
             .env("XDG_STATE_HOME", self.root.join("state"))
+            // The language server builds too, and not where these tests are built.
+            .env("CARGO_TARGET_DIR", self.root.join("target"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -108,10 +115,7 @@ impl Shop {
     /// Applies what this command previews, once with each of these options.
     fn change(&mut self, line: &str, input: &str, applies: &[&str]) {
         let preview = self.ask_with(line, input);
-        let id = preview
-            .split_whitespace()
-            .find(|word| word.starts_with("prv_"));
-        let id = id.unwrap_or_else(|| panic!("no preview: {preview}"));
+        let id = word_after(&preview, "previewId  ");
         for options in applies {
             self.ask(format!("apply {id} {options}").trim_end());
         }
@@ -142,6 +146,10 @@ impl Shop {
         settings.set_prepend_module_to_snapshot(false);
         settings.add_filter(r"prv_[0-9a-f]{32}", "ID");
         settings.add_filter(r"expiresAt  \S+", "expiresAt  TIME");
+        settings.add_filter(
+            &format!(r#""{}""#, env!("CARGO_PKG_VERSION")),
+            "\"VERSION\"",
+        );
         settings.bind(|| insta::assert_snapshot!(name, self.transcript));
     }
 }
@@ -157,6 +165,13 @@ fn copy(from: &Path, to: &Path) {
             std::fs::copy(entry.path(), to).unwrap();
         }
     }
+}
+
+fn word_after<'a>(text: &'a str, label: &str) -> &'a str {
+    let (_, rest) = text
+        .split_once(label)
+        .unwrap_or_else(|| panic!("no {label}in {text}"));
+    rest.split_whitespace().next().unwrap()
 }
 
 /// As `scia setup` writes it.
@@ -217,6 +232,9 @@ fn questions_about_rust() {
     ] {
         shop.ask(line);
     }
+    let page = shop.ask("refs Stock/add --limit=1");
+    let next = word_after(&page, "offset ");
+    shop.ask(&format!("refs Stock/add --limit=1 --offset={next}"));
     shop.compare("rust");
 }
 
@@ -268,8 +286,20 @@ fn edits() {
     let label =
         "export function label(named: Named, long: boolean): string {\n  return named.name;\n}";
     shop.change("replace label --stdin", label, &["--diagnostics"]);
-    shop.change("delete unused", "", &[""]);
+    shop.change("delete unused", "", &["", ""]);
     shop.ask("changes");
+    let code = "--file src/stock.rs --text self.goods.get_mut(name)";
+    shop.ask(&format!("actions {code}"));
+    let extract = format!("act \"Extract into variable\" {code}");
+    shop.change(&extract, "", &[""]);
+    let len = "    pub fn len(&self) -> usize {\n        self.goods.len()\n    }\n";
+    let preview = shop.ask_with("replace Stock/len --stdin", len);
+    // By someone else, after the preview.
+    let file = shop.workspace().join("src/stock.rs");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text + "\n// Closed on Sundays.\n").unwrap();
+    let id = word_after(&preview, "previewId  ");
+    shop.ask(&format!("apply {id}"));
     let written = shop.git(&["diff"]);
     shop.transcript.push_str(&format!("$ git diff\n{written}"));
     shop.compare("edits");
@@ -281,6 +311,7 @@ fn edits() {
 fn mcp() {
     let mut shop = Shop::new("mcp");
     let call = |name: &str, arguments: Value| json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "a", "version": "1"}}});
     let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
     let code = "add = {c.path for c in s.calls('Stock/add')}\nsorted(add - {c.path for c in s.calls('Basket/add')})";
     let whole = "s.refs(['Stock/add', 'Basket/add'])";
@@ -288,6 +319,7 @@ fn mcp() {
         (
             "mcp",
             vec![
+                hello.clone(),
                 list.clone(),
                 call("refs", json!({"symbol": "Stock/add"})),
                 call("refs", json!({"name": "add"})),
@@ -296,6 +328,7 @@ fn mcp() {
         (
             "mcp --repl",
             vec![
+                hello,
                 list,
                 call("repl", json!({"session": "a", "code": code})),
                 call("repl", json!({"session": "a", "code": whole})),

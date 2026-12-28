@@ -19,4 +19,4 @@ RUN mkdir src && touch src/lib.rs && cargo fetch --locked && chmod -R a+rwX "$CA
 RUN git config --system safe.directory "*"
 # As the user who calls it, so that accepted answers belong to them.
 ENV HOME=/tmp CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=/target
-CMD ["cargo", "test", "--locked", "--test", "answers", "--", "--ignored"]
+CMD ["cargo", "test", "--locked", "--test", "answers", "--", "--include-ignored"]

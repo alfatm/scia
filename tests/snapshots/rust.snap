@@ -79,11 +79,12 @@ checked: 1 other places in Rust files look like a use, and the server says that 
   tests/shop.rs:9:11  what_is_bought_leaves_the_stock  stock.add("чай", 2);
 
 $ scia refs Stock/add --count
-! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
-!   and 2 more, 2 of them in files that git leaves out: `refs --all` for this symbol alone, without `--count`, lists them all, `refs --in PATH` those of one file or directory
+!   downloaded/copy.rs:2  stock.add("a", 1);
+!   downloaded/copy.rs:3  stock.add("b", 2);
 checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
 3 references (LSP scope)
   src/lib.rs  2
@@ -115,11 +116,12 @@ $ scia refs Stock/add --format=json
 {"command":"refs","meta":{"completeness":"unknown","server":"rust","truncated":false,"warnings":[{"code":"unresolved_uses","message":"5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:\nsrc/lib.rs:29  stock.add(\"late\", 1);\nsrc/lib.rs:35  $stock.add($name, 100)\nsrc/stock.rs:14  /// stock.add(\"чай\", 2);\ndownloaded/copy.rs:2  stock.add(\"a\", 1);\ndownloaded/copy.rs:3  stock.add(\"b\", 2);"}]},"ok":true,"result":{"elsewhere":{"namesakes":[],"total":1,"unknown":5},"items":[{"column":15,"endColumn":18,"endLine":15,"file":"src/lib.rs","line":15},{"column":15,"endColumn":18,"endLine":23,"file":"src/lib.rs","line":23},{"column":11,"endColumn":14,"endLine":9,"file":"tests/shop.rs","line":9}],"page":{"left":[],"list":"3-9f03fc","offset":0,"total":3},"total":3},"schemaVersion":1,"workspace":"/tmp/answers/rust/shop"}
 
 $ scia refs Stock/add|Basket/add|Stock/gone
-! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out; look at each:
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
 !   src/lib.rs:29  stock.add("late", 1);
 !   src/lib.rs:35  $stock.add($name, 100)
 !   src/stock.rs:14  /// stock.add("чай", 2);
-!   and 2 more, 2 of them in files that git leaves out: `refs --all` for this symbol alone, without `--count`, lists them all, `refs --in PATH` those of one file or directory
+!   downloaded/copy.rs:2  stock.add("a", 1);
+!   downloaded/copy.rs:3  stock.add("b", 2);
 ! warning symbols_failed: 1 of 3 symbols gave no answer; what each lacks stands under its name
 ! partial
 symbol Stock/add
@@ -269,3 +271,25 @@ $ scia refs Basket/add --file=src/lib.rs --position=13:12
 !   downloaded/copy.rs:3  stock.add("b", 2);
 1 references (LSP scope)
   src/lib.rs:13:12  basket.add(name, taken);
+
+$ scia refs Stock/add --limit=1
+! NOT COMPLETE: uses 1-1 of 3; for the next ones make the same call with offset 1/3-9f03fc
+! warning unresolved_uses: 5 lines hold `add` and are in no list of uses, because the server does not know what it is there or has left them out, 2 of them, the last, in files that git leaves out; look at each:
+!   src/lib.rs:29  stock.add("late", 1);
+!   src/lib.rs:35  $stock.add($name, 100)
+!   src/stock.rs:14  /// stock.add("чай", 2);
+!   downloaded/copy.rs:2  stock.add("a", 1);
+!   downloaded/copy.rs:3  stock.add("b", 2);
+! partial
+! truncated: limit
+checked: 1 other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below
+3 references (LSP scope)
+not shown: src/lib.rs 1, tests/shop.rs 1; `--in PATH` gives those of one file or directory
+  src/lib.rs:15:15  stock.add(name, 0);
+
+$ scia refs Stock/add --limit=1 --offset=1/3-9f03fc
+! NOT COMPLETE: uses 2-2 of 3; for the next ones make the same call with offset 2/3-9f03fc
+! partial
+! truncated: limit
+3 references (LSP scope)
+  src/lib.rs:23:15  stock.add(&name, count);

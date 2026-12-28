@@ -29,8 +29,7 @@ test-languages:
 
 # the answers in tests/snapshots, in a container without a network; `just answers accept` writes them anew
 answers mode="check":
-    docker build --quiet --tag scia-answers --file tests/answers/Dockerfile .
     mkdir -p tests/snapshots target/answers
     docker run --rm --network none --user "$(id -u):$(id -g)" \
         --volume "$PWD:/scia:ro" --volume "$PWD/tests/snapshots:/scia/tests/snapshots" --volume "$PWD/target/answers:/target" \
-        --env INSTA_UPDATE={{ if mode == "accept" { "always" } else { "no" } }} scia-answers
+        --env INSTA_UPDATE={{ if mode == "accept" { "always" } else { "no" } }} "$(docker build --quiet --file tests/answers/Dockerfile .)"

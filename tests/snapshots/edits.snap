@@ -267,6 +267,14 @@ receiptId  ID
 sessionSynchronized  true
 packages/api/src/orders.ts  sha256:211e723e7f0e55bc67b5bb3c2ee700cde9958a1440a366aeed418445c1d30db8
 
+$ scia apply ID
+filesystemState  changed
+outcome  already_applied
+previewId  ID
+receiptId  ID
+sessionSynchronized  true
+packages/api/src/orders.ts  sha256:211e723e7f0e55bc67b5bb3c2ee700cde9958a1440a366aeed418445c1d30db8
+
 $ scia changes
 since 0bca3b8243b2, 7 changed files read: 6 definitions removed, moved or with another signature or type; 8 lines that may use them not changed: look at each; 7 changed only inside, not looked into
 Orders/place removed  packages/api/src/orders.ts  lines left: 1
@@ -288,6 +296,57 @@ impl Stock/len changed  src/stock.rs  lines left: 1; it has 1 use
   now  pub fn len(&self, all: bool) -> usize
   src/price.rs:15  self.len() as u32
 nothing left: unused, impl Stock/forgotten
+
+$ scia actions --file src/stock.rs --text self.goods.get_mut(name)
+refactor.extract  Extract into variable
+refactor.extract  Extract into function
+
+$ scia act "Extract into variable" --file src/stock.rs --text self.goods.get_mut(name)
+expiresAt  TIME
+previewId  ID
+src/stock.rs  2
+--- src/stock.rs
++++ src/stock.rs
+@@ -19,7 +19,8 @@
+ 
+     /// Takes as many as there are; `add` puts them back.
+     pub fn take(&mut self, name: &str, count: u32) -> u32 {
+-        let there = self.goods.get_mut(name);
++        let get_mut = self.goods.get_mut(name);
++        let there = get_mut;
+         let taken = there.as_ref().map_or(0, |there| count.min(**there));
+         if let Some(there) = there {
+             *there -= taken;
+write it with: scia apply ID
+
+$ scia apply ID
+filesystemState  changed
+outcome  applied
+previewId  ID
+receiptId  ID
+sessionSynchronized  true
+src/stock.rs  sha256:581204fceec40ff307e790c69b0ef76bcc255bbf4a5edb7223124bcb9a0cc090
+
+$ scia replace Stock/len --stdin
+expiresAt  TIME
+previewId  ID
+src/stock.rs  1
+--- src/stock.rs
++++ src/stock.rs
+@@ -32,7 +32,7 @@
+         Self::default()
+     }
+ 
+-    pub fn len(&self, all: bool) -> usize {
++    pub fn len(&self) -> usize {
+         self.goods.len()
+     }
+ }
+write it with: scia apply ID
+
+$ scia apply ID
+error mutation_refused: The Preview no longer matches the Workspace filesystem. Nothing was written. `scia preview show` names the files that changed; if it names none, the language server was restarted. Read the code again and make a new preview.
+(exit 5)
 
 $ git diff
 diff --git a/packages/api/src/orders.ts b/packages/api/src/orders.ts
@@ -381,10 +440,10 @@ index 2528afb..c84b7ea 100644
  }
  
 diff --git a/src/stock.rs b/src/stock.rs
-index 31c74fb..b9a71d6 100644
+index 31c74fb..966950f 100644
 --- a/src/stock.rs
 +++ b/src/stock.rs
-@@ -13,7 +13,7 @@ impl Stock {
+@@ -13,13 +13,14 @@ impl Stock {
      /// let mut stock = shop::stock::Stock::default();
      /// stock.add("чай", 2);
      /// ```
@@ -393,7 +452,15 @@ index 31c74fb..b9a71d6 100644
          *self.goods.entry(name.to_owned()).or_default() += count;
      }
  
-@@ -27,12 +27,11 @@ impl Stock {
+     /// Takes as many as there are; `add` puts them back.
+     pub fn take(&mut self, name: &str, count: u32) -> u32 {
+-        let there = self.goods.get_mut(name);
++        let get_mut = self.goods.get_mut(name);
++        let there = get_mut;
+         let taken = there.as_ref().map_or(0, |there| count.min(**there));
+         if let Some(there) = there {
+             *there -= taken;
+@@ -27,12 +28,13 @@ impl Stock {
          taken
      }
  
@@ -410,6 +477,8 @@ index 31c74fb..b9a71d6 100644
 +        self.goods.len()
      }
  }
++
++// Closed on Sundays.
 diff --git a/tests/shop.rs b/tests/shop.rs
 index 59ce342..61e4b55 100644
 --- a/tests/shop.rs
