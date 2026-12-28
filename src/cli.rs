@@ -860,7 +860,7 @@ fn requested_format(arguments: &[OsString]) -> Format {
     }
 }
 
-fn parse_duration(text: &str) -> Result<Duration, String> {
+pub(crate) fn parse_duration(text: &str) -> Result<Duration, String> {
     let digits = text.trim_end_matches(|character: char| !character.is_ascii_digit());
     let unit_ms = match &text[digits.len()..] {
         "ms" => 1,

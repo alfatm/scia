@@ -31,8 +31,11 @@ fn main() -> ExitCode {
     if arguments.get(1).is_some_and(|word| word == "backend") {
         return backend(&arguments);
     }
-    if arguments.len() == 2 && arguments[1] == "mcp" {
-        return serve();
+    let words: Vec<_> = arguments.iter().skip(1).collect();
+    match words.as_slice() {
+        [mcp] if *mcp == "mcp" => return serve(false),
+        [mcp, repl] if *mcp == "mcp" && *repl == "--repl" => return serve(true),
+        _ => {}
     }
     if arguments.len() == 2 && arguments[1] == "hint" {
         let said = hint::run();
@@ -94,8 +97,8 @@ fn backend(arguments: &[OsString]) -> ExitCode {
     exit
 }
 
-fn serve() -> ExitCode {
-    let served = mcp::serve();
+fn serve(repl: bool) -> ExitCode {
+    let served = mcp::serve(repl);
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

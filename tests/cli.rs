@@ -5601,3 +5601,236 @@ fn what_a_change_has_forgotten_is_told_with_its_doubts() {
         "{refused}"
     );
 }
+
+/// `scia mcp --repl` with one client.
+struct Repl {
+    scia: std::process::Child,
+    requests: std::process::ChildStdin,
+    answers: std::io::Lines<BufReader<std::process::ChildStdout>>,
+}
+
+impl Repl {
+    fn new(fixture: &Fixture) -> Self {
+        let mut scia = fixture
+            .command(&fixture.workspace().join("src"), &["mcp", "--repl"])
+            .spawn()
+            .unwrap();
+        Self {
+            requests: scia.stdin.take().unwrap(),
+            answers: BufReader::new(scia.stdout.take().unwrap()).lines(),
+            scia,
+        }
+    }
+
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        let request = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params});
+        writeln!(self.requests, "{request}").unwrap();
+        serde_json::from_str(&self.answers.next().unwrap().unwrap()).unwrap()
+    }
+
+    fn call(&mut self, arguments: Value) -> (String, bool) {
+        let answer = self.ask(
+            "tools/call",
+            json!({"name": "repl", "arguments": arguments}),
+        );
+        let result = &answer["result"];
+        let text = result["content"][0]["text"].as_str().unwrap().to_owned();
+        (text, result["isError"].as_bool().unwrap())
+    }
+
+    /// Of code that must not fail.
+    fn answer(&mut self, session: &str, code: &str) -> String {
+        let (text, failed) = self.call(json!({"code": code, "session": session}));
+        assert!(!failed, "{text}");
+        text
+    }
+
+    /// The ID of a new session with the variables of `code`, and what it printed.
+    fn start(&mut self, code: &str) -> (String, String) {
+        let text = self.answer("", code);
+        let (first, rest) = text.split_once('\n').unwrap();
+        let id = first.split(' ').nth(1).unwrap().to_owned();
+        assert!(
+            first.starts_with("session ") && first.contains(" keeps "),
+            "{text}"
+        );
+        (id, rest.to_owned())
+    }
+
+    fn end(mut self) {
+        drop(self.requests);
+        assert!(self.scia.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
+    let fixture = Fixture::cold();
+    let mut repl = Repl::new(&fixture);
+    let tools = repl.ask("tools/list", json!({}))["result"]["tools"].take();
+    assert_eq!(tools.as_array().unwrap().len(), 1, "{tools}");
+    let refused = repl.ask("tools/call", json!({"name": "refs", "arguments": {}}));
+    assert_eq!(refused["error"]["code"], -32602);
+
+    // The places are those of the command itself.
+    let expected = fixture
+        .scia(&["refs", "UserService/create", "--group-by=symbol"])
+        .ok();
+    let items = expected["result"]["items"].as_array().unwrap();
+    let expected: Vec<String> = items
+        .iter()
+        .map(|item| format!("{}:{} {}", item["file"], item["line"], item["symbol"]))
+        .collect();
+    let expected = expected
+        .join("\n")
+        .replace('"', "")
+        .replace(" null", " None");
+    let (session, listed) = repl.start(
+        "uses = s.refs('UserService/create')\nfor u in uses:\n    print(f'{u.file}:{u.line} {u.symbol}')",
+    );
+    assert!(!expected.is_empty());
+    assert_eq!(listed, expected);
+    let counted = repl.answer(
+        &session,
+        "len(uses), uses.total, len({u.file for u in uses})",
+    );
+    assert!(
+        counted.starts_with(&format!("({}, {}, ", items.len(), items.len())),
+        "{counted}"
+    );
+
+    // Another agent has the same server, and not these variables.
+    let (other, failed) = repl.call(json!({"code": "uses"}));
+    assert!(failed && other.contains("NameError"), "{other}");
+    let (gone, failed) = repl.call(json!({"code": "1", "session": "1-1"}));
+    assert!(failed && gone.contains("session_unknown"), "{gone}");
+
+    let two = repl.answer(
+        &session,
+        "{one.symbol: one.refs.total for one in s.refs(['UserService/create', 'OrderService/create'], count=True)}",
+    );
+    assert!(
+        two.contains(&format!("'UserService/create': {}", items.len())),
+        "{two}"
+    );
+    // A flag that is not set, a field of another form of the answer, and one that no answer has.
+    assert_eq!(repl.answer(&session, "print(uses[0].external)"), "None");
+    for (code, expected) in [
+        ("uses.symbols", "this answer has no 'symbols'"),
+        (
+            "uses[0].name",
+            "there is no field 'name'; there are: column, endColumn",
+        ),
+        ("s.refs('NoSuchThing')", "SciaError: symbol_not_found"),
+        ("s.refs('create', name='a')", "refs has no parameter"),
+        ("return uses", "leave out `return`"),
+    ] {
+        let (text, failed) = repl.call(json!({"code": code, "session": session}));
+        assert!(failed && text.contains(expected), "{code}: {text}");
+    }
+    let known = repl.answer(&session, "s.info('refs')");
+    for part in [
+        "in_: Only the uses",
+        "total: null when",
+        "      symbol: the definition",
+    ] {
+        assert!(known.contains(part), "{part}: {known}");
+    }
+    repl.end();
+}
+
+#[test]
+fn what_an_answer_in_the_repl_lacks_is_told_whatever_the_code_keeps() {
+    let fixture = Fixture::cold();
+    let mut repl = Repl::new(&fixture);
+    let (session, text) = repl.start("n = len(s.refs('UserService/create', limit=1))\nn");
+    let (first, rest) = text.split_once('\n').unwrap();
+    assert!(
+        first.starts_with("! ") && first.contains("NOT COMPLETE: only 0 to 1 of"),
+        "{text}"
+    );
+    assert_eq!(rest, "1");
+    let text = repl.answer(&session, "_ = s.refs('UserService/create|NoSuchThing')");
+    assert!(
+        text.contains("NoSuchThing FAILED: symbol_not_found"),
+        "{text}"
+    );
+    // Also when the code fails.
+    let (text, failed) = repl.call(json!({"code": "s.refs('UserService/create', limit=1)\n1/0"}));
+    assert!(
+        failed && text.contains("NOT COMPLETE") && text.contains("ZeroDivisionError"),
+        "{text}"
+    );
+
+    let (text, _) = repl.call(json!({"code": "print('я' * 5000)", "max_output_bytes": 1000}));
+    assert!(
+        text.starts_with("! NOT COMPLETE: the output has 10001 "),
+        "{text}"
+    );
+    // What was cut does not come up in the next answer, nor does what a program prints.
+    let text = repl.answer(&session, "import subprocess\nprint('a' * 40000)");
+    assert!(text.starts_with("! NOT COMPLETE"), "{text}");
+    let text = repl.answer(&session, "_ = subprocess.run(['echo', 'b'])");
+    assert_eq!(text, "b");
+    repl.end();
+}
+
+#[test]
+fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
+    let fixture = Fixture::cold();
+    let before = fixture.digests();
+    let mut repl = Repl::new(&fixture);
+    let (text, failed) = repl.call(json!({
+        "code": "p = s.rename('OrderService/create', 'open')\ns.apply(p.previewId)"
+    }));
+    assert!(failed && text.contains("preview_not_shown"), "{text}");
+    assert_eq!(fixture.digests(), before);
+
+    let (session, text) = repl
+        .start("uses = s.refs('OrderService/create')\np = s.rename('OrderService/create', 'open')");
+    assert!(text.contains("was made and not shown whole"), "{text}");
+    let apply = json!({"code": "s.apply(p.previewId)", "session": session});
+    let (text, failed) = repl.call(apply.clone());
+    assert!(failed && text.contains("preview_not_shown"), "{text}");
+    // A part is not enough.
+    let (text, _) = repl.call(json!({"code": "p", "session": session, "max_output_bytes": 100}));
+    assert!(text.contains("NOT COMPLETE"), "{text}");
+    let (text, failed) = repl.call(apply.clone());
+    assert!(failed && text.contains("preview_not_shown"), "{text}");
+
+    let text = repl.answer(&session, "p");
+    assert!(text.contains("orders.open()"), "{text}");
+    assert_eq!(fixture.digests(), before);
+    let (text, failed) = repl.call(apply);
+    assert!(!failed, "{text}");
+    assert!(fixture.text("tests/service.rs").contains("orders.open()"));
+    let text = repl.answer(&session, "len(uses)");
+    assert!(
+        text.contains("is from an earlier call") && text.contains("ask again"),
+        "{text}"
+    );
+    repl.end();
+}
+
+#[test]
+fn code_in_the_repl_that_does_not_end_is_stopped_and_keeps_its_variables() {
+    let fixture = Fixture::cold();
+    let mut repl = Repl::new(&fixture);
+    let (session, _) = repl.start("a = 1");
+    let endless = "b = 2\nwhile True:\n    try:\n        pass\n    except Exception:\n        pass";
+    let (text, failed) = repl.call(json!({"code": endless, "session": session, "timeout": "1s"}));
+    assert!(
+        failed && text.contains("error timeout: stopped after 1 s"),
+        "{text}"
+    );
+    assert_eq!(repl.answer(&session, "a + b"), "3");
+
+    let (text, failed) = repl.call(json!({"code": "import os\nos._exit(3)", "session": session}));
+    assert!(
+        failed && text.contains("session_ended") && text.contains("recovery_status"),
+        "{text}"
+    );
+    let (text, failed) = repl.call(json!({"code": "a", "session": session}));
+    assert!(failed && text.contains("session_unknown"), "{text}");
+    repl.end();
+}

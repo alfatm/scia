@@ -9,7 +9,7 @@ use crate::cli::Cli;
 use crate::output::{Exit, Failure, Meta};
 
 /// One definition for the result of each command, by the command's name, and one for each envelope.
-const ANSWERS: &str = include_str!("../assets/schema.json");
+pub const ANSWERS: &str = include_str!("../assets/schema.json");
 
 const EXIT_CODES: [(u8, &str); 7] = [
     (

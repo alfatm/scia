@@ -21,6 +21,7 @@ use crate::backend::{
 use crate::cli::{Client, GlobalOptions, default_bytes, names_in};
 use crate::gain::{Question, Session};
 use crate::output::{Exit, Failure, Format, Meta, of_each_symbol, other_symbols, tells_failure};
+use crate::repl::{self, Repl};
 use crate::schema;
 use crate::setup::NOWHERE;
 use crate::symbols::Selector;
@@ -95,26 +96,26 @@ fn offered(command: &str, option: &str) -> bool {
     }
 }
 
-struct Tool {
+pub struct Tool {
     /// As it is typed.
-    command: &'static str,
+    pub command: &'static str,
     effect: Effect,
-    description: String,
-    parameters: Vec<Parameter>,
+    pub description: String,
+    pub parameters: Vec<Parameter>,
 }
 
-struct Parameter {
+pub struct Parameter {
     /// The one clap knows.
     argument: String,
-    name: String,
-    place: Place,
+    pub name: String,
+    pub place: Place,
     required: bool,
     /// JSON Schema of the value, with its description.
-    schema: Value,
+    pub schema: Value,
 }
 
 /// Where the value goes on the command line.
-enum Place {
+pub enum Place {
     Positional,
     Option(String),
     Flag(String),
@@ -124,14 +125,14 @@ enum Place {
 
 /// A command line that a call stands for.
 #[derive(Debug, PartialEq)]
-struct Line {
+pub struct Line {
     arguments: Vec<String>,
     input: Option<String>,
     workspace: Option<String>,
 }
 
 impl Tool {
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         self.command.replace([' ', '-'], "_")
     }
 
@@ -209,7 +210,7 @@ impl Tool {
     }
 
     /// Checks only what the command line could not: scia then refuses the rest in its own words.
-    fn line(&self, given: &Map<String, Value>) -> Result<Line, String> {
+    fn line(&self, given: &Map<String, Value>, format: Format) -> Result<Line, String> {
         let known = |name: &String| self.parameters.iter().any(|known| known.name == *name);
         let unknown = given.keys().find(|name| !known(name));
         if let Some(unknown) = unknown {
@@ -225,7 +226,11 @@ impl Tool {
             ));
         }
         let mut arguments: Vec<String> = self.command.split(' ').map(str::to_owned).collect();
-        arguments.push("--format=compact".to_owned());
+        let format = match format {
+            Format::Compact => "compact",
+            Format::Json => "json",
+        };
+        arguments.push(format!("--format={format}"));
         let mut positional = Vec::new();
         let (mut input, mut workspace) = (None, None);
         for parameter in &self.parameters {
@@ -359,10 +364,13 @@ fn parameters(command: &str, argument: &clap::Arg) -> Vec<Parameter> {
 /// Answers the requests on standard input, one on each line, until it is closed. Calls run at the same time.
 ///
 /// A cancelled call runs on: one that writes must not be stopped, and the others end by their time limit.
-pub fn serve() -> std::io::Result<()> {
+///
+/// With `repl` there is one tool, in whose code the others are functions.
+pub fn serve(repl: bool) -> std::io::Result<()> {
     // Now, because later another version may stand there under a name that no longer leads to it.
     let executable = std::env::current_exe()?;
     let tools = Tool::all();
+    let repl = repl.then(Repl::default);
     let session = Session::default();
     let output = Mutex::new(std::io::stdout());
     let send = |message: &Value| {
@@ -391,12 +399,13 @@ pub fn serve() -> std::io::Result<()> {
                 session.searches_tools.store(searches, Ordering::Relaxed);
             }
             let (executable, tools, send, session) = (&executable, &tools, &send, &session);
+            let repl = repl.as_ref();
             scope.spawn(move || {
-                let answer = answer(&request, tools, |line| run(executable, line));
+                let answer = answer(&request, tools, repl, |line| run(executable, line));
                 if let Some(answer) = answer {
                     send(&answer);
                     // Now, so that the agent does not wait for it.
-                    let counted = count(session, &request, &answer, tools);
+                    let counted = count(session, &request, &answer, tools, repl.is_some());
                     if let Err(reason) = counted {
                         let _ = writeln!(std::io::stderr(), "scia: {reason}");
                     }
@@ -408,7 +417,15 @@ pub fn serve() -> std::io::Result<()> {
 }
 
 /// For `scia gain`: what this answer has cost the agent and what it has spared it.
-fn count(session: &Session, request: &Value, answer: &Value, tools: &[Tool]) -> Result<(), String> {
+///
+/// Of the REPL only what its description costs: which part of an answer the code has kept to itself is not known.
+fn count(
+    session: &Session,
+    request: &Value,
+    answer: &Value,
+    tools: &[Tool],
+    repl: bool,
+) -> Result<(), String> {
     let size = |tool: &Tool| tool.listed().to_string().len();
     let searches = session.searches_tools.load(Ordering::Relaxed);
     let loaded = |tool: &&Tool| !searches || HOT.contains(&tool.command);
@@ -418,6 +435,13 @@ fn count(session: &Session, request: &Value, answer: &Value, tools: &[Tool]) -> 
     let Some(root) = root.or_else(|| current_directory().ok()) else {
         return Ok(());
     };
+    if repl {
+        let listed = || repl::listed(tools).to_string().len() + repl::INSTRUCTIONS.len();
+        return match request["method"].as_str() {
+            Some("tools/list") => session.described(&root, "", listed()),
+            _ => Ok(()),
+        };
+    }
     if request["method"] == "tools/list" {
         let read = tools.iter().filter(|tool| loaded(tool));
         let all = INSTRUCTIONS.len() + read.map(size).sum::<usize>();
@@ -463,6 +487,7 @@ fn count(session: &Session, request: &Value, answer: &Value, tools: &[Tool]) -> 
 fn answer(
     request: &Value,
     tools: &[Tool],
+    repl: Option<&Repl>,
     run: impl Fn(&Line) -> Result<Option<Output>, String>,
 ) -> Option<Value> {
     let id = request.get("id")?;
@@ -481,27 +506,33 @@ fn answer(
                 "protocolVersion": version.unwrap_or(&VERSIONS[0]),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "scia", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": INSTRUCTIONS,
+                "instructions": repl.map_or(INSTRUCTIONS, |_| repl::INSTRUCTIONS),
             })
         }
         "ping" => json!({}),
+        "tools/list" if repl.is_some() => json!({"tools": [repl::listed(tools)]}),
         "tools/list" => json!({"tools": tools.iter().map(Tool::listed).collect::<Vec<_>>()}),
         "tools/call" => {
             let name = request["params"]["name"].as_str().unwrap_or_default();
-            let Some(tool) = tools.iter().find(|tool| tool.name() == name) else {
-                return Some(refusal(
-                    id,
-                    INVALID_PARAMS,
-                    &format!("no tool is called {name:?}"),
-                ));
-            };
+            let tool = tools.iter().find(|tool| tool.name() == name);
             let none = Map::new();
             let given = match &request["params"]["arguments"] {
                 Value::Null => &none,
                 Value::Object(given) => given,
                 _ => return Some(refusal(id, INVALID_PARAMS, "`arguments` is an object")),
             };
-            called(tool, given, run)
+            match (repl, tool) {
+                (Some(repl), _) if name == repl::NAME => {
+                    let (text, failed) =
+                        repl.call(given, tools, &|tool, given| data(tool, given, &run));
+                    json!({"content": [{"type": "text", "text": text}], "isError": failed})
+                }
+                (None, Some(tool)) => called(tool, given, run),
+                _ => {
+                    let message = format!("no tool is called {name:?}");
+                    return Some(refusal(id, INVALID_PARAMS, &message));
+                }
+            }
         }
         _ => {
             let message = format!("scia does not know the method {method:?}");
@@ -521,7 +552,9 @@ fn called(
     given: &Map<String, Value>,
     run: impl Fn(&Line) -> Result<Option<Output>, String>,
 ) -> Value {
-    let ran = tool.line(given).and_then(|line| run(&line));
+    let ran = tool
+        .line(given, Format::Compact)
+        .and_then(|line| run(&line));
     let (text, failed) = match ran {
         Ok(Some(output)) if output.status.code().is_some() => {
             // The refusal of a command line, and an answer that was lost, are on standard error.
@@ -533,6 +566,21 @@ fn called(
         Err(message) => (format!("error {message}"), true),
     };
     json!({"content": [{"type": "text", "text": text}], "isError": failed})
+}
+
+/// The JSON answer of the command, whether it succeeded or refused; or why there is none.
+fn data(
+    tool: &Tool,
+    given: &Map<String, Value>,
+    run: impl Fn(&Line) -> Result<Option<Output>, String>,
+) -> Result<Value, String> {
+    let output = tool
+        .line(given, Format::Json)
+        .and_then(|line| run(&line))?
+        .filter(|output| output.status.code().is_some())
+        .ok_or_else(|| interrupted(tool.effect).to_owned())?;
+    let answer = serde_json::from_slice(&output.stdout);
+    answer.map_err(|_| String::from_utf8_lossy(&output.stderr).trim().to_owned())
 }
 
 /// Of a command that has started and was stopped from outside.
@@ -659,11 +707,11 @@ mod tests {
     fn line(tool: &str, given: &Value) -> Result<Line, String> {
         let tools = Tool::all();
         let tool = tools.iter().find(|one| one.name() == tool).unwrap();
-        tool.line(given.as_object().unwrap())
+        tool.line(given.as_object().unwrap(), Format::Compact)
     }
 
     fn asked(request: &Value) -> Option<Value> {
-        answer(request, &Tool::all(), |_| panic!("no command is run"))
+        answer(request, &Tool::all(), None, |_| panic!("no command is run"))
     }
 
     #[test]
@@ -889,7 +937,8 @@ mod tests {
             };
             let params = json!({"name": tool, "arguments": {"id": "prv_0"}});
             let request = json!({"id": 1, "method": "tools/call", "params": params});
-            let answer = answer(&request, &Tool::all(), |_| Ok(Some(killed.clone()))).unwrap();
+            let answer =
+                answer(&request, &Tool::all(), None, |_| Ok(Some(killed.clone()))).unwrap();
             assert_eq!(answer["result"]["isError"], true);
             answer["result"]["content"][0]["text"].to_string()
         };

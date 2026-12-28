@@ -34,6 +34,7 @@ mod old_name;
 pub mod output;
 pub mod pages;
 mod projects;
+mod repl;
 pub mod resolve;
 mod rust_text;
 pub mod schema;
