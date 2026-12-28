@@ -10,6 +10,9 @@
   may be no uses did not fit. Now it shows as many of them as fit and says how many more there are.
 - **Two questions of agents that were refused are answered.** `refs` and `inspect` with `count` and `group_by` give the counts, and
   `inspect` with `refs: 0` leaves the uses out.
+- **A Rust symbol can be named with its module**, as the code does: `output::share`, `crate::output::share` or
+  `package::output::Type::method`. When others have the name the answer says where, and an edit refuses until you name the file.
+  A path through a `pub use` is refused, and the refusal tells which files have the symbol, unless they are many.
 - **Your own code comes first among the lines that the server knows nothing about.** Those in files that git leaves out, such as
   downloaded sources, come last.
 - **More names lead to their symbol.** `Type/new` is found however many types have a `new`; before, scia read 20 of the files and

@@ -15,7 +15,8 @@ use crate::output::{Completeness, Exit, Failure, Format, Meta, Report, SCHEMA_VE
 use crate::pages::{Known, Offset, Page, is_in};
 use crate::projects::{is_rust, no_server};
 use crate::resolve::{
-    MAX_FILES, Search, Target, parse_selector, range_unknown, resolve_to_read, search_workspace,
+    MAX_FILES, Search, Target, parse_selector, range_unknown, readings, resolve_to_read,
+    search_workspace,
 };
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
@@ -315,7 +316,7 @@ impl Find<'_> {
             let mut found = Vec::new();
             if self.in_scope(&file) {
                 let source = session.file(&file)?;
-                self.collect(session.workspace(), &source, &mut found);
+                self.collect(session, &source, &mut found);
             }
             let mut meta = session.meta(Completeness::Complete);
             let (result, cut) = self.sorted(found)?;
@@ -381,7 +382,7 @@ impl Find<'_> {
         let mut found = Vec::new();
         for file in files.iter().take(MAX_FILES) {
             let source = session.file(file)?;
-            self.collect(session.workspace(), &source, &mut found);
+            self.collect(session, &source, &mut found);
         }
         let mut reasons = Vec::new();
         if files.len() > MAX_FILES {
@@ -504,23 +505,25 @@ impl Find<'_> {
     }
 
     /// Adds the file's symbols that match the pattern and the kind.
-    fn collect(&self, workspace: &str, source: &SourceFile, found: &mut Vec<(Place, Value)>) {
+    fn collect(&self, session: &Session, source: &SourceFile, found: &mut Vec<(Place, Value)>) {
+        let readings = readings(session, &self.selector, &source.file);
         for symbol in &source.symbols {
             if self.kind.is_some_and(|kind| kind != symbol.kind) {
                 continue;
             }
-            if let Some(rank) = self.symbol_rank(symbol) {
+            if let Some(rank) = self.symbol_rank(symbol, &readings) {
                 let place = (rank, source.file.clone(), symbol.range.start);
-                found.push((place, found_item(workspace, source, symbol, rank)));
+                found.push((place, found_item(session.workspace(), source, symbol, rank)));
             }
         }
     }
 
     /// Only the last segment of a path may match in part.
-    fn symbol_rank(&self, symbol: &Symbol) -> Option<MatchRank> {
+    fn symbol_rank(&self, symbol: &Symbol, readings: &[Selector]) -> Option<MatchRank> {
         let name = last_part(symbol.name());
+        let mut readings = readings.iter();
         let by_path = rank(name, self.selector.name())
-            .filter(|_| self.selector.with_name(name).matches(symbol));
+            .filter(|_| readings.any(|one| one.with_name(name).matches(symbol)));
         if self.pattern.contains('/') {
             return by_path;
         }

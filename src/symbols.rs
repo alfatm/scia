@@ -9,6 +9,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::modules::Module;
 use crate::text::{LspRange, Position, PositionEncoding, Snapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -520,6 +521,28 @@ impl Selector {
         other
     }
 
+    /// What it names in the file of this module: the rest behind each beginning that is a path to it, from the top level.
+    pub fn within(&self, module: &Module) -> Vec<Self> {
+        let starts = 1..self.segments.len();
+        let starts = starts.filter(|at| !self.anchored && module.is_at(&self.segments[..*at]));
+        let rest = starts.map(|at| Self {
+            anchored: true,
+            segments: self.segments[at..].to_vec(),
+            ..self.clone()
+        });
+        rest.collect()
+    }
+
+    /// `Type/method` of a longer path.
+    pub fn in_any_module(&self) -> Option<Self> {
+        let start = self.segments.len().checked_sub(2).filter(|at| *at > 0)?;
+        Some(Self {
+            anchored: false,
+            segments: self.segments[start..].to_vec(),
+            ..self.clone()
+        })
+    }
+
     /// Whether it is more than a name.
     pub fn is_path(&self) -> bool {
         self.anchored || self.has_container()
@@ -685,15 +708,17 @@ pub enum Resolution<'a> {
     Ambiguous(Vec<&'a Symbol>),
 }
 
-/// More than one match is always `Ambiguous`: no exact path, kind or first match is preferred.
+/// What any of the selectors matches. More than one match is always `Ambiguous`: no exact path, kind or first match is
+/// preferred.
 pub fn resolve<'a>(
     symbols: &'a [Symbol],
-    selector: &Selector,
+    selectors: &[Selector],
     kind: Option<SymbolKind>,
 ) -> Resolution<'a> {
     let mut matches: Vec<&Symbol> = symbols
         .iter()
-        .filter(|symbol| kind.is_none_or(|kind| symbol.kind == kind) && selector.matches(symbol))
+        .filter(|symbol| kind.is_none_or(|kind| symbol.kind == kind))
+        .filter(|symbol| selectors.iter().any(|selector| selector.matches(symbol)))
         .collect();
     match matches[..] {
         [] => Resolution::None,
@@ -821,7 +846,7 @@ mod tests {
 
     /// The start bytes of everything the selector resolves to.
     fn starts(symbols: &[Symbol], selector: &str, kind: Option<SymbolKind>) -> Vec<usize> {
-        match resolve(symbols, &Selector::parse(selector).unwrap(), kind) {
+        match resolve(symbols, &[Selector::parse(selector).unwrap()], kind) {
             Resolution::None => vec![],
             Resolution::One(only) => vec![only.range.start],
             Resolution::Ambiguous(all) => {

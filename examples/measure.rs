@@ -1178,7 +1178,7 @@ mod linux {
             let sample = |_| {
                 let started = Instant::now();
                 let selector = Selector::parse(selector).unwrap();
-                let found = resolve(black_box(&symbols), &selector, None);
+                let found = resolve(black_box(&symbols), std::slice::from_ref(&selector), None);
                 let taken = milliseconds(started);
                 assert!(matches!(found, Resolution::One(_)));
                 taken

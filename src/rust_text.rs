@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::backend::Session;
 use crate::definitions::{self, split};
 use crate::mentions::is_word;
+use crate::modules::Module;
 use crate::navigation::MAX_LINE_CHARACTERS;
 use crate::projects::MAX_READ;
 use crate::symbols::{Selector, SymbolKind, impl_target};
@@ -23,9 +24,12 @@ pub fn files_defining(session: &Session, selector: &Selector) -> Option<Vec<Stri
     let containers: Vec<String> = selector.containers().flat_map(words_of).collect();
     let mut defining = Vec::new();
     for (file, text) in reading(session, |text| text.contains(name)).ok()? {
+        let module = Module::of(session.root(), &file);
+        let in_module = module.is_some_and(|module| !selector.within(&module).is_empty());
         let code = code(&text);
         let heads = impl_heads(&code);
-        let held = containers.iter().all(|word| may_hold(&code, &heads, word));
+        let mut containers = containers.iter();
+        let held = in_module || containers.all(|word| may_hold(&code, &heads, word));
         if held && may_define(&code, name) {
             defining.push(file);
         }
@@ -218,7 +222,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
     words.filter(|word| !word.is_empty())
 }
 
-/// The Rust files whose contents are wanted, relative to the workspace, with these contents.
+/// The Rust files whose contents are wanted, by the paths that the server has for them, with these contents.
 fn reading(
     session: &Session,
     mut wanted: impl FnMut(&str) -> bool,
@@ -234,8 +238,10 @@ fn reading(
         let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         let contents = String::from_utf8_lossy(&bytes);
         if wanted(&contents) {
-            let file = shown.strip_prefix(root).unwrap_or(&shown);
-            found.push((file.to_string_lossy().into_owned(), contents.into_owned()));
+            // Outside of the workspace only the link has a path in it.
+            let file = path.strip_prefix(root).or(shown.strip_prefix(root));
+            let file = file.unwrap_or(&shown).to_string_lossy().into_owned();
+            found.push((file, contents.into_owned()));
         }
     }
     Ok(found)

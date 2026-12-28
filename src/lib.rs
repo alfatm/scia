@@ -26,6 +26,7 @@ pub mod hint;
 pub mod inspect;
 pub mod mcp;
 mod mentions;
+mod modules;
 pub mod navigation;
 pub mod output;
 pub mod pages;

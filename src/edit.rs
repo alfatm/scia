@@ -21,7 +21,7 @@ use crate::navigation::Occurrence;
 use crate::output::{Completeness, Exit, Failure, Meta, Warning};
 use crate::projects::{COMPONENTS, SCRIPTS, has_extension};
 use crate::resolve::{
-    Target, inside, parse_selector, range_unknown, resolve_locator, resolve_target,
+    Target, inside, parse_selector, range_unknown, readings, resolve_locator, resolve_target,
 };
 use crate::symbols::{Precision, SourceLocator, SymbolKind};
 use crate::text::{LspRange, Position, Snapshot, SnapshotError};
@@ -250,7 +250,10 @@ fn edit_target(session: &mut Session, edit: &EditArgs) -> Result<Target, Failure
         .map(|file| session.argument(file))
         .transpose()?;
     let target = resolve_locator(session, locator)?;
-    let same_symbol = selector.is_none_or(|selector| selector.matches(&target.symbol));
+    let same_symbol = selector.is_none_or(|selector| {
+        let mut readings = readings(session, &selector, &target.file.file).into_iter();
+        readings.any(|one| one.matches(&target.symbol))
+    });
     let same_file = file.is_none_or(|file| file == target.file.file);
     if !(same_symbol && same_file) {
         let message = format!(

@@ -11,15 +11,16 @@ use crate::backend::{Gap, Session, SourceFile, malformed};
 use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
 use crate::mentions::is_word;
+use crate::modules::Module;
 use crate::output::{Exit, Failure};
 use crate::projects::{
     COMPONENTS, PROJECTS_NOT_SEARCHED, Places, SCRIPTS, Servers, has_extension, is_imported,
-    places_to_look_in, servers_for,
+    is_rust, places_to_look_in, servers_for,
 };
 use crate::rust_text;
 use crate::symbols::{
     Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
-    from_workspace_symbols, impl_of_trait, last_part, resolve,
+    from_workspace_symbols, impl_of_trait, impl_target, last_part, resolve,
 };
 use crate::text::{LspRange, PositionEncoding};
 
@@ -79,6 +80,16 @@ pub struct Search {
     pub servers: usize,
     /// Files that may define the name and that no server answers for.
     unserved: Vec<String>,
+    left_out: LeftOut,
+}
+
+/// Which files that hold the name were not looked into, because by their text they do not define what is asked for.
+#[derive(Default, Clone, Copy)]
+struct LeftOut {
+    /// Some may have an item of the name in another module.
+    items: bool,
+    /// Some may have a method of the name for a type of the name.
+    members: bool,
 }
 
 impl Search {
@@ -124,6 +135,7 @@ pub fn search_workspace(
         gap: None,
         servers: 0,
         unserved,
+        left_out: LeftOut::default(),
     };
     let mut failed: Option<Failure> = None;
     let mut failures = Vec::new();
@@ -196,6 +208,49 @@ fn may_hold(session: &Session, file: &str, selector: &Selector) -> bool {
     containers.all(|container| text.contains(container))
 }
 
+/// What the selector may mean in the file: itself, and in a Rust file what is left of it behind the path of its module.
+pub fn readings(session: &Session, selector: &Selector, file: &str) -> Vec<Selector> {
+    let qualified = selector.has_container();
+    let module = qualified.then(|| Module::of(session.root(), file));
+    let within = module.flatten().map(|module| selector.within(&module));
+    let within = within.into_iter().flatten();
+    [selector.clone()].into_iter().chain(within).collect()
+}
+
+/// Whether the symbol is what the selector names when the modules before it are left out: the path may lead to it all the
+/// same, by a `pub use` or because an impl may stand in any file.
+fn is_namesake(selector: &Selector, file: &SourceFile, symbol: &Symbol) -> bool {
+    let named = is_rust(&file.file) && selector.has_container() && !selector.is_anchored();
+    if !named || bare(last_part(symbol.name())) != bare(selector.name()) {
+        return false;
+    }
+    // `pub use Kind::*` gives a module the variants.
+    symbol.kind == SymbolKind::EnumMember
+        || stands_in_module(file, symbol)
+        || is_member(selector, symbol)
+}
+
+/// Whether the symbol is the `Type/name` of a selector `module::Type::name`.
+fn is_member(selector: &Selector, symbol: &Symbol) -> bool {
+    let member = selector.in_any_module();
+    member.is_some_and(|member| member.matches(symbol))
+}
+
+/// Whether the symbol is an item of a module, and not a member of a type or what a function keeps for itself.
+fn stands_in_module(file: &SourceFile, symbol: &Symbol) -> bool {
+    let around = symbol
+        .path
+        .split_last()
+        .map_or(&[][..], |(_, around)| around);
+    // `extern "C"` is a block, and what it declares stands in the module.
+    let in_block = |name: &String| name.starts_with("extern ");
+    let depth = around.iter().rposition(|name| !in_block(name));
+    let around = &around[..depth.map_or(0, |last| last + 1)];
+    let mut symbols = file.symbols.iter();
+    around.is_empty()
+        || symbols.any(|other| other.kind == SymbolKind::Module && other.path == around)
+}
+
 /// A search by name in one server.
 struct Asked<'a> {
     name: &'a str,
@@ -222,7 +277,10 @@ impl Asked<'_> {
             search.servers += 1;
             if found.len() >= RUST_ANALYZER_LIMIT {
                 match self.defined(session) {
-                    Some(defined) => found.extend(defined),
+                    Some((defined, left_out)) => {
+                        found.extend(defined);
+                        search.left_out = left_out;
+                    }
                     None => search.cut = Some(server_limit()),
                 }
             }
@@ -284,17 +342,26 @@ impl Asked<'_> {
 
     /// All that the selector names, by the symbols of every file whose text may define it; `None` when these are too
     /// many or cannot be read, so that there may be more.
-    fn defined(&self, session: &mut Session) -> Option<Vec<WorkspaceCandidate>> {
+    fn defined(&self, session: &mut Session) -> Option<(Vec<WorkspaceCandidate>, LeftOut)> {
         let selector = self.selector?;
         let mut found = Vec::new();
-        for file in rust_text::files_defining(session, selector)? {
+        let (files, members) = files_defining(session, selector)?;
+        for file in files {
             let file = session.file(&file).ok()?;
-            let named = file.symbols.iter().any(|symbol| selector.matches(symbol));
+            let readings = readings(session, selector, &file.file);
+            let named = file.symbols.iter().any(|symbol| {
+                let mut readings = readings.iter();
+                readings.any(|one| one.matches(symbol)) || is_namesake(selector, &file, symbol)
+            });
             if named {
                 found.extend(self.symbols_of(&file));
             }
         }
-        Some(found)
+        let left_out = LeftOut {
+            items: true,
+            members,
+        };
+        Some((found, left_out))
     }
 
     /// The definitions in the file that the search is for.
@@ -476,13 +543,19 @@ fn resolve_by(
     let mut gap = None;
     let mut not_served = None;
     let mut indexed = None;
+    let mut left_out = LeftOut::default();
+    let mut candidates = None;
+    let mut elsewhere = None;
     if let Some(file) = file {
         names.insert(session.argument(file)?);
     } else {
         let search = search_workspace(session, parsed.name(), Some(&parsed))?;
         not_served = search.not_served(|file| may_hold(session, file, &parsed));
         indexed = indexed_as(&search.candidates, &parsed);
-        names = files_naming(session, search.candidates, &parsed);
+        (names, left_out) = files_naming(session, &search.candidates, &parsed);
+        candidates = Some(search.candidates);
+        left_out.items |= search.left_out.items;
+        left_out.members |= search.left_out.members;
         let too_many = names.len() > MAX_FILES;
         cut = search.cut.or_else(|| {
             too_many.then(|| Cut {
@@ -492,7 +565,53 @@ fn resolve_by(
         });
         gap = search.gap;
     }
-    let mut matches = matches_in(session, &names, &parsed, kind)?;
+    let Matches {
+        all: mut matches,
+        by_module,
+        namesakes,
+        unlisted,
+        brought_by,
+    } = matches_in(session, &names, candidates.as_deref(), &parsed, kind)?;
+    if by_module && file.is_none() && cut.is_none() {
+        let items = matches
+            .iter()
+            .all(|(file, symbol)| stands_in_module(file, symbol));
+        let more = if items {
+            left_out.items
+        } else {
+            left_out.members
+        };
+        let more = more || !unlisted.is_empty();
+        let only = own_first && matches.len() == 1 && is_the_only_one(&matches[0].1);
+        let only = only && brought_by.is_none();
+        if only && (more || !namesakes.is_empty()) {
+            let (file, symbol) = matches.remove(0);
+            warn_of_namesakes(session, (&file, &symbol), &namesakes, (more, &unlisted));
+            let of_traits = namesakes.iter().filter(|(_, symbol)| {
+                let block = symbol.path.iter().rev().nth(1);
+                block.is_some_and(|block| impl_of_trait(block) == Some(true))
+            });
+            let left_out = of_traits.filter_map(Namesake::of).collect();
+            return Ok(Target {
+                left_out,
+                ..target(session, file, symbol)
+            });
+        }
+        matches.extend(namesakes);
+        cut = more.then(|| Cut {
+            reason: "namesakes_not_read",
+            message: brought_by.map_or_else(
+                || "other files may define the name, and a `pub use` may lead to them".to_owned(),
+                |file| format!("{file} has the name too, by a `pub use` or a macro"),
+            ),
+        });
+    } else if matches.is_empty() && !namesakes.is_empty() {
+        elsewhere = Some(format!(
+            "; scia takes the module of the file with the definition and follows no `pub use`: without the modules {} is in {}",
+            quoted(&without_modules(&namesakes[0])),
+            in_files(namesakes.iter().map(|(file, _)| file.file.as_str()))
+        ));
+    }
     let own = own_method(&matches).filter(|_| own_first && parsed.has_container() && cut.is_none());
     if let Some(own) = own {
         let (file, symbol) = matches.swap_remove(own);
@@ -519,10 +638,10 @@ fn resolve_by(
                 return Err(gap.refusal());
             }
             let mut failure = not_found(selector, file.is_some(), cut.as_ref());
-            if file.is_some() {
-                let elsewhere = defined_elsewhere(session, &parsed, kind);
-                failure.message.push_str(&elsewhere.unwrap_or_default());
+            if file.is_some() && elsewhere.is_none() {
+                elsewhere = defined_elsewhere(session, &parsed, kind);
             }
+            failure.message.push_str(&elsewhere.unwrap_or_default());
             if let Some(not_served) = not_served {
                 failure.message.push_str(&format!("; {not_served}"));
             }
@@ -542,6 +661,38 @@ fn resolve_by(
         }
         _ => Err(ambiguous(selector, &matches, cut.as_ref())),
     }
+}
+
+/// Tells what else the path may lead to, when the symbol that stands in its module is taken.
+fn warn_of_namesakes(
+    session: &mut Session,
+    (file, symbol): (&SourceFile, &Symbol),
+    namesakes: &[Defined],
+    (more, unlisted): (bool, &[String]),
+) {
+    let others = namesakes.iter().map(|(file, _)| file.file.as_str());
+    let others = in_files(others.chain(unlisted.iter().map(String::as_str)));
+    let others = [
+        (!others.is_empty()).then(|| format!("of that name in {others}")),
+        (more && unlisted.is_empty()).then(|| "in files that were not read".to_owned()),
+    ];
+    let others: Vec<String> = others.into_iter().flatten().collect();
+    let message = format!(
+        "this is about {} in {}, which is the module in the path; not about others {}. If a `pub use` leads to one of these, ask for it without the modules and with its --file",
+        quoted(&symbol.qualified()),
+        file.file,
+        others.join(" and ")
+    );
+    session.warn("namesakes_left_out", message);
+}
+
+/// As a selector names it in any module.
+fn without_modules((file, symbol): &Defined) -> String {
+    let name = last_part(symbol.name());
+    let block = symbol.path.iter().rev().nth(1);
+    let block = block.filter(|_| !stands_in_module(file, symbol));
+    let owner = block.map(|block| impl_target(block).unwrap_or(block));
+    owner.map_or_else(|| name.to_owned(), |owner| format!("{owner}/{name}"))
 }
 
 /// The one candidate that has the very name and stands in the type of the selector. Of what else a longer path names the
@@ -586,47 +737,169 @@ fn place_of(
     Some((source, SourcePosition { line, column }))
 }
 
+/// The files whose text may define what the selector names, also `Type/method` in another module than that of
+/// `module::Type::method`; and whether those of the other modules are too many.
+fn files_defining(session: &Session, selector: &Selector) -> Option<(BTreeSet<String>, bool)> {
+    let files = rust_text::files_defining(session, selector)?;
+    let mut files: BTreeSet<String> = files.into_iter().collect();
+    let member = selector.in_any_module();
+    let others = member.map(|member| rust_text::files_defining(session, &member));
+    let too_many = matches!(others, Some(None));
+    files.extend(others.flatten().unwrap_or_default());
+    Some((files, too_many))
+}
+
 /// The files of the candidates that have the very name, but those that cannot hold the symbol.
 fn files_naming(
     session: &Session,
-    candidates: Vec<(String, WorkspaceCandidate)>,
+    candidates: &[(String, WorkspaceCandidate)],
     selector: &Selector,
-) -> BTreeSet<String> {
+) -> (BTreeSet<String>, LeftOut) {
     let named = candidates
-        .into_iter()
+        .iter()
         .filter(|(_, candidate)| bare(last_part(&candidate.name)) == bare(selector.name()));
-    let files: BTreeSet<String> = named.map(|(file, _)| file).collect();
+    let files: BTreeSet<String> = named.clone().map(|(file, _)| file.clone()).collect();
     let files = files.into_iter();
     let mut files: BTreeSet<String> = files
         .filter(|file| may_hold(session, file, selector))
         .collect();
-    if files.len() > MAX_FILES && selector.has_container() {
-        // Many types have a `new`, and few files name the one that is asked for.
+    let mut left_out = LeftOut::default();
+    if files.len() <= MAX_FILES || !selector.has_container() {
+        return (files, left_out);
+    }
+    // Many types have a `new`, and few files name the one that is asked for.
+    let all = files.len();
+    let mut keep = |defining: &BTreeSet<String>| {
+        files.retain(|file| !file.ends_with(".rs") || defining.contains(file));
+        files.len()
+    };
+    let defining = files_defining(session, selector);
+    let kept = defining.map_or(all, |(defining, _)| keep(&defining));
+    if kept > MAX_FILES {
         let defining = rust_text::files_defining(session, selector);
         if let Some(defining) = defining {
-            files.retain(|file| !file.ends_with(".rs") || defining.contains(file));
+            keep(&defining.into_iter().collect());
         }
     }
-    files
+    left_out.items = files.len() < all;
+    let owner = selector.containers().next();
+    left_out.members = named.into_iter().any(|(file, candidate)| {
+        let container = candidate.container.as_deref();
+        let container = container.and_then(|name| name.split('<').next());
+        container == owner && !files.contains(file)
+    });
+    (files, left_out)
 }
 
+type Defined = (Rc<SourceFile>, Symbol);
+
+/// What a selector names in some files.
+#[derive(Default)]
+struct Matches {
+    all: Vec<Defined>,
+    /// Whether only the place of the file makes it a module of the path.
+    by_module: bool,
+    /// What else has the name, when the modules before it are left out.
+    namesakes: Vec<Defined>,
+    /// Files that the server lists the name for, and that do not define it: a macro writes it, or a `pub use` brings it.
+    unlisted: Vec<String>,
+    /// The first of these that is a module of the path.
+    brought_by: Option<String>,
+}
+
+/// `candidates` are what the server has for the name; without them `names` is the one file that the caller has named.
 fn matches_in(
     session: &mut Session,
     names: &BTreeSet<String>,
+    candidates: Option<&[(String, WorkspaceCandidate)]>,
     selector: &Selector,
     kind: Option<SymbolKind>,
-) -> Result<Vec<(Rc<SourceFile>, Symbol)>, Failure> {
-    let mut matches = Vec::new();
+) -> Result<Matches, Failure> {
+    let mut matches = Matches::default();
+    let mut direct = false;
     for name in names.iter().take(MAX_FILES) {
         let file = session.file(name)?;
-        let found = match resolve(&file.symbols, selector, kind) {
+        let readings = readings(session, selector, name);
+        let mut found = match resolve(&file.symbols, &readings, kind) {
             Resolution::None => Vec::new(),
-            Resolution::One(symbol) => vec![symbol.clone()],
-            Resolution::Ambiguous(symbols) => symbols.into_iter().cloned().collect(),
+            Resolution::One(symbol) => vec![symbol],
+            Resolution::Ambiguous(symbols) => symbols,
         };
-        matches.extend(found.into_iter().map(|symbol| (Rc::clone(&file), symbol)));
+        let as_written = found.iter().any(|symbol| selector.matches(symbol));
+        if as_written && candidates.is_none() {
+            found.retain(|symbol| selector.matches(symbol));
+        }
+        direct |= as_written;
+        let wanted = file.symbols.iter().filter(|symbol| {
+            let of_kind = kind.is_none_or(|kind| symbol.kind == kind);
+            of_kind && !found.contains(symbol) && is_namesake(selector, &file, symbol)
+        });
+        let own = |symbol: &Symbol| (Rc::clone(&file), symbol.clone());
+        matches.namesakes.extend(wanted.map(own));
+        matches.all.extend(found.into_iter().map(own));
+        let mut candidates = candidates.into_iter().flatten();
+        let unlisted =
+            candidates.any(|(of, found)| of == name && !is_listed(&file, found, selector));
+        if unlisted {
+            matches.unlisted.push(name.clone());
+            let in_path = readings.len() > 1;
+            matches.brought_by = matches.brought_by.or(in_path.then(|| name.clone()));
+        }
+    }
+    matches.by_module = !direct && !matches.all.is_empty();
+    if let Some((file, symbol)) = matches.all.first() {
+        // `module::name` is no method, and `module::Type::name` no function.
+        let in_module = stands_in_module(file, symbol);
+        matches.namesakes.retain(|(file, symbol)| {
+            let variant = symbol.kind == SymbolKind::EnumMember;
+            if in_module {
+                variant || stands_in_module(file, symbol)
+            } else {
+                is_member(selector, symbol)
+            }
+        });
     }
     Ok(matches)
+}
+
+/// Whether the file defines what the server has found there under the name of the selector: not when a macro writes it, or
+/// a `pub use` brings it.
+fn is_listed(file: &SourceFile, found: &WorkspaceCandidate, selector: &Selector) -> bool {
+    let name = bare(selector.name());
+    if bare(last_part(&found.name)) != name {
+        return true;
+    }
+    let place = found.range;
+    let place = place.and_then(|range| file.snapshot.byte_range(range, found.encoding));
+    let mut named = file.symbols.iter();
+    named.any(|symbol| {
+        let here = place.as_ref();
+        let here = here.is_none_or(|place| symbol.range.contains(&place.start));
+        here && bare(last_part(symbol.name())) == name
+    })
+}
+
+/// Whether the module can have no other of the name: a type may have the method from several traits, and with other
+/// arguments one more of its own.
+fn is_the_only_one(symbol: &Symbol) -> bool {
+    let block = symbol.path.iter().rev().nth(1);
+    match block.and_then(|block| Some((block, impl_of_trait(block)?))) {
+        Some((block, of_trait)) => !of_trait && !block.contains('<'),
+        None => true,
+    }
+}
+
+/// The names of the files, with how many more there are when they are many.
+fn in_files<'a>(files: impl Iterator<Item = &'a str>) -> String {
+    const SHOWN_FILES: usize = 5;
+    let files: BTreeSet<&str> = files.collect();
+    let shown: Vec<&str> = files.iter().take(SHOWN_FILES).copied().collect();
+    let more = files.len() - shown.len();
+    let more = match more {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!("{}{more}", shown.join(", "))
 }
 
 /// For a refusal: which other files define what is not in the named one. An agent names the file it looks for uses in.
@@ -637,9 +910,13 @@ fn defined_elsewhere(
 ) -> Option<String> {
     let search = search_workspace(session, selector.name(), Some(selector)).ok()?;
     let not_served = search.not_served(|file| may_hold(session, file, selector));
-    let names = files_naming(session, search.candidates, selector);
-    let matches = matches_in(session, &names, selector, kind).ok()?;
-    let files: BTreeSet<&str> = matches.iter().map(|(file, _)| file.file.as_str()).collect();
+    let (names, _) = files_naming(session, &search.candidates, selector);
+    let matches = matches_in(session, &names, Some(&[]), selector, kind).ok()?;
+    let files: BTreeSet<&str> = matches
+        .all
+        .iter()
+        .map(|(file, _)| file.file.as_str())
+        .collect();
     let files: Vec<String> = files.into_iter().map(quoted).collect();
     if files.is_empty() {
         return not_served.map(|not_served| format!("; {not_served}"));

@@ -14,6 +14,11 @@ several languages it asks every server whose files hold the name. A name that fi
 symbols is refused with the candidates (exit code 3). The one exception is in Rust: `Type/method` means the type's own
 method when traits of the type have one of that name too, as in a call. `trait_methods_left_out` names the others: look at them, another type of the same name may be among them.
 A command that edits refuses this case as well.
+In Rust the path of the module tells namesakes apart too: `output::share`, `crate::output::share`, `package::output::Type::method`. The module is the
+file with the definition. scia follows no `pub use`: such a path is refused, and the answer names the files that have the symbol, unless they are many. When others
+have the name, `namesakes_left_out` tells where: look whether a `pub use` leads to one of them. A command that edits refuses this case: pass the `file`, and for one of
+the others leave the module out.
+The helpers of `tests/` are found by `crate::…` or without a module.
 
 In several projects at once, up to 8, and only with `find`:
 

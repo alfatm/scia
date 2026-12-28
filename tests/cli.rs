@@ -624,6 +624,362 @@ fn a_second_definition_is_never_overlooked_when_the_server_cuts_its_list() {
     assert_eq!(unknown["meta"]["warnings"][0]["code"], "definition_unknown");
 }
 
+/// In a path of the code stands the module, which is the file and in no name that the server gives.
+#[test]
+fn a_module_in_the_path_is_the_file_of_a_symbol() {
+    let fixture = Fixture::start_with(|workspace| {
+        let put = |file: &str, text: &str| {
+            let file = workspace.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let library = "pub mod crlf;\npub mod service;\npub mod left;\npub mod right;\npub mod both { pub fn share() {} }\n";
+        put("src/lib.rs", library);
+        put("src/api.rs", "");
+        put("tests/service.rs", "");
+        put("src/crlf.rs", "");
+        let made = "pub struct Made;\nimpl Made {\n    pub fn name(&self) {}\n    pub fn only(&self) {}\n}\n";
+        put(
+            "src/left.rs",
+            &format!("pub mod deep;\npub fn share() {{}}\n{made}"),
+        );
+        let of_traits = "\
+pub mod both;
+use crate::left::Made;
+pub fn share() {}
+pub trait Named { fn name(&self); fn told(&self); }
+pub trait Loud { fn told(&self); }
+impl Named for Made { fn name(&self) {} fn told(&self) {} }
+";
+        put("src/right.rs", of_traits);
+        let deep = "use super::Made;\npub fn share() {}\nimpl crate::right::Loud for Made { fn told(&self) {} }\n";
+        put("src/left/deep.rs", deep);
+        put("src/right/both.rs", "pub fn share() {}\n");
+    });
+    for (asked, file) in [
+        ("left::share", "src/left.rs"),
+        ("left/share", "src/left.rs"),
+        ("crate::right::share", "src/right.rs"),
+        ("rust_service::left::share()", "src/left.rs"),
+        ("deep::share", "src/left/deep.rs"),
+        ("left::deep::share", "src/left/deep.rs"),
+        ("left::Made::only", "src/left.rs"),
+        ("crate::left::Made", "src/left.rs"),
+    ] {
+        let read = fixture.scia(&["read", asked]).ok();
+        assert_eq!(read["result"]["file"], file, "{asked}: {read}");
+        let named = fixture.scia(&["read", asked, "--file", file]).ok();
+        assert_eq!(named["result"], read["result"], "{asked}");
+    }
+    let refs = fixture.scia(&["refs", "left::share"]).ok();
+    let by_file = fixture
+        .scia(&["refs", "share", "--file", "src/left.rs"])
+        .ok();
+    assert_eq!(refs["result"], by_file["result"]);
+    let found = fixture.scia(&["find", "left::sha"]).ok();
+    let files: Vec<_> = found["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["file"])
+        .collect();
+    assert_eq!(files, ["src/left.rs"], "{found}");
+
+    for wrong in [
+        "other::share",
+        "right::Made",
+        "crate::deep::share",
+        "/left/share",
+        "left::Made::share",
+    ] {
+        fixture
+            .scia(&["read", wrong])
+            .refused(3, "symbol_not_found");
+    }
+    let files = |refused: &Value| -> Vec<String> {
+        let candidates = refused["data"]["candidates"].as_array().unwrap().iter();
+        candidates
+            .map(|one| one["file"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // A module in a file, and one in its own.
+    let both = fixture
+        .scia(&["read", "both::share"])
+        .refused(3, "ambiguous_symbol");
+    assert_eq!(files(&both), ["src/lib.rs", "src/right/both.rs"]);
+    // The type is one, and its traits are implemented in other modules.
+    let twice = fixture
+        .scia(&["read", "deep::Made::told"])
+        .refused(3, "ambiguous_symbol");
+    assert_eq!(files(&twice), ["src/left/deep.rs", "src/right.rs"]);
+    let renamed = fixture
+        .scia(&["rename", "left::Made::name", "made"])
+        .refused(3, "ambiguous_symbol");
+    assert_eq!(files(&renamed), ["src/left.rs", "src/right.rs"]);
+    let own = fixture.scia(&["read", "left::Made::name"]).ok();
+    assert_eq!(own["result"]["file"], "src/left.rs");
+    assert_eq!(own["meta"]["warnings"][0]["code"], "namesakes_left_out");
+}
+
+/// A `pub use` may give the path another meaning. So an edit takes no symbol by its module while another has the name, and
+/// who reads is told of the others.
+#[test]
+fn a_module_in_the_path_is_no_proof_where_others_have_the_name() {
+    let fixture = Fixture::start_with(|workspace| {
+        let put = |file: &str, text: &str| {
+            let file = workspace.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let library = "\
+pub mod crlf;
+pub mod service;
+pub mod shape;
+pub mod parser;
+pub mod other;
+pub mod twice;
+pub mod made;
+pub mod flags;
+mod cli;
+pub use cli::run;
+pub use shape::Shape;
+";
+        put("src/lib.rs", library);
+        put("src/api.rs", "");
+        put("src/crlf.rs", "");
+        put("src/cli.rs", "pub fn run() {}\n");
+        let program = "fn run() {}\nfn go() {}\nfn main() { rust_service::run(); run(); go(); }\n";
+        put("src/main.rs", program);
+        put("src/bin/tool.rs", "fn go() {}\nfn main() { go(); }\n");
+        // The type's own method stands in another file than that of a trait.
+        let shape = "mod ops;\npub struct Shape;\npub trait Named { fn name(&self); }\nimpl Named for Shape { fn name(&self) {} }\n";
+        put("src/shape/mod.rs", shape);
+        let ops = "use super::Shape;\nimpl Shape { pub fn name(&self) {} pub fn grow(&self) {} }\n";
+        put("src/shape/ops.rs", ops);
+        // One for each of two arguments.
+        let made = "mod more;\npub struct Made<T>(T);\nimpl Made<u8> { pub fn get(&self) {} }\n";
+        put("src/made.rs", made);
+        let more = "impl super::Made<u16> { pub fn get(&self) {} }\n";
+        put("src/made/more.rs", more);
+        let twice =
+            "pub struct Shape;\nimpl Shape { pub fn name(&self) {}\n pub fn turn(&self) {} }\n";
+        put("src/twice.rs", twice);
+        put("src/parser/mod.rs", "mod imp;\npub use imp::parse;\n");
+        // A method is no namesake of a function.
+        let imp = "pub fn parse() {}\npub struct Only;\nimpl Only { pub fn only() {} }\n";
+        put("src/parser/imp.rs", imp);
+        put("src/other.rs", "pub mod parser;\n");
+        let other = "pub fn parse() {}\npub fn only() {}\npub fn limit() {}\n";
+        put("src/other/parser.rs", other);
+        let flags =
+            "macro_rules! made { ($name:ident) => { pub fn $name() {} }; }\nmade!(limit);\n";
+        put("src/flags.rs", flags);
+        let test = "fn parse() {}\nfn helper() {}\n#[test]\nfn it() { parse(); helper(); }\n";
+        put("tests/parser.rs", test);
+        put("tests/service.rs", "");
+    });
+    let files = |refused: &Value| -> Vec<String> {
+        let candidates = refused["data"]["candidates"].as_array().unwrap().iter();
+        let files = candidates.map(|one| one["file"].as_str().unwrap().to_owned());
+        let files: std::collections::BTreeSet<_> = files.collect();
+        files.into_iter().collect()
+    };
+    let three = ["src/shape/mod.rs", "src/shape/ops.rs", "src/twice.rs"];
+    let parsers = [
+        "src/other/parser.rs",
+        "src/parser/imp.rs",
+        "tests/parser.rs",
+    ];
+    for (asked, candidates) in [
+        ("shape::Shape::name", &three[..]),
+        ("twice::Shape::name", &three),
+        ("made::Made::get", &["src/made.rs", "src/made/more.rs"]),
+        ("crate::go", &["src/bin/tool.rs", "src/main.rs"]),
+        ("crate::run", &["src/cli.rs", "src/main.rs"]),
+        ("cli::run", &["src/cli.rs", "src/main.rs"]),
+        ("parser::parse", &parsers),
+        // A macro has written the other.
+        ("parser::limit", &["src/other/parser.rs"]),
+    ] {
+        let refused = fixture.scia(&["rename", asked, "renamed"]);
+        let refused = refused.refused(3, "ambiguous_symbol");
+        assert_eq!(files(&refused), candidates, "{asked}: {refused}");
+    }
+    for asked in ["parser::only", "twice::Shape::turn"] {
+        let preview = fixture.scia(&["rename", asked, "renamed"]).ok();
+        assert!(preview["result"]["previewId"].is_string(), "{preview}");
+    }
+
+    for (asked, file, others) in [
+        (
+            "twice::Shape::name",
+            "src/twice.rs",
+            &["src/shape/mod.rs", "src/shape/ops.rs"][..],
+        ),
+        ("cli::run", "src/cli.rs", &["src/main.rs"]),
+        ("parser::limit", "src/other/parser.rs", &["src/flags.rs"]),
+    ] {
+        let read = fixture.scia(&["read", asked]).ok();
+        assert_eq!(read["result"]["file"], file, "{asked}");
+        let warning = &read["meta"]["warnings"][0];
+        assert_eq!(warning["code"], "namesakes_left_out", "{asked}");
+        for other in others {
+            let message = warning["message"].as_str().unwrap();
+            assert!(message.contains(other), "{asked}: {message}");
+        }
+    }
+    for (asked, file) in [("cli::run", "src/cli.rs"), ("parse", "src/parser/imp.rs")] {
+        let preview = fixture.scia(&["rename", asked, "renamed", "--file", file]);
+        let preview = preview.ok();
+        assert!(preview["result"]["previewId"].is_string(), "{preview}");
+    }
+    // Which of the impls is meant is not known: that of the trait stands in the module, and each argument has its own.
+    // And the server lists `parse` and `run` for the modules that bring them.
+    for asked in [
+        "shape::Shape::name",
+        "made::Made::get",
+        "crate::go",
+        "parser::parse",
+        "crate::run",
+    ] {
+        fixture
+            .scia(&["read", asked])
+            .refused(3, "ambiguous_symbol");
+    }
+
+    for (asked, name, file) in [
+        (
+            "rust_service::Shape::grow",
+            "Shape/grow",
+            "src/shape/ops.rs",
+        ),
+        ("shape::Shape::grow", "Shape/grow", "src/shape/ops.rs"),
+        ("rust_service::only", "only", "src/other/parser.rs"),
+        ("parser::helper", "helper", "tests/parser.rs"),
+    ] {
+        let refused = fixture.scia(&["rename", asked, "renamed"]);
+        let refused = refused.refused(3, "symbol_not_found");
+        let message = refused["message"].as_str().unwrap();
+        let place = format!("without the modules {name} is in {file}");
+        assert!(message.contains(&place), "{asked}: {message}");
+    }
+}
+
+/// The same, where the other is hidden behind a namesake in its own file, or is no plain item.
+#[test]
+fn others_of_the_name_are_seen_whatever_they_are() {
+    let fixture = Fixture::start_with(|workspace| {
+        let put = |file: &str, text: &str| {
+            let file = workspace.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let library = "pub mod crlf;\npub mod service;\npub mod parser;\npub mod other;\npub mod kinds;\npub mod consts;\npub mod both;\n";
+        put("src/lib.rs", library);
+        put("src/api.rs", "");
+        put("src/crlf.rs", "");
+        put("tests/service.rs", "");
+        // The method is listed, and what the module brings is not.
+        let parser = "mod imp;\npub use imp::turn;\npub struct P;\nimpl P { pub fn turn(&self) {} }\nunsafe extern \"C\" { pub fn shut(); }\n";
+        put("src/parser/mod.rs", parser);
+        put("src/parser/imp.rs", "pub fn turn() {}\n");
+        put("src/other.rs", "pub mod parser;\npub mod ffi;\n");
+        put("src/other/parser.rs", "pub fn turn() {}\n");
+        put("src/other/ffi.rs", "pub fn shut() {}\n");
+        let kinds = "pub enum Kind { Red }\npub trait Loud { fn told(&self) {} }\n";
+        put("src/kinds.rs", kinds);
+        let consts = "pub struct Kind;\n#[allow(non_upper_case_globals)]\nimpl Kind { pub const Red: u8 = 0; }\npub trait Loud { fn told(&self) {} }\n";
+        put("src/consts.rs", consts);
+        put(
+            "src/both.rs",
+            "pub fn share() {}\npub mod both { pub fn share() {} }\n",
+        );
+    });
+    for asked in ["parser::turn", "ffi::shut", "kinds::Kind::Red"] {
+        let refused = fixture.scia(&["rename", asked, "renamed"]);
+        refused.refused(3, "ambiguous_symbol");
+    }
+    fixture
+        .scia(&["read", "parser::turn"])
+        .refused(3, "ambiguous_symbol");
+    for (asked, other) in [
+        ("ffi::shut", "src/parser/mod.rs"),
+        ("kinds::Kind::Red", "src/consts.rs"),
+        ("kinds::Loud::told", "src/consts.rs"),
+    ] {
+        let read = fixture.scia(&["read", asked]).ok();
+        let warning = &read["meta"]["warnings"][0];
+        assert_eq!(warning["code"], "namesakes_left_out", "{asked}");
+        assert!(
+            warning["message"].as_str().unwrap().contains(other),
+            "{warning}"
+        );
+    }
+    // With its file it is the one that stands so in the text, as ever.
+    let inner = fixture
+        .scia(&["read", "both/share", "--file", "src/both.rs"])
+        .ok();
+    assert_eq!(inner["result"]["startLine"], 2);
+}
+
+/// With so many of the name the text tells which files are read, and none that counts may be left out.
+#[test]
+fn a_module_is_found_among_many_files_with_the_name() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let mut library = String::from(
+            "pub mod wanted;\npub mod inside;\npub mod beside;\npub mod hinge;\npub mod hinges;\npub mod told;\npub mod crlf;\npub mod service;\n",
+        );
+        for number in 0..30 {
+            library.push_str(&format!("pub mod m{number};\n"));
+            let text =
+                format!("pub struct Type{number};\nimpl Type{number} {{ pub fn open() {{}} }}\n");
+            std::fs::write(workspace.join(format!("src/m{number}.rs")), text).unwrap();
+        }
+        std::fs::write(workspace.join("src/lib.rs"), library).unwrap();
+        let wanted = "pub fn open() {}\npub struct Door;\nimpl Door { pub fn open() {} }\n";
+        std::fs::write(workspace.join("src/wanted.rs"), wanted).unwrap();
+        let told =
+            "pub trait Open { fn open(); }\nimpl Open for crate::wanted::Door { fn open() {} }\n";
+        std::fs::write(workspace.join("src/told.rs"), told).unwrap();
+        let hinge = "impl crate::hinges::Hinge { pub fn open() {} }\n";
+        std::fs::write(workspace.join("src/hinge.rs"), hinge).unwrap();
+        let hinges = "pub struct Hinge;\npub trait Turn { fn open(); }\nmacro_rules! turn { ($name:ident) => { impl Turn for $name { fn open() {} } }; }\nturn!(Hinge);\n";
+        std::fs::write(workspace.join("src/hinges.rs"), hinges).unwrap();
+        let inside = "pub mod inner {\n    pub struct Lid;\n    impl Lid { pub fn open() {} }\n}\n";
+        std::fs::write(workspace.join("src/inside.rs"), inside).unwrap();
+        let beside = "use crate::told::Open;\nuse crate::inside::*;\nimpl Open for inner::Lid { fn open() {} }\n";
+        std::fs::write(
+            workspace.join("src/beside.rs"),
+            beside.replace("inner::Lid", "crate::inside::Lid"),
+        )
+        .unwrap();
+    });
+    // The impl of the trait for it is in a file that names no `inner`.
+    let lid = ["rename", "inside::inner::Lid::open", "shut"];
+    let error = fixture.scia(&lid).refused(3, "ambiguous_symbol");
+    assert_eq!(
+        error["data"]["candidates"].as_array().unwrap().len(),
+        2,
+        "{error}"
+    );
+    // Only the text that calls the macro tells of the other, and the server.
+    let by_macro = ["rename", "hinge::Hinge::open", "shut"];
+    let error = fixture.scia(&by_macro).refused(3, "ambiguous_symbol");
+    assert_eq!(error["data"]["reason"], "incomplete_search", "{error}");
+    // One of many types in a module `inner`: what it stands in leaves the others out.
+    let deep = fixture.scia(&["read", "inner::Lid::open"]).ok();
+    assert_eq!(deep["result"]["file"], "src/inside.rs");
+    let read = fixture.scia(&["read", "wanted::open"]).ok();
+    assert_eq!(read["result"]["file"], "src/wanted.rs");
+    let twice = ["rename", "crate::wanted::Door::open", "shut"];
+    let error = fixture.scia(&twice).refused(3, "ambiguous_symbol");
+    assert_eq!(
+        error["data"]["candidates"].as_array().unwrap().len(),
+        2,
+        "{error}"
+    );
+}
+
 /// Sources that were downloaded into the project are searched, and stand behind the project's own.
 #[test]
 fn lines_of_files_that_git_leaves_out_come_last() {
