@@ -268,15 +268,61 @@ fn reading(
     session: &Session,
     mut wanted: impl FnMut(&str) -> bool,
 ) -> Result<Vec<(String, String)>, String> {
-    let root = session.root();
-    let in_time = || {
-        let late = || "the time ran out; raise --timeout".to_owned();
-        session.has_time().then_some(()).ok_or_else(late)
-    };
+    steady(|| {
+        read_below(session.root(), &mut wanted, || {
+            let late = || "the time ran out; raise --timeout".to_owned();
+            session.has_time().then_some(()).ok_or_else(late)
+        })
+    })
+}
+
+/// Why the sources were not all read.
+#[derive(Debug, PartialEq)]
+pub enum Unread {
+    /// A file or directory that was listed is not there.
+    Gone(String),
+    Other(String),
+}
+
+impl Unread {
+    pub fn new(path: &Path, error: &std::io::Error) -> Self {
+        let message = format!("{}: {error}", path.display());
+        match error.kind() {
+            ErrorKind::NotFound | ErrorKind::NotADirectory => Self::Gone(message),
+            _ => Self::Other(message),
+        }
+    }
+}
+
+impl From<String> for Unread {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+/// A build or a checkout may take away what was listed a moment ago, and it may be back a moment later. So all is listed and
+/// read again, and the answer is of files that were all there at once.
+pub fn steady<T>(mut read: impl FnMut() -> Result<T, Unread>) -> Result<T, String> {
+    let mut last = read();
+    for _ in 0..2 {
+        if matches!(last, Err(Unread::Gone(_))) {
+            last = read();
+        }
+    }
+    last.map_err(|unread| match unread {
+        Unread::Gone(message) | Unread::Other(message) => message,
+    })
+}
+
+fn read_below(
+    root: &Path,
+    mut wanted: impl FnMut(&str) -> bool,
+    in_time: impl Fn() -> Result<(), String>,
+) -> Result<Vec<(String, String)>, Unread> {
     let mut found = Vec::new();
-    for (path, shown) in sources(root, in_time)? {
+    for (path, shown) in sources(root, &in_time)? {
         in_time()?;
-        let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let bytes = std::fs::read(&path).map_err(|error| Unread::new(&path, &error))?;
         let contents = String::from_utf8_lossy(&bytes);
         if wanted(&contents) {
             // Outside of the workspace only the link has a path in it.
@@ -290,7 +336,7 @@ fn reading(
 
 /// Some Rust file of the workspace.
 pub fn any_file(session: &Session) -> Option<String> {
-    let files = sources(session.root(), || Ok(())).ok()?;
+    let files = steady(|| sources(session.root(), || Ok(()))).ok()?;
     // The server takes none that a link leads out to.
     let mut inside = files
         .into_iter()
@@ -305,26 +351,35 @@ pub fn any_file(session: &Session) -> Option<String> {
 pub fn sources(
     root: &Path,
     in_time: impl Fn() -> Result<(), String>,
-) -> Result<BTreeMap<PathBuf, PathBuf>, String> {
-    let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
+) -> Result<BTreeMap<PathBuf, PathBuf>, Unread> {
     let mut found = BTreeMap::new();
     let mut seen = BTreeSet::from([root.to_owned()]);
     let mut directories = vec![root.to_owned()];
     while let Some(directory) = directories.pop() {
         in_time()?;
-        let entries = std::fs::read_dir(&directory).map_err(|error| failed(&directory, error))?;
+        let entries =
+            std::fs::read_dir(&directory).map_err(|error| Unread::new(&directory, &error))?;
         for entry in entries {
-            let entry = entry.map_err(|error| failed(&directory, error))?;
+            let entry = entry.map_err(|error| Unread::new(&directory, &error))?;
             let path = entry.path();
+            let kind = entry
+                .file_type()
+                .map_err(|error| Unread::new(&path, &error))?;
             let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
             let rust = path.extension().is_some_and(|extension| extension == "rs");
-            let canonical = match path.canonicalize() {
-                Ok(canonical) => canonical,
-                // A link to nothing.
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                Err(error) => return Err(failed(&path, error)),
+            // What else a build writes and takes away is no matter here.
+            let skipped = if kind.is_dir() { hidden } else { !rust };
+            if skipped && !kind.is_symlink() {
+                continue;
+            }
+            let leads_to = led_to(&path, kind.is_symlink())?;
+            let Some(canonical) = leads_to else {
+                continue;
             };
-            let directory = canonical.is_dir();
+            let metadata = std::fs::metadata(&canonical);
+            let directory = metadata
+                .map_err(|error| Unread::new(&path, &error))?
+                .is_dir();
             let built = path.join("CACHEDIR.TAG").is_file();
             if directory && !hidden && !built {
                 let new = seen.insert(canonical);
@@ -337,6 +392,15 @@ pub fn sources(
         }
     }
     Ok(found)
+}
+
+/// `None` for a link to nothing. Any other entry was there a moment ago.
+fn led_to(path: &Path, link: bool) -> Result<Option<PathBuf>, Unread> {
+    match path.canonicalize() {
+        Ok(canonical) => Ok(Some(canonical)),
+        Err(error) if link && error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Unread::new(path, &error)),
+    }
 }
 
 /// The text without its comments and what stands in strings: blanks are there instead, so that every byte keeps its place.
@@ -821,7 +885,55 @@ mod tests {
         let shown: BTreeSet<&PathBuf> = found.values().collect();
         assert_eq!(shown, expected.iter().collect());
         let late = || Err("late".to_owned());
-        assert_eq!(sources(&root, late).unwrap_err(), "late");
+        assert_eq!(
+            sources(&root, late).unwrap_err(),
+            Unread::Other("late".to_owned())
+        );
+    }
+
+    #[test]
+    fn all_is_read_again_when_a_build_takes_something_away() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        for file in ["a.rs", "b.rs", "built/c.rs"] {
+            let file = root.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "fn f() {}").unwrap();
+        }
+        // The time is asked for before each directory is listed, then before each file is read.
+        let asked = std::cell::Cell::new(0);
+        let build = || {
+            asked.set(asked.get() + 1);
+            match asked.get() {
+                2 => std::fs::remove_dir_all(root.join("built")).unwrap(),
+                // The second time: the root, and a file that is there again for the third.
+                4 => std::fs::remove_file(root.join("a.rs")).unwrap(),
+                5 => std::fs::write(root.join("a.rs"), "fn g() {}").unwrap(),
+                _ => {}
+            }
+            Ok(())
+        };
+        let found = steady(|| read_below(&root, |_| true, build)).unwrap();
+        let file = |name: &str, text: &str| (name.to_owned(), text.to_owned());
+        assert_eq!(
+            found,
+            [file("a.rs", "fn g() {}"), file("b.rs", "fn f() {}")]
+        );
+        // One that vanishes between its listing and the look at it.
+        let vanished = root.join("vanished.rs");
+        assert!(matches!(led_to(&vanished, false), Err(Unread::Gone(_))));
+        assert_eq!(led_to(&vanished, true), Ok(None));
+        // What stays unread may hold the name.
+        asked.set(100);
+        assert!(steady(|| read_below(&root.join("built"), |_| true, build)).is_err());
+        assert_eq!(asked.get(), 103);
+        // It would be no better the next time.
+        let late = || {
+            asked.set(asked.get() + 1);
+            Err("late".to_owned())
+        };
+        let ended = steady(|| read_below(&root, |_| true, late));
+        assert_eq!((ended, asked.get()), (Err("late".to_owned()), 104));
     }
 
     #[test]
