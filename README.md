@@ -371,13 +371,16 @@ applied - {c.path for c in s.calls("Document/append_changes_to_history")}
 | What the agent gets | what the code prints, and the value of its last line. The lists stay in Python |
 | Variables | stay for the next call with the same `session`, a name that the agent chooses, so that agents which share the server do not share them. They end with the server; of more than 16 sessions the longest unused ends |
 | What a list lacks | stands above the answer whatever the code keeps: `NOT COMPLETE`, a symbol that was not found, places the server does not know, a file that has changed since the list was made |
-| An edit | is written by `s.apply` only when its whole preview was printed in an earlier call |
+| An edit | is written by `s.apply` only when its whole preview was printed in an earlier call of that session. What came of it stands above the answer |
 | Limits | 110 seconds for a call (`timeout`), 16 KiB of output (`max_output_bytes`), one call at a time in a session |
 | It takes | `python3` in the `PATH` of the client, on Linux or macOS. scia installs nothing for it |
 
 **The code is not confined.** It can read and write whatever you can, and run programs, without `s`. A client that asks before a
 shell command does not see one here: allow this tool only where you would allow a shell. That is why it is not the default.
 OpenCode has a tool of its own that runs code and calls the tools of `scia mcp` from there, so it needs this one less.
+
+**With a small model it was not better**: 15 right answers of 20 against 16 with the tools, for 24% more tokens. It saved where one
+list is taken from another ([measured](docs/benchmarks.md#the-repl-against-the-tools)). Larger models were not measured.
 
 ### The skill
 

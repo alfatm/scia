@@ -539,6 +539,28 @@ out are only counted, and `implementations` names the file of a type that is def
   call of scia, and 4 of 8 without. The agents chose that themselves, so it is no proof.
 - **That the file of the type helps is not shown.** One of the five agents in `c2` called `implementations`, and it was right.
 
+### The REPL against the tools
+
+The same four questions, for the tools of `scia mcp` and for the one tool of `scia mcp --repl`. OpenCode gave the model both as Claude Code
+does, each tool by itself. Qwen 4, five runs of each.
+
+| Task | Right, tools and REPL | Tool calls, mean | Input tokens, mean | Seconds, mean | Characters of scia's answers in a run, median |
+|---|---|---|---|---|---|
+| `c1`: one list without another | 5, 5 | 24.0, 20.6 | 372,000, 296,000 | 36, 36 | 79,600, 15,500 |
+| `c2`: uses of the `new` of 13 types | 2, 1 | 24.0, 20.8 | 339,000, 434,000 | 40, 43 | 16,200, 0 |
+| `c3`: what only tests use | 5, 5 | 15.8, 16.0 | 257,000, 403,000 | 37, 49 | 24,700, 35,600 |
+| `c4`: uses of 20 methods | 4, 4 | 15.8, 22.6 | 411,000, 569,000 | 60, 89 | 26,300, 44,800 |
+
+- **For this model the REPL is not better.** 15 of 20 are right against 16, for 24% more input tokens and 25% more time. That is why it
+  stays a choice, and `scia mcp` the default.
+- **It helps where it was meant to**, when one list is taken from another: in `c1` the agent saw a fifth of the characters and used 20%
+  fewer tokens.
+- **Elsewhere the agent prints the lists anyway**, to check them by eye, and spends calls on learning what the fields are.
+- **The wrong answers are those of before.** All seven in `c2` miss `Info`, whose type is in another crate. Three of the four of the REPL
+  did not call scia, nor did two of the three of the tools. In `c4` one agent lost a method when it typed the list of names again.
+- 15 runs of the REPL with earlier builds are not in the table: 14 were right. With them it is 29 of 35.
+- A larger model, and Claude Code, were not measured.
+
 ### What `scia gain` counts, against what the runs saved
 
 `scia gain` takes the size of a text search for the name as what an agent would have read. The runs with and without scia of
@@ -566,7 +588,7 @@ such as the 44% of the README, would be wrong in both.
 | whether the reminder brings agents in Claude Code to scia | needs paid runs, or some days of ordinary work with it |
 | Opus without scia beside Opus with MCP | needs paid runs; the table of 2026-12-25 is of scia as a command |
 | other tools on the same tasks | needs paid runs |
-| questions in several steps in Claude Code, which joins calls only in a shell | needs paid runs |
+| questions in several steps in Claude Code, which joins calls only in a shell, and the REPL there | needs paid runs |
 | times on an idle machine | the machine has not been idle |
 | memory of the TypeScript and Svelte servers | the benchmark is for Rust only |
 
@@ -574,6 +596,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-28 | `dfeb2f0` and `b7ffe1b`: the REPL against the tools | four questions in helix through MCP, Qwen 4 35B in OpenCode, free | 40 | 2 to 202 | [repl](benchmarks/2026-12-28-repl.json) |
 | 2026-12-28 | `738787f` and `fff528e`: shorter answers about several symbols | three of these questions, the same setting | 15 | 36 to 339 | [chained](benchmarks/2026-12-28-chained.json), `less` |
 | 2026-12-28 | `40fb709`: names from the answer before, and `jq` | four questions in helix through MCP, Qwen 4 35B in OpenCode, free | 40 | 2 to 121 | [chained](benchmarks/2026-12-28-chained.json) |
 | 2026-12-28 | `8be13f4` and `2bd9221`: whether an answer is read right | two answers in the prompt, and `m2` and `n1` in helix through MCP, Qwen 4 35B in OpenCode, free | 349 and 21 | 1 to 7 | [reading](benchmarks/2026-12-28-reading.json) |
