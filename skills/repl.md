@@ -8,7 +8,7 @@ replacement of a whole function. Use text search for text, and an ordinary edit 
   ask again: a list in a variable is as old as the call that made it.
 - The lines at the top that begin with `!` are true whatever your code has filtered out. `NOT COMPLETE` and `FAILED`: a list
   lacks something, so do not count or conclude from it. `unresolved_uses`: places where the server does not know what the name
-  is, such as inactive `cfg`, macro bodies and doctests. Print the `warnings` of that answer: each may be a use.
+  is, such as inactive `cfg`, macro bodies and doctests. Print the `unresolved` of that answer: each may be a use.
 - Else take the lists as they are: no text search, and no use added of your own. Before you call something unused, delete it,
   or change its name or parameters, search the text for the whole word too (`rg -w NAME`).
 - A refusal of scia is an exception, `SciaError`, and its `code` names the reason. `ambiguous_symbol` lists what fits: take one

@@ -261,6 +261,9 @@ class Bench:
         own = json.loads((Path.home() / ".config/opencode/opencode.json").read_text())
         provider = self.given.model.split("/", 1)[0]
         servers = {"scia": {"type": "local", "command": [str(wrapper), "mcp"]}} if wrapper else {}
+        if servers and self.given.direct:
+            # Else the model calls the tools only in code of its own, which Claude Code does not offer.
+            servers["scia"]["codemode"] = False
         rules = [{"action": tool, "resource": "*", "effect": "deny"} for tool in CLOSED]
         config = {"providers": {provider: own["providers"][provider]}, "mcp": {"servers": servers}, "permissions": rules,
             "share": "disabled", "autoupdate": False}
@@ -296,6 +299,7 @@ def main():
     parser.add_argument("--hint", action="append", default=[], metavar="NAME")
     parser.add_argument("--note", action="append", default=[], metavar="NAME=FILE")
     parser.add_argument("--model", required=True)
+    parser.add_argument("--direct", action="store_true", help="OpenCode gives the model each tool by itself, as Claude Code does")
     parser.add_argument("--tasks", default=",".join(TASKS))
     parser.add_argument("--runs", default="1-5")
     parser.add_argument("--stop-at", type=float, required=True, help="dollars, after which no run is started")

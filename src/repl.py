@@ -7,6 +7,7 @@ import json
 import linecache
 import os
 import pprint
+import re
 import signal
 import sys
 import tempfile
@@ -19,6 +20,8 @@ import types
 GRACE = 10
 # How many of the notes above an answer are shown, and how long one may be.
 NOTES, NOTE = 30, 400
+# A line of a warning that names one of the source.
+PLACE = re.compile(r"\s*(\S.*?):(\d+)  (.*)")
 # The list that a loop over an answer goes through, the first that is there.
 LISTS = ("items", "symbols", "files", "refs")
 # Of no use to a reader of one line.
@@ -75,14 +78,13 @@ class Node:
             raise AttributeError(name)
         if name in self._fields:
             return self[name]
-        known = fields_of(self._schema)
-        there = ", ".join(self._fields)
-        if name not in known:
-            raise AttributeError(f"there is no field {name!r}; there are: {there}")
-        if resolved(known[name]).get("type") in ("array", "object"):
-            raise AttributeError(f"this answer has no {name!r}; it has: {there}")
-        # A flag that is not set, or a name that this one does not have.
+        if name not in fields_of(self._schema):
+            raise AttributeError(f"there is no field {name!r}; there are: {', '.join(self._fields)}")
+        # A flag that is not set, a name that this one does not have, or a list of another form of the answer.
         return None
+
+    def __dir__(self):
+        return [*self._fields, "get", "keys"]
 
     def __getitem__(self, key):
         if isinstance(key, (int, slice)):
@@ -176,7 +178,7 @@ def in_line(fields):
         elif isinstance(value, list) and len(json.dumps(value)) > 200:
             value = f"<{len(value)} items>"
         elif isinstance(value, dict):
-            value = "{" + ", ".join(value) + "}"
+            value = f"({in_line(value)})" if len(json.dumps(value)) <= 200 else "{" + ", ".join(value) + "}"
         parts.append(f"{name}={value}")
     return "  ".join(str(part) for part in parts if part)
 
@@ -187,7 +189,7 @@ def in_full(fields, indent=""):
     lines = []
     for name, value in sorted(fields.items(), key=lambda field: isinstance(field[1], (dict, list))):
         # What a page lacks and the warnings stand above the answer, these in short. Of an edit they have to be read.
-        above = ("meta", "page") if "previewId" in fields else ("meta", "page", "warnings")
+        above = ("meta", "page", "unresolved", "warnings")[: 3 if "previewId" in fields else 4]
         if name == "locator" or name in above or value is None or value == []:
             continue
         if name == "elsewhere":
@@ -230,7 +232,7 @@ def note(text):
         state.notes.append(text)
 
 
-def warn(label, result, meta, where=".warnings"):
+def warn(label, result, meta, where=".unresolved"):
     """What the list lacks, which no filter of the code may hide."""
     page = result.get("page") or (result.get("refs") or {}).get("page") or {}
     if page.get("next"):
@@ -325,8 +327,10 @@ def ask(name, command, arguments):
     warn(label, result, meta)
     source = Source(state.call, label, envelope.get("workspace") or os.getcwd())
     files_in(result, source.files)
-    if meta.get("warnings"):
-        result = {**result, "warnings": [warning["message"] for warning in meta["warnings"]]}
+    warnings = [warning["message"] for warning in meta.get("warnings", [])]
+    places = [PLACE.fullmatch(line) for text in warnings for line in text.split("\n")[1:]]
+    unresolved = [{"file": place[1], "line": int(place[2]), "text": place[3]} for place in places if place]
+    result = {**result, "warnings": warnings, "unresolved": unresolved}
     return Node(result, state.schemas.get(command, {}), source)
 
 
@@ -439,6 +443,8 @@ def failure(error, seconds):
     text = "".join(traceback.format_list(frames) + traceback.format_exception_only(type(error), error)).rstrip()
     if isinstance(error, SyntaxError) and "'return' outside function" in str(error):
         text += "\nThe answer is the value of the last line: leave out `return`"
+    if isinstance(error, NameError) and state.call == 1:
+        text += "\nThis is a new session: pass the `session` that an earlier answer named to have its variables"
     return "error in your code; what was set before is kept\n" + text
 
 
@@ -482,7 +488,8 @@ def answer(request):
         notes.append(f"preview {preview} was made and not shown whole: print it before you apply it")
     lines = [f"! {line}" for line in notes]
     text = "\n".join([*lines, *filter(None, (text, failed))])
-    names = [name for name, value in space.items() if name not in given and not isinstance(value, types.ModuleType)]
+    names = [name for name in space if not name.startswith("__")]
+    names = [name for name in names if name not in given and not isinstance(space[name], types.ModuleType)]
     return {"text": text or "nothing was printed, and the last line has no value", "failed": bool(failed), "names": names}
 
 

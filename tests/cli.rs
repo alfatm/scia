@@ -5701,7 +5701,10 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
 
     // Another agent has the same server, and not these variables.
     let (other, failed) = repl.call(json!({"code": "uses"}));
-    assert!(failed && other.contains("NameError"), "{other}");
+    assert!(
+        failed && other.contains("NameError") && other.contains("new session"),
+        "{other}"
+    );
     let (gone, failed) = repl.call(json!({"code": "1", "session": "1-1"}));
     assert!(failed && gone.contains("session_unknown"), "{gone}");
 
@@ -5714,9 +5717,21 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
         "{two}"
     );
     // A flag that is not set, a field of another form of the answer, and one that no answer has.
-    assert_eq!(repl.answer(&session, "print(uses[0].external)"), "None");
+    assert_eq!(
+        repl.answer(&session, "print(uses[0].external, uses.files)"),
+        "None None"
+    );
+    let text = items[0]["file"].as_str().unwrap();
+    let line = usize::try_from(items[0]["line"].as_u64().unwrap()).unwrap();
+    let line = fixture
+        .text(text)
+        .lines()
+        .nth(line - 1)
+        .unwrap()
+        .trim()
+        .to_owned();
+    assert_eq!(repl.answer(&session, "uses[0].text"), line);
     for (code, expected) in [
-        ("uses.symbols", "this answer has no 'symbols'"),
         (
             "uses[0].name",
             "there is no field 'name'; there are: column, endColumn",

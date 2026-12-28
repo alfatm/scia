@@ -231,6 +231,10 @@ impl Tool {
             Format::Json => "json",
         };
         arguments.push(format!("--format={format}"));
+        // The compact answer always has them.
+        if format == "json" && self.command == "refs" && given.get("count") != Some(&json!(true)) {
+            arguments.push("--include-source".to_owned());
+        }
         let mut positional = Vec::new();
         let (mut input, mut workspace) = (None, None);
         for parameter in &self.parameters {
