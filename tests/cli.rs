@@ -4811,6 +4811,10 @@ fn a_client_is_told_of_the_mcp_server_by_its_own_command() {
         said(&["opencode", "--user"]),
         " mcp add --global scia -- scia mcp"
     ));
+    assert_eq!(
+        said(&["opencode", "--repl"]),
+        project("mcp add scia -- scia mcp --repl")
+    );
 
     client("claude", "echo already there >&2; exit 1");
     let refused = install(&["claude"]).refused(4, "client_refused");
@@ -5184,6 +5188,32 @@ done",
     assert_eq!(answer["config"], json!({"path": config, "action": "kept"}));
     assert_eq!(calls(), [CLAUDE, OPENCODE]);
     assert_eq!(text(), own);
+
+    // The REPL takes Python, and a client that has scia with the tools keeps those until its user takes them away.
+    let repl = ["--repl", "--format", "json"];
+    let refused = setup(&repl).refused(4, "setup_incomplete");
+    assert!(refused["message"].as_str().unwrap().contains("python3"));
+    assert_eq!(calls(), [""; 0]);
+    program("python3", "");
+    for (interface, action) in [("mcp", "failed"), ("mcp --repl", "kept")] {
+        let script = format!(
+            "[ $2 = get ] && echo Args: {interface} && exit 0\necho scia already exists >&2; exit 1"
+        );
+        program("claude", &script);
+        let answer = setup(&repl).ok()["result"].take();
+        let claude = &answer["clients"][0];
+        assert_eq!(claude["action"], action, "{answer}");
+        let advised = claude["said"]
+            .as_str()
+            .unwrap()
+            .contains("claude mcp remove");
+        assert_eq!(advised, action == "failed", "{answer}");
+        assert_eq!(
+            answer["clients"][1]["command"],
+            format!("{OPENCODE} --repl")
+        );
+    }
+    calls();
     std::fs::write(&config, "version = ").unwrap();
     let refused = setup(&json).refused(4, "setup_incomplete");
     let message = refused["message"].as_str().unwrap();

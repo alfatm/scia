@@ -68,7 +68,7 @@ impl Cli {
     /// `None` for `apply`, which may be writing source files when the time runs out, and for `setup`, which may be
     /// downloading a language server.
     pub fn time_limit(&self) -> Option<Duration> {
-        let unlimited = matches!(self.command, Command::Apply { .. } | Command::Setup);
+        let unlimited = matches!(self.command, Command::Apply { .. } | Command::Setup { .. });
         (!unlimited).then_some(self.options.timeout)
     }
 
@@ -499,7 +499,11 @@ pub enum Command {
     },
     /// Make scia ready for all your projects: install and configure the language servers, unless you have a configuration
     /// of your own, and connect Claude Code and OpenCode to `scia mcp`
-    Setup,
+    Setup {
+        /// Connect them to `scia mcp --repl`: one tool that runs Python, instead of one for each command
+        #[arg(long)]
+        repl: bool,
+    },
     /// Tell how many tokens `scia mcp` has saved the agents on this machine, by estimate
     Gain {
         /// How many days back, with today
@@ -520,7 +524,8 @@ pub enum Command {
         #[command(subcommand)]
         command: SkillCommand,
     },
-    /// Serve the commands as tools to an MCP client over standard input and output; `mcp install` adds it to one
+    /// Serve the commands as tools to an MCP client over standard input and output, or with --repl as functions of one
+    /// tool that runs Python; `mcp install` adds it to a client
     Mcp {
         #[command(subcommand)]
         command: McpCommand,
@@ -626,6 +631,9 @@ pub enum McpCommand {
         /// For all your projects instead of this one
         #[arg(long)]
         user: bool,
+        /// Add `scia mcp --repl`: one tool that runs Python, instead of one for each command
+        #[arg(long)]
+        repl: bool,
     },
 }
 
@@ -688,7 +696,7 @@ impl Command {
             Self::Receipt { .. } => "receipt show",
             Self::Recovery { .. } => "recovery status",
             Self::Doctor { .. } => "doctor",
-            Self::Setup => "setup",
+            Self::Setup { .. } => "setup",
             Self::Gain { .. } => "gain",
             Self::Schema { .. } => "schema",
             Self::Skill { .. } => "skill install",
@@ -713,7 +721,7 @@ pub fn parse(arguments: &[OsString]) -> Parsed {
     });
     let error = match parsed {
         Ok(mut cli) => {
-            let for_a_person = matches!(cli.command, Command::Setup | Command::Gain { .. });
+            let for_a_person = matches!(cli.command, Command::Setup { .. } | Command::Gain { .. });
             if for_a_person && !names_format(arguments) {
                 cli.options.format = Format::Compact;
             }

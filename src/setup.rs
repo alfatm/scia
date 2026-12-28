@@ -13,6 +13,7 @@ use crate::cli::{Client, GlobalOptions};
 use crate::doctor::{Problem, SVELTE_PLUGIN, Server, configuration, installed, real};
 use crate::mcp::{Registration, register};
 use crate::output::{Exit, Failure, Meta};
+use crate::repl::PYTHON;
 use crate::skill::install_hint;
 
 /// A language server that is found by the name of its program.
@@ -86,7 +87,14 @@ const OURS: &str = "# Written by `scia setup`, which replaces it each time it ru
 /// Where to run what is not about a project: nobody but the administrator can put a configuration there.
 pub const NOWHERE: &str = "/";
 
-pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
+pub fn run(options: &GlobalOptions, repl: bool) -> Result<(Value, Meta), Failure> {
+    // Before anything is written: an agent would be told of a tool that cannot answer.
+    let without_python = repl && !ran(PYTHON, &["--version"]);
+    if without_python {
+        let message =
+            format!("--repl takes `{PYTHON}`, which is not there; install it, or leave --repl out");
+        return Err(failure(message));
+    }
     let backend = lspctl::Backend::open(Path::new(NOWHERE), None, Some(options.timeout))?;
     let mut problems = Vec::new();
     let (files, mut servers) = configuration(&backend, Path::new(NOWHERE), &mut problems);
@@ -119,12 +127,19 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
 
     let clients: Vec<Value> = [Client::Claude, Client::Opencode]
         .into_iter()
-        .filter_map(connected)
+        .filter_map(|client| connected(client, repl))
         .collect();
-    let next = if clients.iter().any(|client| client["action"] != "failed") {
-        "start a new session of your agent, in any project"
+    let words = if repl {
+        "arguments `mcp --repl`"
     } else {
-        "connected neither claude nor opencode: add to your agent the MCP server on standard input and output with the command `scia` and the argument `mcp`"
+        "argument `mcp`"
+    };
+    let next = if clients.iter().any(|client| client["action"] != "failed") {
+        "start a new session of your agent, in any project".to_owned()
+    } else {
+        format!(
+            "connected neither claude nor opencode: add to your agent the MCP server on standard input and output with the command `scia` and the {words}"
+        )
     };
     let servers: Vec<Value> = servers
         .iter()
@@ -169,10 +184,20 @@ fn hinted(client: Client) -> Value {
     }
 }
 
+/// Whether the server that the client knows is the one with the REPL.
+fn has_repl(client: Client) -> bool {
+    let told = Command::new(client.name())
+        .args(["mcp", "get", "scia"])
+        .current_dir(NOWHERE)
+        .stdin(Stdio::null())
+        .output();
+    told.is_ok_and(|told| String::from_utf8_lossy(&told.stdout).contains("--repl"))
+}
+
 /// `None` for a client that is not installed.
-fn connected(client: Client) -> Option<Value> {
-    let Registration { line, outcome } = register(client, true, Path::new(NOWHERE));
-    let (succeeded, said) = match outcome {
+fn connected(client: Client, repl: bool) -> Option<Value> {
+    let Registration { line, outcome } = register(client, true, repl, Path::new(NOWHERE));
+    let (succeeded, mut said) = match outcome {
         Err(error) if error.kind() == ErrorKind::NotFound => return None,
         Err(error) => (false, error.to_string()),
         Ok(outcome) => outcome,
@@ -180,8 +205,15 @@ fn connected(client: Client) -> Option<Value> {
     // Claude Code refuses a name it has; OpenCode writes the same again.
     let action = match succeeded {
         true => "connected",
-        false if said.contains("already exists") => "kept",
-        false => "failed",
+        false if !said.contains("already exists") => "failed",
+        false if !repl || has_repl(client) => "kept",
+        false => {
+            let name = client.name();
+            said.push_str(&format!(
+                "; it has the tools, not the REPL: run `{name} mcp remove --scope user scia`, then `scia setup --repl` again"
+            ));
+            "failed"
+        }
     };
     let mut told =
         json!({"client": client.name(), "action": action, "command": line, "said": said});

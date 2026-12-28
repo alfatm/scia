@@ -38,7 +38,7 @@
 | `execute_shell_command` | Agent shell integration | WF-05 |
 | `initial_instructions`, `serena_info` | `help/schema/skill`, progressive disclosure | WF-06 |
 | `open_dashboard` | `session status/list/logs` + external observability | WF-07 |
-| `serena_repl` | `batch` и API композиции (не Python REPL) | SYS-01, SYS-09 |
+| `serena_repl` | `repl` в `scia mcp --repl`: Python, но со своими функциями | SYS-01, SYS-09 |
 | `jet_brains_*` / REPL `jb` / `ide` | Backend-specific capabilities, отдельный профиль (если потребуется) | EDIT-07, IDE-01 |
 
 ### 3.2. Требования к compatibility profile
@@ -85,7 +85,7 @@
 | A — функциональный parity | Claude/OpenCode/любые агенты с shell; независимый API | Низкая, качественное тестирование всё равно нужно | Обязательная цель P0/P1 |
 | B — classic MCP names & inputs | Существующие клиенты и prompts, меньше миграционных изменений | Schema adapter, name matching, MCP protocol conformance | P2, после MVP и проверки contract snapshot |
 | C — drop-in responses and behavior | Автоматические клиенты не требуется переписывать | Высокая: exact schemas, formatting, versions, mutation semantics, memory/files/config | P2 при реальном use case. Заявлять только для pin/version и проверенных tools; ограниченная совместимость по умолчанию |
-| Python REPL API | Исполнение существующего Python `s.*` code | Привносит Python/runtime, execution security и persistent state; не соответствует заданной архитектуре | X для core. Если появится потребность, внешний bridge отдельно от SCIA; inspect и CLI композиция покрывают базовые сценарии |
+| Python REPL API | Исполнение существующего Python `s.*` code | Привносит Python/runtime, execution security и persistent state; не соответствует заданной архитектуре | X: код `s.*` от Serena не исполняется. Свой REPL (`scia mcp --repl`) сделан по решению владельца 28.12.2026, выключен по умолчанию |
 | JetBrains/Oraios IDE API | Advanced IDE refactor и debugging | Другой уровень backend и зависимости | X как обязательное требование; plugin/backend extension только при отдельном обосновании |
 
 **Предпочтительный compatibility target:** core API как независимая библиотека + `serena-classic` optional MCP profile. Для текущего T3 Code workflow проще CLI + skill; MCP adapter имеет смысл для клиентов, у которых нет shell или уже автоматизированы MCP tool calls. Не разрабатывать Python runtime для формального matching одной фичи. Не требовать копировать все memory/file/shell/dashboard операции ради названия «замена Serena»; явно фиксировать поддерживаемый профиль.

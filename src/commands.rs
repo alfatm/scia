@@ -38,10 +38,10 @@ pub fn run(cli: &Cli) -> Report {
         Command::Schema { command } => schema::describe(command),
         Command::Gain { days, line } => gain::told(*days, *line),
         Command::Doctor { start } => doctor::examine(options, *start, &mut workspace),
-        Command::Setup => {
+        Command::Setup { repl } => {
             // As below.
             max_bytes = usize::MAX;
-            setup::run(options)
+            setup::run(options, *repl)
         }
         Command::Skill {
             command:
@@ -56,11 +56,11 @@ pub fn run(cli: &Cli) -> Report {
             skill::install(options, *target, *user, *force, &mut workspace)
         }
         Command::Mcp {
-            command: McpCommand::Install { target, user },
+            command: McpCommand::Install { target, user, repl },
         } => {
             // As above.
             max_bytes = usize::MAX;
-            mcp::install(options, *target, *user, &mut workspace)
+            mcp::install(options, *target, *user, *repl, &mut workspace)
         }
         Command::Find {
             pattern,
@@ -123,7 +123,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
         Command::Version
         | Command::Schema { .. }
         | Command::Doctor { .. }
-        | Command::Setup
+        | Command::Setup { .. }
         | Command::Gain { .. }
         | Command::Skill { .. }
         | Command::Mcp { .. } => {

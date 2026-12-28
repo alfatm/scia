@@ -110,7 +110,7 @@ SCIA — высокоуровневый, agent-first headless IDE engine. Аге
 
 Цель SYS-08: **A** — функциональная эквивалентность поддерживаемого semantic workflow; **B** — classic MCP names/inputs; **C** — drop-in schemas, responses, errors и effects конкретной версии Serena. MVP — A для включённого набора операций; B/C опционально после MVP, если есть запрос миграции. Не копировать код Serena.
 
-Classic tool mapping, REPL-анализ и conformance criteria — [Serena audit](scia-audit-serena.md). Будущий adapter использует тот же core, проверяет pin/schema/response fixtures, не заявляет неподдерживаемые tools, не обходит trust/preview. Немедленная запись Serena несовместима с native preview→apply без отдельного opt-in решения. Python REPL не входит в SCIA.
+Classic tool mapping, REPL-анализ и conformance criteria — [Serena audit](scia-audit-serena.md). Будущий adapter использует тот же core, проверяет pin/schema/response fixtures, не заявляет неподдерживаемые tools, не обходит trust/preview. Немедленная запись Serena несовместима с native preview→apply без отдельного opt-in решения. Python REPL (`scia mcp --repl`, решение владельца 28.12.2026) — свой: те же команды функциями одного инструмента, без совместимости с `s.*` Serena.
 
 ## 4. Высокоуровневый API
 

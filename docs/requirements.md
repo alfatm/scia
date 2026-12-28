@@ -75,7 +75,7 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 | SYS-05 | P1 | done | the tests of lspctl's `owner_lifecycle`; scia passes `backend session` on | |
 | SYS-06 | P1 | done | `setup_makes_scia_ready_for_all_projects_in_one_step`, `what_setup_writes_is_all_that_the_three_languages_need`, `doctor_names_each_problem_of_a_server_and_starts_none`, `doctor_leaves_the_trust_in_a_project_to_the_user` | |
 | SYS-07 | P1 | part | `the_skill_goes_where_each_client_looks` | no target for Pi |
-| SYS-08 | P2 | part | `an_mcp_client_reads_renames_and_writes`, `a_client_is_told_of_the_mcp_server_by_its_own_command` | the names and schemas of Serena (levels B, C) |
+| SYS-08 | P2 | part | `an_mcp_client_reads_renames_and_writes`, `a_client_is_told_of_the_mcp_server_by_its_own_command`, `code_in_the_repl_asks_scia_and_keeps_its_variables`, `an_edit_in_the_repl_is_written_only_after_it_was_shown` | the names and schemas of Serena (levels B, C) |
 | SYS-09 | P1 | done | lspctl as a library; `every_command_defines_its_result_and_explains_its_arguments` | |
 | SYS-10 | P1; Rust P0 | part | [compatibility](compatibility.md) | languages other than Rust, TypeScript and Svelte |
 | SYS-11 | P1 | part | installed from the source by cargo and by mise, by hand | Linux x86_64 only |

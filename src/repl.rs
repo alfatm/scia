@@ -26,7 +26,7 @@ const DESCRIPTION: &str = include_str!("../skills/repl-tool.md");
 
 const PROGRAM: &str = include_str!("repl.py");
 
-const PYTHON: &str = "python3";
+pub const PYTHON: &str = "python3";
 
 /// The one that is longest unused ends when there would be more.
 const MAX_SESSIONS: usize = 16;
@@ -323,4 +323,42 @@ fn whole(tool: &Tool, mut given: Map<String, Value>, seconds: &Value) -> Map<Str
         given.insert("timeout".to_owned(), json!(format!("{seconds}s")));
     }
     given
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    /// An agent writes its first code by what these texts say.
+    #[test]
+    fn the_texts_name_functions_and_fields_as_they_are() {
+        let tools = Tool::all();
+        let functions: BTreeSet<String> = tools.iter().map(Tool::name).collect();
+        let answers: Value = serde_json::from_str(ANSWERS).unwrap();
+        let fields = |of: &str| answers["$defs"][of]["properties"].clone();
+        for text in [INSTRUCTIONS, DESCRIPTION] {
+            let calls = text.split("s.").skip(1);
+            let named = calls.filter_map(|rest| {
+                let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_')?;
+                rest[end..].starts_with('(').then(|| rest[..end].to_owned())
+            });
+            let mut named: BTreeSet<String> = named.collect();
+            named.remove("info");
+            assert!(named.len() > 3 && named.is_subset(&functions), "{named:?}");
+            assert!((1..=4096).contains(&text.len()));
+        }
+        for (letter, item) in [("u.", "referenceItem"), ("c.", "callItem")] {
+            let named = DESCRIPTION.split([' ', '{', '[', '(', ',', ':', '}', '\n']);
+            let named: Vec<&str> = named.filter_map(|word| word.strip_prefix(letter)).collect();
+            assert!(named.len() > 3, "{named:?}");
+            for name in named {
+                assert!(fields(item)[name].is_object(), "{letter}{name}");
+            }
+        }
+        // It is put before every session.
+        let size = listed(&tools).to_string().len();
+        assert!(size < 4_000, "{size} bytes");
+    }
 }

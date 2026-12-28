@@ -167,7 +167,7 @@ impl Tool {
         }
     }
 
-    fn all() -> Vec<Self> {
+    pub fn all() -> Vec<Self> {
         let commands = schema::commands();
         let described = TOOLS.iter().filter_map(|(name, effect)| {
             let command = commands.get(*name)?;
@@ -645,14 +645,16 @@ pub struct Registration {
 }
 
 /// Lets the client itself write its configuration, whose place and form are its own.
-pub fn register(client: Client, user: bool, directory: &Path) -> Registration {
+pub fn register(client: Client, user: bool, repl: bool, directory: &Path) -> Registration {
     let scope: &[&str] = match (client, user) {
         (Client::Claude, false) => &["--scope", "project"],
         (Client::Claude, true) => &["--scope", "user"],
         (Client::Opencode, false) => &[],
         (Client::Opencode, true) => &["--global"],
     };
-    let arguments = [&["mcp", "add"], scope, &["scia", "--", "scia", "mcp"]].concat();
+    let interface: &[&str] = if repl { &["--repl"] } else { &[] };
+    let server = ["scia", "--", "scia", "mcp"];
+    let arguments = [&["mcp", "add"], scope, &server, interface].concat();
     let output = Command::new(client.name())
         .args(&arguments)
         .current_dir(directory)
@@ -672,6 +674,7 @@ pub fn install(
     options: &GlobalOptions,
     client: Client,
     user: bool,
+    repl: bool,
     workspace: &mut Option<String>,
 ) -> Result<(Value, Meta), Failure> {
     let next = match (client, user) {
@@ -690,7 +693,7 @@ pub fn install(
         *workspace = Some(text_of(&root)?.to_owned());
         root
     };
-    let Registration { line, outcome } = register(client, user, &directory);
+    let Registration { line, outcome } = register(client, user, repl, &directory);
     let failure = |message: String| Failure::new("client_refused", Exit::Unavailable, message);
     let (succeeded, said) =
         outcome.map_err(|error| failure(format!("cannot run `{line}`: {error}")))?;

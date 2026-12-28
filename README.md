@@ -356,6 +356,31 @@ client writes its own configuration. The client starts `scia` by that name: it h
 tool works in the project the client was opened in; `workspace` names another. `file` is relative to its root, as in the
 answers, which are always the compact ones. `rename`, `replace`, `insert`, `delete` and `act` write nothing: `apply` does.
 
+### One tool that runs Python
+
+`scia setup --repl`, or `scia mcp install --repl`, connects `scia mcp --repl` instead: one tool, `repl`, in which the agent
+writes Python and the commands are functions of `s`. It is for questions whose names come from the answer before:
+
+```python
+applied = {c.path for c in s.calls("Document/apply")}
+applied - {c.path for c in s.calls("Document/append_changes_to_history")}
+```
+
+| | |
+|---|---|
+| What the agent gets | what the code prints, and the value of its last line. The lists stay in Python |
+| Variables | stay for the next call with the same `session`, a name that the agent chooses, so that agents which share the server do not share them. They end with the server; of more than 16 sessions the longest unused ends |
+| What a list lacks | stands above the answer whatever the code keeps: `NOT COMPLETE`, a symbol that was not found, places the server does not know, a file that has changed since the list was made |
+| An edit | is written by `s.apply` only when its whole preview was printed in an earlier call |
+| Limits | 110 seconds for a call (`timeout`), 16 KiB of output (`max_output_bytes`), one call at a time in a session |
+| It takes | `python3` in the `PATH` of the client, on Linux or macOS. scia installs nothing for it |
+
+**The code is not confined.** It can read and write whatever you can, and run programs, without `s`. A client that asks before a
+shell command does not see one here: allow this tool only where you would allow a shell. That is why it is not the default.
+OpenCode has a tool of its own that runs code and calls the tools of `scia mcp` from there, so it needs this one less.
+
+### The skill
+
 The skill teaches a coding agent when to use scia, and how:
 
 | Command | Where the files go |
