@@ -572,6 +572,98 @@ fn a_name_among_more_than_the_server_lists_is_still_found() {
     error.refused(3, "symbol_not_found");
 }
 
+/// The server lists what has the letters in this order, by the alphabet, and stops at 128.
+#[test]
+fn a_part_of_a_name_is_found_behind_all_that_only_looks_like_it() {
+    let fixture = Fixture::cold_with(|workspace| {
+        // The mark at the start of a file is no part of the first word.
+        let mut text = String::from("\u{feff}pub fn login_first() {}\n");
+        for number in 0..200 {
+            text.push_str(&format!("pub fn a_l_o_g_i_n_{number}() {{}}\n"));
+        }
+        // The server lists `a_a_login`, and calls it a function.
+        text.push_str(
+            "pub struct A;\nimpl A {\n    pub fn a_a_login(&self) {}\n}\n\
+             pub struct LoginForm {\n    pub login_name: u8,\n}\n\
+             impl LoginForm {\n    pub fn do_login(&self) {}\n    pub fn login_new() {}\n}\n\
+             pub enum Way {\n    ByLogin,\n}\npub fn r#login_raw() {}\n\
+             macro_rules! made {\n    ($name:ident) => {\n        pub fn $name() {}\n    };\n}\nmade!(login_made);\n\
+             mod inner {\n    pub fn kept() {}\n}\npub use inner::kept as login_kept;\n",
+        );
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+        // Another checkout may stand in such a directory.
+        std::fs::create_dir(workspace.join(".other")).unwrap();
+        let other = "pub fn login_elsewhere() {}\n";
+        std::fs::write(workspace.join(".other/lib.rs"), other).unwrap();
+    });
+    let found = |arguments: &[&str]| {
+        let answer = fixture.scia(&[&["find"], arguments].concat()).ok();
+        // Another may be written by a macro.
+        assert_eq!(answer["result"]["page"]["total"], Value::Null);
+        assert_eq!(answer["meta"]["truncationReason"], "server_limit");
+        let items = answer["result"]["items"].as_array().unwrap().iter();
+        let paths = items.map(|item| {
+            assert_eq!(item["precision"], "definition", "{item}");
+            item["path"].as_str().unwrap().to_owned()
+        });
+        paths.collect::<Vec<_>>()
+    };
+    let all = [
+        "login_first",
+        "LoginForm",
+        "impl LoginForm/login_new",
+        "r#login_raw",
+        "impl A/a_a_login",
+        "impl LoginForm/do_login",
+        "Way/ByLogin",
+    ];
+    assert_eq!(found(&["login"]), all);
+    assert_eq!(found(&["login", "--kind", "enum-member"]), all[6..]);
+    // With a path the symbols of the file are listed, fields too.
+    let of_type = ["LoginForm/login_name", all[2], all[5]];
+    assert_eq!(found(&["LoginForm/login"]), of_type);
+    assert!(found(&["login", "--scope", "tests"]).is_empty());
+}
+
+#[test]
+fn a_part_of_a_method_is_found_when_many_files_have_the_name() {
+    let fixture = Fixture::cold_with(|workspace| {
+        for number in 0..30 {
+            let mut text = format!("pub struct Late{number};\nimpl Late{number} {{\n");
+            text.push_str("    pub fn login_now() {}\n    pub fn a_a_login(&self) {}\n}\n");
+            if number == 29 {
+                text.push_str("pub fn login_top() {}\n");
+            }
+            for other in 0..5 {
+                text.push_str(&format!("pub fn a_l_o_g_i_n_{other}() {{}}\n"));
+            }
+            std::fs::write(workspace.join(format!("src/many_{number:02}.rs")), text).unwrap();
+        }
+        let modules = (0..30).map(|number| format!("pub mod many_{number:02};\n"));
+        std::fs::write(workspace.join("src/crlf.rs"), "").unwrap();
+        std::fs::write(workspace.join("src/lib.rs"), modules.collect::<String>()).unwrap();
+    });
+    let found = |arguments: &[&str]| {
+        let found = fixture.scia(&[&["find"], arguments].concat()).ok();
+        places(&found["result"]["items"])
+    };
+    let of_type = [
+        "impl Late29/login_now src/many_29.rs:3",
+        "impl Late29/a_a_login src/many_29.rs:4",
+    ];
+    assert_eq!(found(&["Late29/login"]), of_type);
+    assert_eq!(found(&["/login"]), ["login_top src/many_29.rs:6"]);
+
+    // The server calls the methods functions, and not all files are opened to tell.
+    let of_kind = |kind| {
+        let all = found(&["login", "--kind", kind, "--all"]);
+        let methods = all.iter().filter(|place| place.contains("/a_a_login "));
+        (methods.count(), all.len())
+    };
+    assert_eq!(of_kind("method"), (30, 30));
+    assert_eq!(of_kind("function"), (0, 31));
+}
+
 /// Agents write a name as the language does.
 #[test]
 fn the_notation_of_a_language_names_the_same_symbol() {
@@ -4256,6 +4348,8 @@ fn several_symbols_are_answered_as_each_alone() {
     for refused in [
         &["refs", "|"][..],
         &["refs", "a|b", "--offset", "100"],
+        &["find", "create|labelled"],
+        &["find", "a|b", "--workspace", ".", "--workspace", "src"],
         &["refs", &many.join("|")],
         &["inspect", &many.join("|")],
     ] {

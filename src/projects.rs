@@ -784,6 +784,25 @@ const LONGEST_LINE: usize = 500;
 
 const READ_OF_A_SEARCH: u64 = 4 * 1024 * 1024;
 
+/// The Rust files that git does not ignore and that hold the text in any case. Not those in hidden directories and in
+/// what cargo has built, where other checkouts of the project stand when there is no repository.
+pub fn rust_files_with(
+    root: &Path,
+    text: &str,
+    time: Duration,
+) -> Result<BTreeSet<String>, Failure> {
+    let mut files = grep(root, text, true, &BTreeSet::from(["*.rs".to_owned()]), time)?;
+    files.retain(|file| {
+        let mut directories = Path::new(file).ancestors().skip(1);
+        directories.all(|directory| {
+            let name = directory.file_name().unwrap_or_default();
+            let hidden = name.as_encoded_bytes().starts_with(b".");
+            !hidden && (name.is_empty() || !root.join(directory).join("CACHEDIR.TAG").is_file())
+        })
+    });
+    Ok(files)
+}
+
 fn grep(
     root: &Path,
     text: &str,

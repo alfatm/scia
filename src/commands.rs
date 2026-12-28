@@ -15,15 +15,16 @@ use crate::output::{Completeness, Exit, Failure, Format, Meta, Report, SCHEMA_VE
 use crate::pages::{Known, Offset, Page, is_in};
 use crate::projects::{is_rust, no_server};
 use crate::resolve::{
-    MAX_FILES, Search, Target, parse_selector, range_unknown, readings, resolve_to_read,
+    MAX_FILES, Search, Target, bare, parse_selector, range_unknown, readings, resolve_to_read,
     search_workspace,
 };
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     last_part, rank,
 };
+use crate::text::{LspRange, PositionEncoding, Snapshot};
 use crate::unresolved::shown_of_each;
-use crate::{actions, doctor, edit, gain, mcp, schema, setup, several, skill};
+use crate::{actions, doctor, edit, gain, mcp, rust_text, schema, setup, several, skill};
 
 /// The `result` and the `meta`.
 pub type Answer = Result<(Value, Meta), Failure>;
@@ -335,11 +336,16 @@ impl Find<'_> {
             session.warn("other_languages", message);
         }
         search.candidates.retain(|(file, _)| self.in_scope(file));
+        let in_text = if search.full {
+            self.in_text(session, &mut search)
+        } else {
+            Vec::new()
+        };
         let (cut, gap, servers) = (search.cut.take(), search.gap.take(), search.servers);
         let (mut result, reasons) = if self.selector.is_path() {
-            self.nested(session, &search, name)?
+            self.nested(session, &search, &in_text, name)?
         } else {
-            self.named(session, search)?
+            self.named(session, search, in_text)?
         };
         let empty = result["items"].as_array().is_none_or(Vec::is_empty);
         if let Some(gap) = gap.filter(|_| empty) {
@@ -366,11 +372,71 @@ impl Find<'_> {
         scope.is_none_or(|scope| is_in(scope, file))
     }
 
+    /// What the text of the files defines and the server's list does not hold. The server matches any name with these
+    /// letters in this order, so its list may be full before the names that hold the part itself. The answer stays a cut
+    /// one, because the text does not show all, such as what a macro writes.
+    fn in_text(&self, session: &Session, search: &mut Search) -> Vec<(String, WorkspaceCandidate)> {
+        let encoding = PositionEncoding::Utf8;
+        let mut found = Vec::new();
+        for in_file in rust_text::defined_with(session, bare(self.selector.name())) {
+            // One outside of the workspace, behind a link, cannot be read.
+            let Ok(file) = session.relative(&session.root().join(&in_file.file)) else {
+                continue;
+            };
+            if !self.in_scope(&file) {
+                continue;
+            }
+            let readings = readings(session, &self.selector, &file);
+            let snapshot = Snapshot::from_text(in_file.text);
+            for definition in in_file.definitions {
+                let name = definition.name();
+                // The server gives the name without the mark of a raw identifier, and its place with it.
+                let marked = snapshot.text()[..definition.name.start].ends_with("r#");
+                let start = definition.name.start - if marked { 2 } else { 0 };
+                let place = start..definition.name.end;
+                if self.selector.is_path() {
+                    let mut readings = readings.iter();
+                    if !readings.any(|one| one.with_name(name).matches_path(&definition.path)) {
+                        continue;
+                    }
+                } else {
+                    let listed = search.candidates.iter_mut().find(|(known, candidate)| {
+                        let range = candidate.range;
+                        let range =
+                            range.and_then(|at| snapshot.byte_range(at, candidate.encoding));
+                        *known == file && range.as_ref() == Some(&place)
+                    });
+                    if let Some((_, candidate)) = listed {
+                        // The server calls it a function.
+                        if definition.kind == SymbolKind::Method {
+                            candidate.kind = SymbolKind::Method;
+                        }
+                        continue;
+                    }
+                }
+                let end = |byte| snapshot.position(byte, encoding);
+                let range = end(place.start).zip(end(place.end));
+                let candidate = WorkspaceCandidate {
+                    name: name.to_owned(),
+                    container: definition.path.iter().rev().nth(1).cloned(),
+                    kind: definition.kind,
+                    // Its file is known.
+                    uri: String::new(),
+                    range: range.map(|(start, end)| LspRange { start, end }),
+                    encoding,
+                };
+                found.push((file.clone(), candidate));
+            }
+        }
+        found
+    }
+
     /// A pattern with a path matches the symbols of the files its last name was found in.
     fn nested(
         &self,
         session: &mut Session,
         search: &Search,
+        in_text: &[(String, WorkspaceCandidate)],
         name: &str,
     ) -> Result<(Value, Vec<&'static str>), Failure> {
         let files: BTreeSet<&str> = search
@@ -379,13 +445,23 @@ impl Find<'_> {
             .filter(|(_, candidate)| rank(&candidate.name, name).is_some())
             .map(|(file, _)| file.as_str())
             .collect();
+        // These do hold a symbol of the path, so they come on top of those that may.
+        let sure: BTreeSet<&str> = in_text.iter().map(|(file, _)| file.as_str()).collect();
+        let some = files.iter().take(MAX_FILES);
+        let read: BTreeSet<&str> = some.chain(sure.iter().take(MAX_FILES)).copied().collect();
         let mut found = Vec::new();
-        for file in files.iter().take(MAX_FILES) {
-            let source = session.file(file)?;
-            self.collect(session, &source, &mut found);
+        for file in &read {
+            let source = if files.contains(file) {
+                Some(session.file(file)?)
+            } else {
+                session.file_if_readable(file)
+            };
+            if let Some(source) = source {
+                self.collect(session, &source, &mut found);
+            }
         }
         let mut reasons = Vec::new();
-        if files.len() > MAX_FILES {
+        if files.union(&sure).count() > read.len() {
             reasons.push("file_limit");
         }
         let (result, cut) = self.sorted(found)?;
@@ -400,10 +476,12 @@ impl Find<'_> {
         &self,
         session: &mut Session,
         search: Search,
+        in_text: Vec<(String, WorkspaceCandidate)>,
     ) -> Result<(Value, Vec<&'static str>), Failure> {
         let mut ranked: Vec<(MatchRank, String, WorkspaceCandidate)> = search
             .candidates
             .into_iter()
+            .chain(in_text)
             .filter_map(|(file, candidate)| {
                 Some((rank(&candidate.name, self.pattern)?, file, candidate))
             })

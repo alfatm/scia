@@ -780,6 +780,13 @@ fn refused_symbols(command: &Command) -> Option<String> {
     let (symbol, offset) = match command {
         Command::Refs { target, page, .. } => (&target.symbol.symbol, page.offset),
         Command::Inspect { target, .. } => (&target.symbol, None),
+        Command::Find { pattern, .. } => {
+            return names_in(pattern).map(|_| {
+                "find takes one part of a name, not a|b: ask for each by itself. A bar in the title of a test needs \
+                 the quote before it, as in (\"a|b"
+                    .to_owned()
+            });
+        }
         Command::Read { target, .. }
         | Command::Calls {
             target: PlaceArgs { symbol: target, .. },
@@ -1083,6 +1090,8 @@ mod tests {
         let position = ["scia", "refs", "--file", "a.rs", "--position", "1:1"];
         assert!(matches!(parsed(&position), Parsed::Run(_)));
         assert_eq!(refusal(&[&position[..], &["name"]].concat()).exit, 2);
+        let title = ["scia", "find", "it(\"a|b\") callback"];
+        assert!(matches!(parsed(&title), Parsed::Run(_)));
         for words in [&["--position", "1:1"][..], &["--file", "a.rs"], &[]] {
             let words = [&["scia", "refs"], words].concat();
             assert_eq!(refusal(&words).exit, 2, "{words:?}");

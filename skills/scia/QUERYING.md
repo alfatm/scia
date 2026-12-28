@@ -8,7 +8,7 @@ scia find UserService/cre --kind method --scope src --limit 50
 scia outline src/service.rs --depth 1 --format compact
 ```
 
-`find` takes a part of a name; in a path such as `Type/method` only the last name may be a part. It searches the
+`find` takes a part of one name, not `a|b`; in a path such as `Type/method` only the last name may be a part. It searches the
 server's index, which leaves out fields and, in Rust, impl blocks: name their file with `--file`. In a repository of
 several languages it asks every server whose files hold the name. A name that fits several
 symbols is refused with the candidates (exit code 3). The one exception is in Rust: `Type/method` means the type's own
