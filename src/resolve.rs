@@ -76,6 +76,8 @@ pub struct Search {
     pub external: usize,
     pub cut: Option<Cut>,
     pub gap: Option<Gap>,
+    /// Whether rust-analyzer stopped at its limit, so that others may have the name too.
+    pub full: bool,
     /// How many servers were asked.
     pub servers: usize,
     /// Files that may define the name and that no server answers for.
@@ -133,6 +135,7 @@ pub fn search_workspace(
             message,
         }),
         gap: None,
+        full: false,
         servers: 0,
         unserved,
         left_out: LeftOut::default(),
@@ -275,7 +278,8 @@ impl Asked<'_> {
             let query = format!("{}#", bare(self.name));
             let mut found = self.ask(session, &backend, &query, search)?;
             search.servers += 1;
-            if found.len() >= RUST_ANALYZER_LIMIT {
+            search.full = found.len() >= RUST_ANALYZER_LIMIT;
+            if search.full {
                 match self.defined(session) {
                     Some((defined, left_out)) => {
                         found.extend(defined);

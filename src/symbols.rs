@@ -564,12 +564,18 @@ impl Selector {
     /// alone is not the namespace that TypeScript calls `Outer.Inner`.
     pub fn matches(&self, symbol: &Symbol) -> bool {
         let not_called = self.called && symbol.kind == SymbolKind::Field;
-        if last_part(symbol.name()) != self.name() || not_called {
+        !not_called && self.matches_path(&symbol.path)
+    }
+
+    /// The same for a symbol of which only the path is known.
+    pub fn matches_path(&self, path: &[String]) -> bool {
+        let own = path.last().map_or("", String::as_str);
+        if last_part(own) != self.name() {
             return false;
         }
         let mut names: Vec<&str> = Vec::new();
-        let mut skipped = symbol.path.len();
-        for name in symbol.path.iter().rev() {
+        let mut skipped = path.len();
+        for name in path.iter().rev() {
             if names.len() >= self.segments.len() {
                 break;
             }

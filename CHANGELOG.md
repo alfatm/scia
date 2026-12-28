@@ -5,6 +5,10 @@
 - **`scia mcp --repl` is one tool that runs Python**, with the commands as functions: `s.refs("Type/method")`. An agent can loop,
   filter and join in one call, and only what it prints comes back. What a list lacks is told whatever the code keeps, and an edit
   is written only after its preview was shown. `scia setup --repl` connects it. The code is not confined, so it is not the default.
+- **`find` no longer loses Rust symbols in a project with many names.** rust-analyzer stops at 128 names that have the letters in
+  this order, and those that hold the word itself were often not among them: `find set` gave 1 function of 12 in scia's own
+  code. What the files define is now added. Such a list still says `NOT COMPLETE`, because a macro may write more.
+- `find 'a|b'` is refused instead of answered with an empty list: ask for each name by itself.
 - `--kind Method` is taken as `method`.
 - `act` no longer says that rust-analyzer asks for a look at every edit: only when a part of it is one to confirm.
 - `refs --count` and `refs` of several symbols list the uses in files that git leaves out when there are only a few, not their number.
