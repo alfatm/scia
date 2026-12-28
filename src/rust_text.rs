@@ -276,8 +276,8 @@ fn reading(
     })
 }
 
-/// A build or a checkout may take away what was listed a moment ago, and it may be back a moment later. So nothing is left
-/// out: all is read again.
+/// A build or a checkout may take away what was listed a moment ago, and it may be back a moment later. So all is listed and
+/// read again, and the answer is of files that were all there at once.
 fn steady<T>(mut read: impl FnMut() -> Result<T, String>) -> Result<T, String> {
     read().or_else(|_| read()).or_else(|_| read())
 }

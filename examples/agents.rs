@@ -637,7 +637,7 @@ mod linux {
 
     /// Why the answer is wrong, or nothing.
     fn compare_answer(answer: &str, expected: &Value) -> String {
-        let Some(got) = last_object(answer) else {
+        let Some(got) = last_object(answer, expected) else {
             return "no JSON in the answer".to_owned();
         };
         let (got, want) = (pairs(&got), pairs(expected));
@@ -652,8 +652,13 @@ mod linux {
             .collect()
     }
 
-    /// In a block or not: a right answer without one is still right, and what stands last is what the agent means.
-    fn last_object(answer: &str) -> Option<Value> {
+    /// The last one with a list that is asked for, in a block or not: a right answer without one is still right, and what
+    /// stands last is what the agent means.
+    fn last_object(answer: &str, expected: &Value) -> Option<Value> {
+        let asked_for = |value: &Value| {
+            let mut names = expected.as_object().into_iter().flatten();
+            names.any(|(name, _)| value.get(name).is_some())
+        };
         let mut last = None;
         let mut at = 0;
         while let Some(brace) = answer[at..].find('{') {
@@ -665,8 +670,7 @@ mod linux {
             } else {
                 1
             };
-            // An empty one is the body of a function.
-            last = value.filter(|value| *value != json!({})).or(last);
+            last = value.filter(asked_for).or(last);
         }
         last
     }
@@ -914,6 +918,7 @@ mod linux {
                 format!("{bare}{code}"),
                 format!("So: {spread}."),
                 format!("```json {spread} ```"),
+                format!("{spread}\nI have asked {{\"symbol\": \"A/new\"}}."),
             ] {
                 assert_eq!(compare_answer(&right, &expected), "", "{right}");
             }

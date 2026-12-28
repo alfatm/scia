@@ -569,13 +569,14 @@ tests use, and `r1`, a rename. Sums of the medians of the tasks.
 | Agent | Compared | Runs of each | Right | Seconds | Input tokens |
 |---|---|---|---|---|---|
 | Qwen 4 | 1.4.0, `0f42c61` | 12 | 11, 11 | 109, 106 | 1,380,000, 1,046,000 |
-| Qwen 4 | `0f42c61`, with the fix below | 9 | 8, 9 | 112, 130 | 1,400,000, 1,303,000 |
+| Qwen 4 | `0f42c61`, with the first form of the fix below | 9 | 8, 9 | 112, 130 | 1,400,000, 1,303,000 |
 | Qwen 4 | text search, scia | 12 | 11, 12 | 124, 115 | 1,702,000, 1,076,000 |
 | Haiku 5.5 | tools, REPL | 20 | 15, 19 | 107, 156 | 553,000, 583,000 |
 
-- **No loss since 1.4.0 is seen.** So few runs would show a plain one, not one of a few percent.
-- **scia against text search: a third fewer tokens, as many right answers.** One run between them is chance. In one of the three runs
-  of `c2` with scia the agent did not call it.
+- **No loss since 1.4.0 is seen.** So few runs would show a plain one, not one of a few percent, and in 5 of the 12 runs with `0f42c61`,
+  all three of `c2` among them, the agent called none of its tools. That the answers themselves are no worse is what `just answers` shows.
+- **scia against text search: as many right answers, for a third fewer tokens in all.** One run between them is chance. The first two
+  rounds were with `0f42c61`, the third with `36b6ce5`, and there scia read 20% more: in its `c2` the agent called no tool of scia.
 - **On Haiku the REPL is not worse than the tools.** All of the difference is in `c2`: 0 of 5 against 4 of 5. The other three tasks are
   15 of 15 on both sides. It takes half as much time again, most of it in `c3`, and costs the same: $0.15 against $0.14.
 - **Every wrong answer of the tools misses the uses of `Info/new`.** In three runs the agent looked for the types by text, took `Info` for a
