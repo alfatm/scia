@@ -278,8 +278,9 @@ impl Asked<'_> {
             let query = format!("{}#", bare(self.name));
             let mut found = self.ask(session, &backend, &query, search)?;
             search.servers += 1;
-            search.full = found.len() >= RUST_ANALYZER_LIMIT;
-            if search.full {
+            let full = found.len() >= RUST_ANALYZER_LIMIT;
+            search.full |= full;
+            if full {
                 match self.defined(session) {
                     Some((defined, left_out)) => {
                         found.extend(defined);
@@ -551,10 +552,12 @@ fn resolve_by(
     let mut left_out = LeftOut::default();
     let mut candidates = None;
     let mut elsewhere = None;
+    let mut full = false;
     if let Some(file) = file {
         names.insert(session.argument(file)?);
     } else {
         let search = search_workspace(session, parsed.name(), Some(&parsed))?;
+        full = search.full;
         not_served = search.not_served(|file| may_hold(session, file, &parsed));
         indexed = indexed_as(&search.candidates, &parsed);
         (names, left_out) = files_naming(session, &search.candidates, &parsed);
@@ -647,6 +650,12 @@ fn resolve_by(
                 elsewhere = defined_elsewhere(session, &parsed, kind);
             }
             failure.message.push_str(&elsewhere.unwrap_or_default());
+            // The files were read instead, and they do not show what a macro writes.
+            if full && cut.is_none() {
+                failure.message.push_str(
+                    "; the server's list was cut, so a name that a macro writes may be missing: look for it with `rg -w`",
+                );
+            }
             if let Some(not_served) = not_served {
                 failure.message.push_str(&format!("; {not_served}"));
             }

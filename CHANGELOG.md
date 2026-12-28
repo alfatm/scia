@@ -8,6 +8,7 @@
 - **`find` no longer loses Rust symbols in a project with many names.** rust-analyzer stops at 128 names that have the letters in
   this order, and those that hold the word itself were often not among them: `find set` gave 1 function of 12 in scia's own
   code. What the files define is now added. Such a list still says `NOT COMPLETE`, because a macro may write more.
+- `symbol_not_found` says when the server's list was cut: a name that a macro writes may then be missing.
 - `find 'a|b'` is refused instead of answered with an empty list: ask for each name by itself.
 - `--kind Method` is taken as `method`.
 - `act` no longer says that rust-analyzer asks for a look at every edit: only when a part of it is one to confirm.
