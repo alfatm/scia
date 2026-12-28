@@ -307,7 +307,7 @@ impl Python {
                 });
             }
             let name = message["ask"].take();
-            let tool = tools.iter().find(|tool| Value::from(tool.name()) == name);
+            let tool = tools.iter().find(|tool| name == tool.name().as_str());
             let answer = match (tool, message["arguments"].take()) {
                 (Some(tool), Value::Object(given)) => {
                     ask(tool, &whole(tool, given, &message["seconds"]))
