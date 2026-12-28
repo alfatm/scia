@@ -433,6 +433,29 @@ its prompt begins with a text search, after which the reminder speaks. 186 runs,
 - **Not kept: a reminder after a search for `fn name`.** It came in 15 runs and none followed it: the line is known by then, and
   reading there is one step.
 
+### The last changes before 1.4.0
+
+Whether three changes made anything worse: `count` with `group_by` and `refs: 0` are answered, a symbol can be named with its
+module, and lines of files that git leaves out come last. `old` is without them, `new` with them. Qwen 4 through OpenCode, 8 runs
+of each task with each version, one at a time.
+
+| Task | Right, old and new | Input tokens, median | Tool calls, mean |
+|---|---|---|---|
+| list the uses of a method with a common name (`n1`) | 8 and 8 of 8 | 187,000, 190,000 | 15.3, 18.6 |
+| who reaches a method in at most three calls (`n2`) | 8 and 8 | 165,000, 199,000 | 18.9, 21.0 |
+| calls of four methods (`m2`) | 8 and 7 | 98,000, 95,000 | 13.9, 14.0 |
+| rename a method of a trait (`h8`) | 8 and 8 | 407,000, 445,000 | 25.9, 25.8 |
+| who calls a method, no file named (`h9`) | 8 and 8 | 168,000, 169,000 | 24.9, 24.9 |
+
+- **Nothing shows that they made answers worse, and nothing shows that they made them better.** Of one version the dearest run
+  of a task cost 1.5 to 12 times the cheapest, more than the versions differ.
+- **The one wrong answer is not of these changes.** `calls` said `at 140, 155`, two calls, and the agent wrote one. These changes do
+  not touch `calls`. Its lines begin with the depth, `1`, which can be read as a number of calls.
+- **The dearest run of `n1`, 929,000 tokens, misread an answer that both versions give alike.** `checked: 62 other places … do not
+  count them` stands right above the list of uses, and the agent took the list for those places.
+- **`refs: 0` was refused twice by the old version** and is answered by the new one. In all there were 15 refusals and 11.
+- **The agents hardly name modules.** One run of 40 wrote `hir::Module::parent` by itself, and got its answer.
+
 ### Two tools at once instead of a search for them
 
 Claude Code shows the model only the names of the tools of a server, and the model has to look a tool up before it knows the
@@ -485,6 +508,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-28 | `927d782` and `aa5c55e`: the last changes before 1.4.0 | five tasks in helix and rust-analyzer through MCP, Qwen 4 35B in OpenCode, free | 80 | 2 to 202 | [modules](benchmarks/2026-12-28-modules.json) |
 | 2026-12-27 | `bb838f5` and `5929a89`: several definitions and the reminder | four mixed tasks in helix through MCP, Qwen 4 35B in OpenCode, free, and Haiku 5.5, $0.71 | 99 and 87 | 1 to 84 | [several](benchmarks/2026-12-27-several.json) |
 | 2026-12-27 | 1.3.0, and up to `8ab0662`: several symbols and the reminder | two mixed tasks in helix through MCP, Qwen 4 35B in OpenCode, free | 49 in all | 1 to 46 | [mixed](benchmarks/2026-12-27-mixed.json) |
 | 2026-12-27 | `d269c8e` | `b1` in bevy through MCP, Opus 5.5, $0.66 | 5 | 9 to 17 | [bevy](benchmarks/2026-12-27-bevy.json), `claude-opus-5-5` |
