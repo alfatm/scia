@@ -556,7 +556,9 @@ fn a_name_among_more_than_the_server_lists_is_still_found() {
         // The server stops at 128 names that hold the one asked for.
         for number in 0..200 {
             text.push_str(&format!("pub fn create_{number}() {{}}\n"));
+            text.push_str(&format!("pub fn c_r_e_a_t_e_m_a_d_e_{number}() {{}}\n"));
         }
+        text.push_str("macro_rules! made {\n    ($name:ident) => {\n        pub fn $name() {}\n    };\n}\nmade!(create_made);\n");
         std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
     });
     for path in ["Late/create", "UserService/create"] {
@@ -568,8 +570,21 @@ fn a_name_among_more_than_the_server_lists_is_still_found() {
     assert_eq!(error["data"]["candidates"].as_array().unwrap().len(), 2);
     let method = fixture.scia(&["read", "Twice/create", "--kind", "method"]);
     assert_eq!(method.ok()["result"]["path"], "impl Twice/create");
-    let error = fixture.scia(&["read", "Nobody/create"]);
-    error.refused(3, "symbol_not_found");
+    // A macro may write it, which neither the cut list nor the text shows.
+    let missing = |arguments: &[&str]| {
+        let error = fixture.scia(arguments).refused(3, "symbol_not_found");
+        error["message"].as_str().unwrap().contains("list was cut")
+    };
+    assert!(missing(&["read", "Nobody/create"]));
+    assert!(missing(&["refs", "create_made"]));
+    // Here nothing was cut.
+    assert!(!missing(&["refs", "nothing_like_it"]));
+    assert!(!missing(&[
+        "read",
+        "Nobody/create",
+        "--file",
+        "src/crlf.rs"
+    ]));
 }
 
 /// The server lists what has the letters in this order, by the alphabet, and stops at 128.
