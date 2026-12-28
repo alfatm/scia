@@ -13,6 +13,7 @@ use crate::backend::Session;
 use crate::mentions::is_word;
 use crate::navigation::{MAX_LINE_CHARACTERS, Spot, hover_text, spots};
 use crate::output::Failure;
+use crate::projects::left_out_by_git;
 use crate::unresolved::Line;
 
 /// How many places the server is asked about, and in how many files: it keeps 128 open.
@@ -103,6 +104,8 @@ pub fn of(
         .collect();
     let definitions = session.definitions(&at);
     let mut hovers = 0;
+    // Lines whose name is defined in declarations: with the file of these.
+    let mut declared: Vec<(Line, String)> = Vec::new();
     for ((file, place), definition) in asked.into_iter().zip(definitions) {
         let Some(definition) = definition else {
             found.unasked += 1;
@@ -116,6 +119,12 @@ pub fn of(
         let defined = spots(session, &definition)?;
         if !defined.iter().all(here) {
             found.keys += usize::from(place.short);
+            let copy = defined.into_iter().find(|spot| {
+                let declares = [".d.ts", ".d.mts", ".d.cts"];
+                let ends = declares.iter().any(|end| spot.file.ends_with(end));
+                ends && !spot.external && !spot.file.contains("node_modules/")
+            });
+            declared.extend(copy.map(|copy| (place.line_of(file), copy.file)));
             continue;
         }
         let itself = !defined.is_empty();
@@ -140,6 +149,18 @@ pub fn of(
         } else if itself && hover.is_some_and(|text| is_key(&text, name)) {
             found.keys += 1;
         }
+    }
+    if !declared.is_empty() {
+        // What a compiler has written of another package, or of this one, is no other symbol.
+        let files = declared.iter().map(|(_, file)| file.as_str()).collect();
+        let built = left_out_by_git(&root, &files, session.time_left());
+        let copies = declared
+            .into_iter()
+            .filter(|(_, file)| built.contains(file));
+        found.lines.extend(copies.map(|(line, _)| line));
+        found
+            .lines
+            .sort_by(|one, other| (&one.file, one.number).cmp(&(&other.file, other.number)));
     }
     let same =
         |next: &mut Line, line: &mut Line| (&next.file, next.number) == (&line.file, line.number);
