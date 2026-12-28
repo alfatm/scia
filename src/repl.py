@@ -316,6 +316,7 @@ def warn(label, result, meta):
             where = "`.unresolved`"
             if FOREIGN.match(first):
                 where += ", and those that git leaves out in `.foreign`"
+            first, rest = in_python(first), in_python(rest)
         more = f"; the lines are in its {where}" if rest else ""
         # Of many only the first are there.
         last = rest.rpartition("\n")[2]
@@ -328,6 +329,12 @@ def warn(label, result, meta):
             note(f"{label} {one['symbol']} FAILED: {error.get('code')}: {error.get('message', '')[:NOTE]}")
         else:
             warn(f"{label} {one['symbol']}", one, one.get("meta") or {})
+
+
+def in_python(text):
+    """With a call of the REPL for the options of the command line at its end."""
+    said, options, _ = text.rpartition(": `refs")
+    return f"{said}: `s.refs` of this symbol alone, without `in_`, has them all" if options else text
 
 
 def is_of_several(result):

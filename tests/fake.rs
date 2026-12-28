@@ -1642,6 +1642,9 @@ fn an_action_is_done_only_when_all_it_does_is_shown() {
         .push(json!({"kind": "create", "uri": fake.uri("src/new.rs")}));
     let mut asks = edit(LIB);
     asks["changeAnnotations"] = json!({"1": {"label": "sure?", "needsConfirmation": true}});
+    let mut never_asks = asks.clone();
+    asks["documentChanges"][0]["edits"][0]["annotationId"] = json!("1");
+    never_asks["documentChanges"][0]["edits"][0]["newText"] = json!("// other\n");
     let command = json!({"title": "c", "command": "server.does"});
     let offers = json!([
         {"title": "ready", "kind": "quickfix", "isPreferred": true, "edit": edit(LIB)},
@@ -1650,6 +1653,7 @@ fn an_action_is_done_only_when_all_it_does_is_shown() {
         {"title": "twice", "kind": "refactor.extract"},
         {"title": "off", "disabled": {"reason": "not here"}},
         {"title": "two\nlines \n", "edit": asks},
+        {"title": "sure", "edit": never_asks},
         {"title": "both", "edit": both},
         {"title": "creates", "edit": creates},
         {"title": "more", "edit": edit(LIB), "command": command},
@@ -1671,6 +1675,7 @@ fn an_action_is_done_only_when_all_it_does_is_shown() {
             {"title": "twice", "kind": "refactor.extract"},
             {"title": "off", "unavailable": "not here"},
             {"title": "two\nlines \n"},
+            {"title": "sure"},
             {"title": "both"},
             {"title": "creates"},
             {"title": "more"},
@@ -1709,6 +1714,8 @@ fn an_action_is_done_only_when_all_it_does_is_shown() {
     assert_eq!(previewed["meta"]["warnings"][0]["code"], "command_not_run");
     let asking = act("two lines").ok();
     assert_eq!(asking["meta"]["warnings"][0]["code"], "needs_confirmation");
+    // The annotation is there, but no edit refers to it.
+    assert_eq!(act("sure").ok()["meta"]["warnings"], json!([]));
     for title in ["ready", "later"] {
         let preview = act(title).ok();
         assert_eq!(

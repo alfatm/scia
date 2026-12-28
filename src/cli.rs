@@ -454,7 +454,7 @@ pub enum Command {
         #[arg(long)]
         mentions_checked: bool,
     },
-    /// Preview the deletion of one definition that is not `pub` and has no use the language server knows
+    /// Preview the deletion of one unused definition; in Rust not of a `pub` one
     #[command(group = one_symbol())]
     Delete {
         #[command(flatten)]
@@ -477,7 +477,7 @@ pub enum Command {
         /// You have looked at the lines under `still_mentioned`
         #[arg(long)]
         mentions_checked: bool,
-        /// Tell which diagnostics came and went in the files written; in TypeScript and Svelte also in users of it
+        /// Tell which diagnostics came and went in the files written, in TypeScript and Svelte also in users of it
         #[arg(long)]
         diagnostics: bool,
     },

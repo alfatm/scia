@@ -35,7 +35,7 @@ pub fn shown_of_each(among: usize) -> usize {
 #[derive(Debug, Clone, Copy)]
 pub struct Shown {
     pub lines: usize,
-    /// Those of files that git leaves out are only counted, unless a path was asked for. Of a common name there are hundreds
+    /// Those of files that git leaves out are only counted, unless a path was asked for or all lines fit. Of a common name there are hundreds
     /// in downloaded sources, which hide an answer about several symbols, or one in numbers.
     foreign_counted: bool,
 }
@@ -303,7 +303,9 @@ impl Unresolved {
             .into_iter()
             .partition(|line| !line.text.starts_with("//"));
         let count = self.lines.len();
-        let foreign_shown = self.within || !shown.foreign_counted;
+        // To count a few is longer than to list them.
+        let foreign_shown =
+            self.within || !shown.foreign_counted || count <= shown.lines.min(SHOWN);
         let advice = if foreign_shown {
             "`refs --all` lists them all"
         } else {

@@ -6,6 +6,8 @@
   filter and join in one call, and only what it prints comes back. What a list lacks is told whatever the code keeps, and an edit
   is written only after its preview was shown. `scia setup --repl` connects it. The code is not confined, so it is not the default.
 - `--kind Method` is taken as `method`.
+- `act` no longer says that rust-analyzer asks for a look at every edit: only when a part of it is one to confirm.
+- `refs --count` and `refs` of several symbols list the uses in files that git leaves out when there are only a few, not their number.
 - The diff of a preview has its files in the order of their names. A server gives them in another order each time.
 - **`rename` lists the lines that keep the old name in comments, strings, documentation and code of another language** (`old_name_in_text`), where before it told you to
   search for them. Lines that name the type too, such as `Store::put`, come first. They hold nothing up: after the `apply`
