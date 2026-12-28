@@ -880,7 +880,7 @@ fn a_definition_in_a_component_is_replaced_as_a_whole() {
     let [shape, rest @ ..] = definitions.map(|(_, text)| text);
     let rest = rest.join("\n  ");
     let text = format!(
-        "<script module lang=\"ts\">\n  {shape}\n</script>\n\n<script lang=\"ts\">\n  {rest}\n</script>\n"
+        "<script module lang=\"ts\">\n  {shape}\n</script>\n\n<script lang=\"ts\">\n  {rest}\n  let {{ title }}: Props = $props();\n</script>\n"
     );
     fixture.write(card, &text);
 
