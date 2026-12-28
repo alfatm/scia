@@ -12,9 +12,9 @@ COPY --from=node /servers /servers
 # Not by the name in PATH, which is rustup's own program.
 RUN ln -s "$(rustup which rust-analyzer)" /servers/node_modules/.bin/rust-analyzer
 WORKDIR /scia
-# All crates now, because the tests have no network.
+# All crates now, because the tests have no network. The manifest names an example, so it must be there.
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && touch src/lib.rs && cargo fetch --locked && chmod -R a+rwX "$CARGO_HOME" && mkdir -m 777 /target
+RUN mkdir src examples && touch src/lib.rs examples/agents.rs && cargo fetch --locked && chmod -R a+rwX "$CARGO_HOME" && mkdir -m 777 /target
 # The build script of the backend asks git for the commit of its sources, which another user owns here.
 RUN git config --system safe.directory "*"
 # As the user who calls it, so that accepted answers belong to them.
