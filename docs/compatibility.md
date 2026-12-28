@@ -1,6 +1,6 @@
 # Compatibility
 
-What scia 1.0.0 was tried with, and what nobody has tried. The state on 2026-12-26. "Not tried" is no "does not work",
+What scia was tried with, and what nobody has tried. The state on 2026-12-28. "Not tried" is no "does not work",
 but nothing here vouches for it.
 
 ## Platforms
@@ -9,7 +9,8 @@ but nothing here vouches for it.
 |---|---|
 | Linux x86_64, glibc | tested: Ubuntu 24.04 and 26.04, Arch, CachyOS |
 | Linux on other architectures, musl | not tried |
-| macOS, Windows | not tried with scia. The CI of the original lspctl covers them, that of the fork has not run |
+| Windows x86_64 | built, and run under wine 11 and not on Windows: the tests of the library and of the command line pass with rust-analyzer, `scia setup` installs and configures all three servers, and TypeScript answers and is edited. For wine, three checks of lspctl were switched off that it cannot meet: that its files are private to the user, that a file keeps its time of creation, and alternate data streams. So nobody has seen these work with scia. No `--repl` |
+| macOS, arm64 and x86_64 | built on Linux, not run |
 | A sandbox without a network | works, as long as the loopback interface is up: the client and the Owner talk over it. With it down, every query ends in `timeout`, which does not name the reason |
 | A workspace on a tmpfs | works, but rust-analyzer may miss changes to files that scia never opened ([acceptance](acceptance.md#files-changed-behind-the-servers-back)) |
 
@@ -18,7 +19,7 @@ but nothing here vouches for it.
 | Component | State |
 |---|---|
 | Building scia | stable 1.101.0, nightly 1.102.0 (2026-12-04), and 1.89, which `rust-version` promises (2026-12-26) |
-| lspctl | only the commit that `Cargo.toml` pins, on crates.io as `scia-lspctl`. An Owner of another build is refused with `backend_unavailable`, and never stopped |
+| lspctl | only the commit that `Cargo.toml` pins, on crates.io as `scia-lspctl`. An Owner of another build is refused with `backend_unavailable` and the command that stops it, and never stopped by itself |
 | A standalone `lspctl` beside scia | not needed. Its Owners are of another build, so one of them on the same workspace has to be stopped first |
 
 ## Language servers
@@ -45,7 +46,7 @@ refused with `capability_unavailable`, or marked `unsupported` as a part of `ins
 | `diagnostics` | pull diagnostics, or those the server publishes. `--all` needs workspace diagnostics, which rust-analyzer lacks |
 | `rename` | document symbols, references, rename |
 
-`delete` takes Rust only. The rest works alike in every tested language, within what the
+`delete` takes Rust, TypeScript, JavaScript and Svelte. The rest works alike in every tested language, within what the
 [backend contract](backend-contract.md#typescript-and-svelte) lists. `tests/languages.rs` holds the proofs and says how to run them; they need Node.
 
 ## Agents
@@ -56,7 +57,7 @@ refused with `capability_unavailable`, or marked `unsupported` as a part of `ins
 | OpenCode | tested the same way, one run |
 | T3 Code | tested with an agent in a worktree of its own; it needs no change |
 | Pi and other clients | no skill target; the command line is the same |
-| MCP, protocol 2024-11-05, 2025-06-18 and 2025-11-25 | OpenCode 2.4.1 and Claude Code connect to `scia mcp` and start it in the directory of the project; no agent has worked through it yet. Revision 2026-07-28 only by its fall back to `initialize`. A cancelled call runs on: `apply` to its end, the others to their time limit |
+| MCP, protocol 2024-11-05, 2025-06-18 and 2025-11-25 | OpenCode 2.4.1 and Claude Code start `scia mcp` in the directory of the project, and have worked through it in hundreds of [runs](benchmarks.md). Revision 2026-07-28 only by its fall back to `initialize`. A cancelled call runs on: `apply` to its end, the others to their time limit |
 
 ## Serena
 

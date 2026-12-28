@@ -17,6 +17,9 @@ SCIA — локальный Rust CLI для coding agents: меньше вызо
 - `inspect` resolve один раз, refs locations по умолчанию, enrichment bounded; показывай partial/stale/unsupported/truncation. Doctor + skills; `scia setup` — весь happy path одной командой, без вопросов: ставит серверы, пишет user config backend, не трогая чужой, подключает MCP; DAG — после MVP. MCP (`scia mcp`) — те же команды без собственной логики: каждый вызов запускает `scia`, новых зависимостей нет. Исключение по решению владельца — `scia mcp --repl`: код агента в системном `python3`, по процессу на сессию, живёт вместе с сервером MCP; функции — те же инструменты, новых crates нет, по умолчанию выключен.
 - Leta: адаптируй только нужные алгоритмы из [аудита](docs/scia-audit-leta.md); provenance/MIT notices и regression tests при переносе. Без Leta runtime/crates/LMDB/direct writes. Не копируй Serena.
 
+- Вне скопа по решению владельца: CI и новые языки. Не предлагай, не учитывай в оценках, не упоминай.
+- Linux, macOS и Windows: путь — через `paths::canonical` и `paths::shown`, программа из npm — через `paths::command`. `just build-others` должен собираться.
+
 ## Workflow
 
 1. Выбери задачу MVP, проверь зависимость от backend и существующий код.

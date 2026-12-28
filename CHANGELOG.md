@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **scia builds for macOS and Windows, and on Windows it answers.** There a path had one form in scia and another in git, cargo and the
+  servers, so lines that may be uses were listed twice or as unknown; npm and the servers it installs were not found. It was tried
+  under wine, not on Windows, and on macOS not at all ([what was tried](docs/compatibility.md#platforms)). `--repl` does not
+  work on Windows.
+- `scia --version` prints the version.
+- When an older scia has left its background server running, the refusal now holds the command that stops it.
 - **`scia mcp --repl` is one tool that runs Python**, with the commands as functions: `s.refs("Type/method")`. An agent can loop,
   filter and join in one call, and only what it prints comes back. What a list lacks is told whatever the code keeps, and an edit
   is written only after its preview was shown. `scia setup --repl` connects it. The code is not confined, so it is not the default.

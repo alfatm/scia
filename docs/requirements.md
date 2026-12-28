@@ -78,5 +78,5 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 | SYS-08 | P2 | part | `an_mcp_client_reads_renames_and_writes`, `a_client_is_told_of_the_mcp_server_by_its_own_command`, `code_in_the_repl_asks_scia_and_keeps_its_variables`, `an_edit_in_the_repl_is_written_only_after_it_was_shown` | the names and schemas of Serena (levels B, C) |
 | SYS-09 | P1 | done | lspctl as a library; `every_command_defines_its_result_and_explains_its_arguments` | |
 | SYS-10 | P1; Rust P0 | part | [compatibility](compatibility.md) | languages other than Rust, TypeScript and Svelte |
-| SYS-11 | P1 | part | installed from the source by cargo and by mise, by hand | Linux x86_64 only |
+| SYS-11 | P1 | part | installed from the source by cargo and by mise, by hand | tested on Linux x86_64; Windows only under wine, macOS only built ([compatibility](compatibility.md#platforms)) |
 | IDE-01 | P2 | out | | another backend |

@@ -103,7 +103,7 @@ mcp-language-server 1,6, cclsp 0,7, agent-lsp 0,2 тыс.; CodeScout 28, Leta 13
 | [ ] | G14 | Поиск по регулярному выражению и по языку | Leta | SYM-01 |
 | [ ] | G15 | `read` только сигнатуры или тела; `--fields`; у большого типа — сигнатуры вместо всего текста | Serena (`include_body`), jCodeMunch | SYM-04, SYS-02 |
 | [ ] | G16 | Место по тексту рядом (`--anchor`), а не по строке и столбцу | agent-lsp (`position_pattern` с `@@`), oh-my-pi (`имя#N`) | SYM-05 |
-| [ ] | G17 | Проверка на macOS и Windows | — | SYS-11 |
+| [ ] | G17 | Проверка на настоящих macOS и Windows. Сборка есть (`just build-others`), Windows проверен под wine ([что именно](compatibility.md#platforms)) | — | SYS-11 |
 | [ ] | G18 | Skill для Pi и других клиентов | — | SYS-07 |
 
 ## 4. Сейчас невозможно или нужен спрос
@@ -127,6 +127,8 @@ mcp-language-server 1,6, cclsp 0,7, agent-lsp 0,2 тыс.; CodeScout 28, Leta 13
 | Чтение, поиск и правка файлов, shell, запуск тестов | Serena, CodeScout, agent-lsp | это уже умеет агент |
 | Отладчик и инспекции IDE | Serena с JetBrains | другой backend |
 | Автодополнение, inlay hints, semantic tokens | agent-lsp | полезны редактору, агенту почти нет |
+| CI | почти все | решение владельца: проверки запускаются на своей машине через `just` |
+| Другие языки | Serena и все на LSP | решение владельца: число языков не цель |
 | Форматирование через LSP | agent-lsp, lspctl | `cargo fmt` и аналоги; вернуться, если появится язык без форматтера |
 
 ## 6. Что есть у нас и не нашлось у других

@@ -7,10 +7,10 @@ language server, as an editor does. And it says where that one has no answer, be
 - **The right symbol.** `Type/method`, and not every line with that word: its definition, uses, callers and implementations in one
   or two calls.
 - **The gaps are told.** Language servers leave out switched-off `cfg`s, some macros, doctests and values without a type. scia looks
-  at the other places where the name stands and shows the lines that may be uses. A rename is not written before the agent has
-  looked at them. [What it cannot tell](https://github.com/alfatm/scia/blob/main/docs/backend-contract.md) is written down too.
+  at the other places where the name stands and shows the lines that may be uses. A rename that leaves such lines is written only
+  after the agent says that it has looked at them. [What it cannot tell](https://github.com/alfatm/scia/blob/main/docs/backend-contract.md) is written down too.
 - **Safe edits.** Every change is a preview first. What is written is exactly that preview, and nothing if a file has changed since. An
-  interrupted write can be undone.
+  interrupted write is known afterwards, and is undone unless it stopped in the middle of a file.
 - **Nothing to look after.** One binary: no index to build or refresh, no database, no model, no account. `scia setup` does the rest.
 
 | The same agent and tasks, up to 587,000 lines | Without scia | With scia |
@@ -19,10 +19,11 @@ language server, as an editor does. And it says where that one has no answer, be
 | right answers, Qwen 4 35B on a server of one's own, fourteen tasks in Rust, TypeScript and Svelte | 64 of 70 | **70 of 70** |
 | input tokens of these, medians added up | 3.7 and 16.1 million | **0.9 and 5.4 million** |
 
-Most of the gain is in the large workspace; where there is none is told [below](#what-it-saves), and what other tools do better
-[here](#compared-with-others). scia is built on a [fork](https://github.com/alfatm/lspctl) of
+scia was improved on some of these tasks, so expect less than that. Most of the gain is in the large workspace; where there is
+none is told [below](#what-it-saves), and what other tools do better [here](#compared-with-others). scia is built on a [fork](https://github.com/alfatm/lspctl) of
 [lspctl](https://crates.io/crates/lspctl). Rust, TypeScript and Svelte are
-tested, on Linux x86_64; what else was tried is in [docs/compatibility.md](https://github.com/alfatm/scia/blob/main/docs/compatibility.md).
+tested, on Linux x86_64. It builds for macOS and Windows, where nobody has worked with it yet
+([what was tried](https://github.com/alfatm/scia/blob/main/docs/compatibility.md)).
 
 ## Install
 
@@ -37,7 +38,7 @@ or newer for TypeScript and Svelte. With [mise](https://mise.jdx.dev): `mise use
 | `scia setup` | How |
 |---|---|
 | installs the language servers | rust-analyzer as a component of rustup; those of TypeScript and Svelte with npm, 60 MB, into `~/.local/share/scia` and nowhere else |
-| configures them | writes `~/.config/lspctl/config.toml`. One that you wrote yourself is left as it is |
+| configures them | writes `~/.config/lspctl/config.toml`, on Windows `%APPDATA%\lspctl\config.toml`. One that you wrote yourself is left as it is |
 | connects Claude Code and OpenCode, for all projects | by their own command, `claude mcp add` and `opencode mcp add`. T3 Code runs these two, so it has scia as well |
 | reminds both of them | an agent that knows the tools still goes on with `grep`. When it has searched the code for a symbol that the project defines, one line tells it which question to `refs` answers that, at most three times for each agent. It blocks nothing and starts no server. It is a plugin: in `~/.claude/skills/scia-hint`, off with `claude plugin disable scia-hint@skills-dir`, and in `~/.config/opencode/plugins/scia-hint`, off with `"plugins": ["-scia-hint"]` in `opencode.json` |
 
@@ -54,7 +55,7 @@ tasks. Claude Code in a workspace of 587,000 lines, against the same agent with 
 | find who calls one of many methods of the same name | 40 to 60% fewer |
 | rename a method with a common name | 25 to 60% fewer |
 | tell which of eight methods are unused | about 40% fewer |
-| list all 147 uses of a method | 93% fewer; all five lists were right, against three of five without scia |
+| list all 147 uses of a method | 93% fewer; five of five lists were right, and four of five without scia |
 | add a parameter to a function, change a text | no gain: the compiler and text search do that as well |
 
 These are medians of three to five runs. scia was improved on the list and the rename of a common name, so expect less than
@@ -70,11 +71,12 @@ tasks in the same 587,000 lines:
 | input tokens, medians of the five tasks added up | 3.7 million | 0.9 million |
 
 Text search shows the name and not whose it is, so the agent counts calls of a namesake and loses real ones among hundreds of
-hits.
+hits. scia was improved on these five tasks.
 
-**Where it gains little:** in three projects of 100,000 to 300,000 lines, on six tasks that scia was not improved on, the same
-model was right in 72 of 72 runs with scia and in 72 of 72 without. With scia the runs cost about 20% less in Rust and
-TypeScript, and no less in Svelte.
+**Where it gains little:** for a name that is rare `rg` does as well: about a type planted in the same workspace 98 of 100 answers
+were right with it and 199 of 200 with scia, which may be chance. And in three projects of 100,000 to 300,000 lines, on six tasks
+that scia was not improved on, the same model was right in 72 of 72 runs with scia and in 72 of 72 without. With scia the runs
+cost about 20% less in Rust and TypeScript, and no less in Svelte.
 
 **With a local model** the picture is the same. Qwen 4 35B in OpenCode without scia never got the list of 147 uses right in five
 runs, and always with it. Without that list it is 65 of 65 against 64 of 65, for 56% fewer tokens, nearly all of them saved in the large
@@ -280,8 +282,8 @@ answer of `recovery status` gives the commands that settle it.
 `scia doctor --start` starts the language server, waits for its index, and lists the commands it supports. Neither trusts
 a project's own configuration: that takes a `scia backend trust …` of yours.
 
-Over an older version of scia, stop its background servers first (`scia backend session list`, then `… stop`): the new one
-refuses to talk to them. They also end by themselves when idle.
+A new version of scia may refuse to talk to the background servers of an older one. The refusal then holds the command that stops
+them, and after ten idle minutes they end by themselves.
 
 What `scia setup` writes can be written by hand, as for lspctl, in `~/.config/lspctl/config.toml`; no `lspctl` binary is
 needed. `scia setup` replaces only a file that begins with its own line, and keeps the old text as `config.toml.old`,
@@ -373,14 +375,15 @@ applied - {c.path for c in s.calls("Document/append_changes_to_history")}
 | What a list lacks | stands above the answer whatever the code keeps: `NOT COMPLETE`, a symbol that was not found, places the server does not know, a file that has changed since the list was made |
 | An edit | is written by `s.apply` only when its whole preview was printed in an earlier call of that session. What came of it stands above the answer |
 | Limits | 110 seconds for a call (`timeout`), 16 KiB of output (`max_output_bytes`), one call at a time in a session |
-| It takes | `python3` in the `PATH` of the client, on Linux or macOS. scia installs nothing for it |
+| It takes | `python3` in the `PATH` of the client. scia installs nothing for it. Not on Windows |
 
 **The code is not confined.** It can read and write whatever you can, and run programs, without `s`. A client that asks before a
 shell command does not see one here: allow this tool only where you would allow a shell. That is why it is not the default.
 OpenCode has a tool of its own that runs code and calls the tools of `scia mcp` from there, so it needs this one less.
 
-**With a small model it was not better**: 15 right answers of 20 against 16 with the tools, for 24% more tokens. It saved where one
-list is taken from another ([measured](docs/benchmarks.md#the-repl-against-the-tools)). Larger models were not measured.
+**With small models it was no better, and no worse**: Qwen 4 35B had 15 right answers of 20 against 16 with the tools, for 24%
+more tokens, and Haiku 5.5 had 19 against 15, for 5% more, all of the difference in one task. It saved where one list is taken
+from another ([measured](docs/benchmarks.md#the-repl-against-the-tools)). Larger models were not measured.
 
 ### The skill
 
