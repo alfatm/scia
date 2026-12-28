@@ -55,6 +55,7 @@ mod linux {
     use scia::pages::Page;
     use scia::symbols::{Resolution, Selector, Symbol, from_document_symbols, resolve};
     use scia::text::{PositionEncoding, Snapshot};
+    use scia::unresolved::Shown;
     use serde_json::{Value, json};
     use tempfile::TempDir;
 
@@ -1219,7 +1220,7 @@ mod linux {
             group,
             source: group,
             declaration: false,
-            unresolved: 20,
+            unresolved: Shown::USUAL,
         };
         let backend = lspctl::Backend::open(Path::new(session.workspace()), None, None).unwrap();
         let at = SourcePosition { line: 0, column: 7 };

@@ -43,6 +43,6 @@ pub mod skill;
 pub mod symbols;
 pub mod text;
 mod tsserver;
-mod unresolved;
+pub mod unresolved;
 mod untyped;
 mod users;

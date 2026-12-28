@@ -470,7 +470,8 @@ pub fn inside(session: &Session, uri: &str) -> Option<String> {
     }
 }
 
-fn bare(name: &str) -> &str {
+/// Without the mark of a raw identifier.
+pub fn bare(name: &str) -> &str {
     name.strip_prefix("r#").unwrap_or(name)
 }
 

@@ -114,7 +114,7 @@ pub struct PlaceArgs {
     #[command(flatten)]
     pub symbol: SymbolArgs,
     /// Instead of SYMBOL a place in FILE, both numbers from 1, the column in characters
-    #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position, requires = "file")]
+    #[arg(long, value_name = "LINE:COLUMN", value_parser = parse_position, requires = "file", conflicts_with = "locator")]
     pub position: Option<SourcePosition>,
 }
 
@@ -189,10 +189,12 @@ fn one_symbol() -> ArgGroup {
         .required(true)
 }
 
+/// A symbol next to a position is compared with what stands there.
 fn one_place() -> ArgGroup {
     ArgGroup::new("target")
         .args(["symbol", "locator", "position"])
         .required(true)
+        .multiple(true)
 }
 
 /// A symbol next to a locator is compared with what the locator names.
@@ -777,9 +779,9 @@ fn refused_workspaces(cli: &Cli, arguments: &[OsString]) -> Option<String> {
 
 /// Why the command cannot answer for all the symbols it was given.
 fn refused_symbols(command: &Command) -> Option<String> {
-    let (symbol, offset) = match command {
-        Command::Refs { target, page, .. } => (&target.symbol.symbol, page.offset),
-        Command::Inspect { target, .. } => (&target.symbol, None),
+    let (symbol, position, offset) = match command {
+        Command::Refs { target, page, .. } => (&target.symbol.symbol, target.position, page.offset),
+        Command::Inspect { target, .. } => (&target.symbol, None, None),
         Command::Read { target, .. }
         | Command::Calls {
             target: PlaceArgs { symbol: target, .. },
@@ -809,6 +811,9 @@ fn refused_symbols(command: &Command) -> Option<String> {
         _ => return None,
     };
     let count = names_in(symbol.as_deref()?)?.len();
+    if position.is_some() {
+        return Some("--position is the place of one symbol: ask for it alone".to_owned());
+    }
     if offset.is_some() {
         return Some("--offset goes on with the uses of one symbol: ask for it alone".to_owned());
     }
@@ -1073,7 +1078,7 @@ mod tests {
     }
 
     #[test]
-    fn a_position_is_one_based_and_names_the_target_alone_with_its_file() {
+    fn a_position_is_one_based_and_needs_its_file() {
         let at = |line, column| Ok(SourcePosition { line, column });
         assert_eq!(parse_position("1:1"), at(0, 0));
         assert_eq!(parse_position("10:27"), at(9, 26));
@@ -1082,7 +1087,9 @@ mod tests {
         }
         let position = ["scia", "refs", "--file", "a.rs", "--position", "1:1"];
         assert!(matches!(parsed(&position), Parsed::Run(_)));
-        assert_eq!(refusal(&[&position[..], &["name"]].concat()).exit, 2);
+        let beside = |name| [&position[..], &[name]].concat();
+        assert!(matches!(parsed(&beside("name")), Parsed::Run(_)));
+        assert_eq!(refusal(&beside("a|b")).exit, 2);
         for words in [&["--position", "1:1"][..], &["--file", "a.rs"], &[]] {
             let words = [&["scia", "refs"], words].concat();
             assert_eq!(refusal(&words).exit, 2, "{words:?}");

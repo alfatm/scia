@@ -21,6 +21,13 @@
   last bracket.
 - **A workspace that the repository around it ignores is searched like any other**, and so are submodules when the workspace is a
   directory below the top of the repository. Before, the uses there in projects that the server had not loaded were not found.
+- **An answer about several symbols is no longer full of downloaded sources.** `refs 'a|b|…' --all` listed each line with the name in
+  files that git leaves out: 140,000 of the 150,000 bytes for 20 methods in helix, which now take 15,000. For several symbols, and
+  with `--count`, such lines are only counted; those of your own files are shown as before.
+- **`implementations` names the file in which the type is defined** when it is another one than that of the `impl`. Agents looked for
+  the type's own methods beside the `impl` and took them for missing.
+- **A symbol may stand beside `--position`**, where it was refused. It must be what stands there, or the answer is
+  `position_mismatch`.
 
 ## 1.4.0
 

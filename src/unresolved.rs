@@ -24,9 +24,33 @@ const SHOWN: usize = 20;
 pub const UNRESOLVED: &str = "unresolved_uses";
 const SHOWN_NAMESAKES: usize = 5;
 
-/// How many lines the warning about each of `among` symbols shows.
+/// How many lines the warning about each of `among` symbols shows at least.
 pub fn shown_of_each(among: usize) -> usize {
     (SHOWN / among.max(1)).max(3)
+}
+
+/// Which of the lines a warning shows; the others it counts.
+#[derive(Debug, Clone, Copy)]
+pub struct Shown {
+    pub lines: usize,
+    /// Those of files that git leaves out too. Of a common name there are hundreds in downloaded sources, which hide the
+    /// answer when it is about several symbols, or only numbers were asked for.
+    pub foreign: bool,
+}
+
+impl Shown {
+    pub const USUAL: Self = Self {
+        lines: SHOWN,
+        foreign: true,
+    };
+
+    /// For one of `among` symbols, when what is asked for are numbers or the uses themselves.
+    pub fn of(among: usize, numbers: bool) -> Self {
+        Self {
+            lines: shown_of_each(among),
+            foreign: among <= 1 && !numbers,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -222,7 +246,7 @@ impl Unresolved {
     }
 
     pub fn warn(&self, session: &mut Session, name: &str) {
-        self.warn_with(session, name, SHOWN);
+        self.warn_with(session, name, Shown::USUAL);
     }
 
     /// Leaves the other lines to their count.
@@ -232,9 +256,9 @@ impl Unresolved {
         self.outside = all - self.lines.len();
     }
 
-    /// With the first `shown` of the lines; those in the examples of the documentation come after the code, and those of
+    /// With the first of the lines; those in the examples of the documentation come after the code, and those of
     /// files that git leaves out last.
-    pub fn warn_with(&self, session: &mut Session, name: &str, shown: usize) {
+    pub fn warn_with(&self, session: &mut Session, name: &str, shown: Shown) {
         if self.lines.len() + self.outside > 0 {
             let message = self.message(name, shown);
             session.warn(UNRESOLVED, message);
@@ -242,7 +266,7 @@ impl Unresolved {
         self.warn_of_unasked(session);
     }
 
-    fn message(&self, name: &str, shown: usize) -> String {
+    fn message(&self, name: &str, shown: Shown) -> String {
         const REASON: &str = "and are in no list of uses, because the server does not know what it is there or has left them out";
         if self.lines.is_empty() {
             return format!(
@@ -258,12 +282,27 @@ impl Unresolved {
             .into_iter()
             .partition(|line| !line.text.starts_with("//"));
         let count = self.lines.len();
-        let mut message = format!("{count} lines hold `{name}` {REASON}; look at each:");
-        for line in code.iter().chain(&examples).chain(&foreign).take(shown) {
+        let advice = if shown.foreign {
+            "`refs --all` lists them all"
+        } else {
+            "`refs --all` for this symbol alone, without `--count`, lists them all"
+        };
+        let advice = format!("{advice}, `refs --in PATH` those of one file or directory");
+        let with_foreign: &[&Line] = if shown.foreign { &foreign } else { &[] };
+        let listed = code.iter().chain(&examples).chain(with_foreign);
+        let listed: Vec<&&Line> = listed.take(shown.lines).collect();
+        let more = count - listed.len();
+        let mut message = if listed.is_empty() {
+            format!(
+                "{count} lines hold `{name}` {REASON}, all of them in files that git leaves out: {advice}"
+            )
+        } else {
+            format!("{count} lines hold `{name}` {REASON}; look at each:")
+        };
+        for line in &listed {
             message.push_str(&format!("\n{}:{}  {}", line.file, line.number, line.text));
         }
-        let more = count.saturating_sub(shown);
-        if more > 0 {
+        if more > 0 && !listed.is_empty() {
             let of_foreign = more.min(foreign.len());
             let of_examples = (more - of_foreign).min(examples.len());
             let kinds = [
@@ -274,9 +313,7 @@ impl Unresolved {
             let kinds: String = kinds
                 .map(|(count, place)| format!(", {count} of them {place}"))
                 .collect();
-            message.push_str(&format!(
-                "\nand {more} more{kinds}: `refs --all` lists them all, `refs --in PATH` those of one file or directory"
-            ));
+            message.push_str(&format!("\nand {more} more{kinds}: {advice}"));
         }
         if self.outside > 0 {
             message.push_str(&format!(

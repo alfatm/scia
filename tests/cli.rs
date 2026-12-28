@@ -1015,6 +1015,32 @@ fn lines_of_files_that_git_leaves_out_come_last() {
     let more = "and 16 more, 16 of them in files that git leaves out: ";
     assert!(first[21].starts_with(more), "{first:?}");
     assert_eq!(told(&["--all"]).len(), 37);
+
+    // They would hide what an answer in numbers says, and stay behind when their directory is named.
+    let numbers = told(&["--all", "--count"]);
+    assert_eq!(numbers.len(), 14, "{numbers:?}");
+    assert!(!numbers[1..13].iter().any(|line| line.contains("a.rs")));
+    let more =
+        "and 24 more, 24 of them in files that git leaves out: `refs --all` for this symbol alone";
+    assert!(numbers[13].starts_with(more), "{numbers:?}");
+    let inside = told(&["--all", "--count", "--in", "downloaded"]);
+    let shown = inside.iter().filter(|line| line.starts_with("downloaded/"));
+    assert_eq!(shown.count(), 12, "{inside:?}");
+
+    let both = fixture.scia(&["refs", "UserService/create|UserService/created", "--all"]);
+    let both = both.ok();
+    let create = &both["result"]["symbols"][0]["meta"]["warnings"][0]["message"];
+    let lines: Vec<&str> = create.as_str().unwrap().lines().collect();
+    assert_eq!(lines, numbers, "{both}");
+
+    std::fs::remove_file(fixture.workspace().join("src/loose.rs")).unwrap();
+    let foreign = told(&["--count"]);
+    let [only] = foreign.as_slice() else {
+        panic!("{foreign:?}")
+    };
+    assert!(only.starts_with("24 lines hold"), "{only}");
+    let all = "all of them in files that git leaves out: `refs --all` for this symbol alone";
+    assert!(only.contains(all), "{only}");
 }
 
 /// The server knows nothing of code behind an inactive `cfg`, in a macro's body, in an example of the documentation and
@@ -2048,6 +2074,97 @@ fn a_position_names_the_occurrence_that_stands_there() {
     fixture
         .scia(&["hover", "--file", "src/api.rs", "--position", "4:99"])
         .refused(2, "invalid_position");
+}
+
+#[test]
+fn a_symbol_beside_a_position_must_stand_there() {
+    let fixture = Fixture::shared();
+    let call = position(&fixture_text("src/api.rs"), "service.create(", "create");
+    let service = fixture_text("src/service.rs");
+    let own = position(&service, "pub fn create(&mut self, name", "create");
+    let other = position(&service, "pub fn create(&mut self) ->", "create");
+    let refs = |symbol: &str, file: &str, at: &str| {
+        fixture.scia(&["refs", symbol, "--file", file, "--position", at])
+    };
+    let (api, service) = ("src/api.rs", "src/service.rs");
+    for symbol in [
+        "create",
+        "UserService/create",
+        "crate::service::UserService::create",
+    ] {
+        for (file, at) in [(api, &call), (service, &own)] {
+            let found = refs(symbol, file, at).ok();
+            assert_eq!(
+                spots(&found["result"]["items"]),
+                uses_of_create(),
+                "{symbol}"
+            );
+        }
+    }
+    // Another name, no name, and another type's method of the same name: at its definition and at a call.
+    for (symbol, file, at) in [
+        ("created", api, &*call),
+        ("create", api, "2:1"),
+        ("UserService/create", service, &other),
+        ("OrderService/create", api, &call),
+        ("/create", api, &call),
+    ] {
+        refs(symbol, file, at).refused(2, "position_mismatch");
+    }
+    let kind = |kind: &str| {
+        let place = ["--file", api, "--position", &call, "--kind", kind];
+        fixture.scia(&[&["definition", "create"][..], &place].concat())
+    };
+    kind("method").ok();
+    kind("struct").refused(2, "position_mismatch");
+}
+
+#[test]
+fn an_implementation_names_the_file_of_a_type_that_is_defined_elsewhere() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let service = workspace.join("src/service.rs");
+        let text = std::fs::read_to_string(&service).unwrap();
+        let more = "
+pub struct Near<T>(T);
+impl<T> Repository for Near<T> {
+    fn load(&self, _: u32) -> Option<String> {
+        None
+    }
+}
+impl Repository for crate::api::Far<u8> {
+    fn load(&self, _: u32) -> Option<String> {
+        None
+    }
+}
+impl Repository for String {
+    fn load(&self, _: u32) -> Option<String> {
+        None
+    }
+}
+";
+        std::fs::write(&service, text + more).unwrap();
+        let api = workspace.join("src/api.rs");
+        let text = std::fs::read_to_string(&api).unwrap();
+        std::fs::write(&api, format!("pub struct Far<T>(pub T);\n{text}")).unwrap();
+    });
+    let found = fixture.scia(&["implementations", "Repository"]).ok();
+    let items = found["result"]["items"].as_array().unwrap();
+    let of = |path: &str| {
+        let item = items.iter().find(|item| item["path"] == path);
+        &item.unwrap_or_else(|| panic!("no {path} in {found}"))["type"]
+    };
+    assert!(of("impl Repository for UserService").is_null());
+    assert!(of("impl Repository for Near<T>").is_null());
+    let far = of("impl Repository for crate::api::Far<u8>");
+    assert_eq!(*far, json!({"file": "src/api.rs", "line": 1}));
+    let string = of("impl Repository for String");
+    assert_eq!(string["external"], true, "{string}");
+    let text = fixture.scia(&["implementations", "Repository", "--format", "compact"]);
+    let text = text.stdout();
+    assert!(
+        text.contains("Far<u8>  object  type in src/api.rs:1\n"),
+        "{text}"
+    );
 }
 
 #[test]

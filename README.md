@@ -211,7 +211,7 @@ $ scia refs UserService/create --format compact
 |---|---|
 | `find PATTERN`, `outline FILE [--tests]`, `read SYMBOL` | symbols by name, the symbols of a file, one full definition |
 | `refs SYMBOL [--in PATH] [--limit N] [--group-by symbol] [--include-source] [--include-declaration]`, `refs SYMBOL --count` | the uses the server knows of, each with its line in the compact form; or how many each file has. `'a\|Type/b'` as SYMBOL asks about up to 20 at once |
-| `definition`, `declaration`, `type-definition`, `implementations SYMBOL` | places in the code |
+| `definition`, `declaration`, `type-definition`, `implementations SYMBOL` | places in the code; an implementation also names the file of its type when that is another one |
 | `hover SYMBOL` | type, signature and documentation |
 | `diagnostics (--file FILE \| SYMBOL \| --all) [--limit N]` | what the server finds wrong, and whether that is `fresh`, `stale` or `unknown` |
 | `calls SYMBOL [--outgoing] [--depth N] [--limit N]` | who calls a function, or what it calls, up to 10 calls away |
@@ -221,7 +221,7 @@ $ scia refs UserService/create --format compact
 SYMBOL is `name`, `Type/method`, also as `Type::method` or `Type.method`, or `/name` for the top level of a file, narrowed
 by `--file` and `--kind`; or `--locator JSON` from an earlier answer. In Rust the path of the module may stand before it, as in
 `crate::output::share`: that of the file which defines it, for no `pub use` is followed. When others have the name you are told of
-them (`namesakes_left_out`), and an edit refuses. `refs`, `calls`, `hover` and the four that give places also take `--file FILE --position LINE:COLUMN`. Lines and columns start at 1, and a column counts characters. `--timings` adds
+them (`namesakes_left_out`), and an edit refuses. `refs`, `calls`, `hover` and the four that give places also take `--file FILE --position LINE:COLUMN`; a SYMBOL beside it must be what stands there. Lines and columns start at 1, and a column counts characters. `--timings` adds
 what a command cost.
 
 A long list comes in pages of 100. The first line of the compact form then says `NOT COMPLETE` and names the `--offset` of

@@ -22,6 +22,7 @@ use crate::projects::is_rust;
 use crate::resolve::{Target, range_unknown, resolve_named};
 use crate::rust_text::sources;
 use crate::symbols::{Precision, Symbol, SymbolKind};
+use crate::unresolved::Shown;
 
 /// The attributes that make nothing else use what they stand on.
 const HARMLESS: [&str; 15] = [
@@ -185,7 +186,7 @@ fn still_used(
         source: false,
         // One server takes `export { a } from` for one.
         declaration: true,
-        unresolved: SHOWN,
+        unresolved: Shown::USUAL,
     };
     let own = target.file.snapshot.display_lines(own);
     let inside = |item: &Value| {

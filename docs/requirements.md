@@ -19,7 +19,7 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 | SYM-02 | P0 | done | `an_ambiguous_name_is_refused_with_its_candidates`, `a_locator_is_stale_after_an_edit` | |
 | SYM-03 | P0 | done | `outline_lists_paths_and_depths_in_source_order` | |
 | SYM-04 | P0 | part | `read_gives_the_exact_bytes` | no modes for the signature, the comments or the body alone; `hover` gives the signature |
-| SYM-05 | P0 | part | `navigation_goes_between_a_trait_and_its_implementations`, `a_position_names_the_occurrence_that_stands_there` | no search by a text anchor, only `--position` |
+| SYM-05 | P0 | part | `navigation_goes_between_a_trait_and_its_implementations`, `a_position_names_the_occurrence_that_stands_there`, `a_symbol_beside_a_position_must_stand_there` | no search by a text anchor, only `--position` |
 | SYM-06 | P0 | done | `hover_gives_the_signature`, and the test of SYM-05 for `type-definition` | |
 | SYM-07 | P0 | done | the test of SYM-05 | |
 | SYM-08 | P0 | done | `refs_give_the_exact_places_of_one_symbol_only`, `refs_can_name_the_symbol_and_the_line_of_each_use` | reads, writes and calls are not told apart: the server does not say |

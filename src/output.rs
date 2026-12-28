@@ -1998,6 +1998,10 @@ fn location_line(item: &Value) -> String {
         text.push_str("  ");
         text.push_str(&word);
     }
+    if item["type"].is_object() {
+        text.push_str("  type in ");
+        text.push_str(&location_line(&item["type"]));
+    }
     text
 }
 

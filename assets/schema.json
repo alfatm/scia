@@ -194,7 +194,18 @@
         "external": {"const": true},
         "stale": {"const": true, "description": "the file is not the one the server was shown"},
         "path": {"type": "string"},
-        "kind": {"$ref": "#/$defs/symbolKind"}
+        "kind": {"$ref": "#/$defs/symbolKind"},
+        "type": {
+          "type": "object",
+          "description": "`implementations`: where the type of an `impl Trait for Type` is defined, when that is another file",
+          "properties": {
+            "file": {"type": "string", "description": "relative to the workspace; absolute when `external`"},
+            "line": {"type": "integer", "minimum": 1},
+            "external": {"const": true}
+          },
+          "required": ["file", "line"],
+          "additionalProperties": false
+        }
       },
       "required": ["file", "line"],
       "additionalProperties": false
