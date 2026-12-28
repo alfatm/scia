@@ -522,6 +522,23 @@ five runs of each.
 - The compiler tells nothing of a use in a function with `#[allow(deprecated)]`, nor of a recursive call. Both were missing in the
   expected answers at first, and scia had them.
 
+The same questions, without `c1`, after two changes that these runs led to: for several symbols the lines of files that git leaves
+out are only counted, and `implementations` names the file of a type that is defined elsewhere. Five runs of each.
+
+| Task | Right, before and after | Tool calls, mean | Input tokens, mean | Seconds, mean | Characters of scia's answers in a run, median |
+|---|---|---|---|---|---|
+| `c2` | 2, 3 | 23.2, 17.6 | 274,000, 216,000 | 38, 43 | 0, 19,400 |
+| `c3` | 5, 5 | 11.2, 15.8 | 227,000, 274,000 | 35, 47 | 51,500, 25,400 |
+| `c4` | 5, 4 | 18.4, 18.8 | 582,000, 505,000 | 62, 74 | 53,300, 41,500 |
+
+- **The answers are shorter; that the runs are cheaper is not shown.** 12 of 15 are right, as before. `c2` and `c4` took fewer tokens
+  and `c3` more, and all took longer. Five runs of each do not tell that from chance.
+- **A loop goes past it.** One agent in `c4` called `refs` for each of the 20 names by itself, with `all`, in its own code, and got
+  all the lines again, 51,000 characters. For one symbol `all` means all.
+- **Two of the three wrong answers are from runs that never called scia.** Of all 55 runs of this section 43 of 47 are right with a
+  call of scia, and 4 of 8 without. The agents chose that themselves, so it is no proof.
+- **That the file of the type helps is not shown.** One of the five agents in `c2` called `implementations`, and it was right.
+
 ### What `scia gain` counts, against what the runs saved
 
 `scia gain` takes the size of a text search for the name as what an agent would have read. The runs with and without scia of
@@ -557,6 +574,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-28 | `738787f` and `fff528e`: shorter answers about several symbols | three of these questions, the same setting | 15 | 36 to 339 | [chained](benchmarks/2026-12-28-chained.json), `less` |
 | 2026-12-28 | `40fb709`: names from the answer before, and `jq` | four questions in helix through MCP, Qwen 4 35B in OpenCode, free | 40 | 2 to 121 | [chained](benchmarks/2026-12-28-chained.json) |
 | 2026-12-28 | `8be13f4` and `2bd9221`: whether an answer is read right | two answers in the prompt, and `m2` and `n1` in helix through MCP, Qwen 4 35B in OpenCode, free | 349 and 21 | 1 to 7 | [reading](benchmarks/2026-12-28-reading.json) |
 | 2026-12-28 | `927d782` and `aa5c55e`: the last changes before 1.4.0 | five tasks in helix and rust-analyzer through MCP, Qwen 4 35B in OpenCode, free | 80 | 2 to 202 | [modules](benchmarks/2026-12-28-modules.json) |
