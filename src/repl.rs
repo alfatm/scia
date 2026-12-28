@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::cli::{default_bytes, parse_duration};
-use crate::mcp::{Place, Tool};
+use crate::mcp::{Parameter, Place, Tool};
 use crate::output::Format;
 use crate::schema::ANSWERS;
 
@@ -109,13 +109,27 @@ pub fn listed(tools: &[Tool]) -> Value {
 }
 
 fn signature(tool: &Tool) -> String {
-    let own = tool.parameters.iter().map(|one| one.name.as_str());
-    let own = own.filter(|name| !COMMON.contains(name));
     // `in` is a word of Python.
-    let names: Vec<&str> = own
+    let names: Vec<&str> = own(tool)
+        .into_iter()
         .map(|name| if name == "in" { "in_" } else { name })
         .collect();
     format!("{}({})", tool.name(), names.join(", "))
+}
+
+/// The parameters that need no name, in this order: what a command is about, the new text, and the rest of its own.
+fn own(tool: &Tool) -> Vec<&str> {
+    let mut own: Vec<&Parameter> = tool
+        .parameters
+        .iter()
+        .filter(|one| !COMMON.contains(&one.name.as_str()))
+        .collect();
+    own.sort_by_key(|one| match one.place {
+        Place::Positional => 0,
+        Place::StandardInput => 1,
+        _ => 2,
+    });
+    own.into_iter().map(|one| one.name.as_str()).collect()
 }
 
 /// What the program in Python is told of the functions before the first call.
@@ -128,18 +142,12 @@ fn hello(tools: &[Tool]) -> Value {
                 .iter()
                 .map(|one| json!([one.name, one.schema["description"]]))
                 .collect();
-            let positional = tool
-                .parameters
-                .iter()
-                .filter(|one| matches!(one.place, Place::Positional | Place::StandardInput));
-            let positional: Vec<&str> = positional.map(|one| one.name.as_str()).collect();
             json!({
                 "name": tool.name(),
                 "command": tool.command,
                 "description": tool.description,
                 "parameters": parameters,
-                "positional": positional,
-                "common": COMMON,
+                "positional": own(tool),
             })
         })
         .collect();

@@ -1014,7 +1014,16 @@ fn lines_of_files_that_git_leaves_out_come_last() {
     assert_eq!(own.count(), 12, "{first:?}");
     let more = "and 16 more, 16 of them in files that git leaves out: ";
     assert!(first[21].starts_with(more), "{first:?}");
-    assert_eq!(told(&["--all"]).len(), 37);
+    let all = told(&["--all"]);
+    assert_eq!(all.len(), 37);
+    let last = "24 of them, the last, in files that git leaves out; look at each:";
+    assert!(all[0].ends_with(last), "{all:?}");
+    let mut repl = Repl::new(&fixture);
+    let code = "r = s.refs('UserService/create')\n[{u.file for u in l} for l in (r.unresolved, r.foreign)] + [len(r.foreign)]";
+    let split = repl.answer("a", code);
+    assert!(split.contains("\n[{'src/loose.rs'}, {"), "{split}");
+    assert!(split.ends_with(", 24]"), "{split}");
+    repl.end();
 
     // They would hide what an answer in numbers says, and stay behind when their directory is named.
     let numbers = told(&["--all", "--count"]);
@@ -5758,10 +5767,19 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
         ("s.refs('NoSuchThing')", "SciaError: symbol_not_found"),
         ("s.refs('create', name='a')", "refs has no parameter"),
         ("return uses", "leave out `return`"),
+        (
+            "s.apply('prv_0', False, False, 1)",
+            "s.apply takes only id, mentions_checked, diagnostics",
+        ),
     ] {
         let (text, failed) = repl.call(json!({"code": code, "session": session}));
         assert!(failed && text.contains(expected), "{code}: {text}");
     }
+    // As a signature shows them, and by names that agents have for a field.
+    let code = "o = s.outline('src/service.rs')\nn = [f for f in o if f.name == 'create'][0]\n\
+         n.line == n.startLine, n.symbol == n.path, len(s.refs('UserService/create', 'src/service.rs', 'method'))";
+    let expected = format!("(True, True, {})", items.len());
+    assert_eq!(repl.answer(session, code), expected);
     let known = repl.answer(session, "s.info('refs')");
     for part in [
         "in_: Only the uses",

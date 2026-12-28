@@ -317,7 +317,13 @@ impl Unresolved {
         let mut message = if listed.is_empty() {
             format!("{count} lines hold `{name}` {REASON}, all of them {FOREIGN}: {advice}")
         } else {
-            format!("{count} lines hold `{name}` {REASON}; look at each:")
+            let last = match foreign.len() {
+                foreign if foreign > 0 && foreign_shown => {
+                    format!(", {foreign} of them, the last, {FOREIGN}")
+                }
+                _ => String::new(),
+            };
+            format!("{count} lines hold `{name}` {REASON}{last}; look at each:")
         };
         for line in &listed {
             message.push_str(&format!("\n{}:{}  {}", line.file, line.number, line.text));

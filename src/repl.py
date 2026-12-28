@@ -22,8 +22,12 @@ GRACE = 10
 NOTES, NOTE = 30, 400
 # A line of a warning that names one of the source.
 PLACE = re.compile(r"\s*(\S.*?):(\d+)  (.*)")
+# How many lines the warning about uses that the server does not know has, and how many of them stand in such files.
+FOREIGN = re.compile(r"(\d+) lines hold .* (\d+) of them, the last, in files that git leaves out;")
 # The list that a loop over an answer goes through, the first that is there.
 LISTS = ("items", "symbols", "files", "refs")
+# What agents call a field of another name, when the answer has none of the first.
+OTHERS = {"line": ("startLine",), "symbol": ("path",), "uses": ("items",)}
 # Of no use to a reader of one line.
 UNSHOWN = {"locator", "endLine", "endColumn", "startLine", "line", "column", "file", "path", "kind", "text", "symbol"}
 UNSHOWN |= {"precision", "match", "schemaVersion"}
@@ -78,7 +82,13 @@ class Node:
             raise AttributeError(name)
         if name in self._fields:
             return self[name]
-        if name not in fields_of(self._schema):
+        known = fields_of(self._schema)
+        other = next((other for other in OTHERS.get(name, ()) if other in self._fields), None)
+        if name not in known and other:
+            return self[other]
+        if name not in known and name == "name" and "path" in self._fields:
+            return self._fields["path"].rsplit("/", 1)[-1]
+        if name not in known:
             raise AttributeError(f"there is no field {name!r}; there are: {', '.join(self._fields)}")
         # A flag that is not set, a name that this one does not have, or a list of another form of the answer.
         return None
@@ -189,7 +199,7 @@ def in_full(fields, indent=""):
     lines = []
     for name, value in sorted(fields.items(), key=lambda field: isinstance(field[1], (dict, list))):
         # What a page lacks and the warnings stand above the answer, these in short. Of an edit they have to be read.
-        above = ("meta", "page", "unresolved", "warnings")[: 3 if "previewId" in fields else 4]
+        above = ("meta", "page", "unresolved", "foreign", "warnings")[: 4 if "previewId" in fields else 5]
         if name == "locator" or name in above or value is None or value == []:
             continue
         if name == "elsewhere":
@@ -232,7 +242,7 @@ def note(text):
         state.notes.append(text)
 
 
-def warn(label, result, meta, where=".unresolved"):
+def warn(label, result, meta, inner=False):
     """What the list lacks, which no filter of the code may hide."""
     page = result.get("page") or (result.get("refs") or {}).get("page") or {}
     if page.get("next"):
@@ -242,7 +252,14 @@ def warn(label, result, meta, where=".unresolved"):
         note(f"{label} NOT COMPLETE: cut by {meta.get('truncationReason')}")
     for warning in meta.get("warnings", []):
         first, _, rest = warning["message"].partition("\n")
-        more = f"; print its `{where}` for the lines" if rest else ""
+        where = "`.unresolved`"
+        if inner:
+            where = "`.meta.warnings`"
+        elif warning["code"] != "unresolved_uses":
+            where = "`.warnings`"
+        elif FOREIGN.match(first):
+            where = "`.unresolved`, and those that git leaves out in `.foreign`"
+        more = f"; the lines are in its {where}" if rest else ""
         note(f"{label} {warning['code']}: {first.rstrip(':;')[:NOTE]}{more}")
     for one in result.get("symbols") or []:
         name = one.get("symbol", "")
@@ -250,7 +267,7 @@ def warn(label, result, meta, where=".unresolved"):
             error = one["error"]
             note(f"{label} {name} FAILED: {error.get('code')}: {error.get('message', '')[:NOTE]}")
         inner = one.get("refs") if isinstance(one.get("refs"), dict) else {}
-        warn(f"{label} {name}", {"page": inner.get("page")}, one.get("meta") or {}, ".meta.warnings")
+        warn(f"{label} {name}", {"page": inner.get("page")}, one.get("meta") or {}, True)
 
 
 def files_in(value, found):
@@ -282,7 +299,8 @@ class Tool:
             key = key.rstrip("_")
             if key in arguments:
                 raise TypeError(f"s.{name} got {key} twice")
-            arguments[key] = value
+            # There is only one way to group them.
+            arguments[key] = "symbol" if key == "group_by" and value is True else value
         for key, value in arguments.items():
             if isinstance(value, (list, tuple, set)):
                 arguments[key] = "|".join(map(str, value))
@@ -330,15 +348,23 @@ def ask(name, command, arguments):
     source = Source(state.call, label, envelope.get("workspace") or os.getcwd())
     files_in(result, source.files)
     warnings = [warning["message"] for warning in meta.get("warnings", [])]
-    places = [PLACE.fullmatch(line) for text in warnings for line in text.split("\n")[1:]]
-    unresolved = [{"file": place[1], "line": int(place[2]), "text": place[3]} for place in places if place]
-    result = {**result, "warnings": warnings, "unresolved": unresolved}
+    texts = [warning["message"] for warning in meta.get("warnings", []) if warning["code"] == "unresolved_uses"]
+    own, foreign = unresolved("\n".join(texts))
+    result = {**result, "warnings": warnings, "unresolved": own, "foreign": foreign}
     return Node(result, state.schemas.get(command, {}), source)
 
 
+def unresolved(text):
+    """The lines of the warning: those of the project's own files, which stand first, and those of files that git leaves out."""
+    places = [PLACE.fullmatch(line) for line in text.split("\n")[1:]]
+    places = [{"file": place[1], "line": int(place[2]), "text": place[3]} for place in places if place]
+    count = FOREIGN.match(text)
+    own = int(count[1]) - int(count[2]) if count else len(places)
+    return places[:own], places[own:]
+
+
 def signature(about):
-    names = [name for name in about["parameters"] if name not in about["common"]]
-    return f"s.{about['name']}({', '.join(python_name(name) for name in names)})"
+    return f"s.{about['name']}({', '.join(python_name(name) for name in about['positional'])})"
 
 
 def python_name(name):
