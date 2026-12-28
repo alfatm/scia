@@ -840,6 +840,92 @@ fn what_the_server_reads_is_not_warned_of() {
     assert_eq!(new.count(), 2, "{more:?}");
 }
 
+/// typescript-language-server publishes them some time later, and does not say of which text.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn diagnostics_of_a_script_are_those_of_its_present_text() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: false });
+    let diagnostics = ["diagnostics", "--file", USE];
+    let answer = fixture.scia(&diagnostics);
+    assert_eq!(answer["result"]["freshness"], "fresh", "{answer}");
+    assert_eq!(answer["result"]["items"], json!([]));
+
+    fixture.write(USE, "// é\nexport const made: number = /* é */ \"a\";\n");
+    let answer = fixture.scia(&diagnostics);
+    let expected = json!([{
+        "file": USE, "line": 2, "column": 14, "endLine": 2, "endColumn": 18,
+        "severity": "error", "code": 2322, "source": "typescript",
+        "message": "Type 'string' is not assignable to type 'number'.",
+    }]);
+    assert_eq!(answer["result"]["items"], expected, "{answer}");
+    assert_eq!(answer["result"]["freshness"], "fresh");
+}
+
+/// The Svelte server ends an interface before its last bracket.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_definition_in_a_component_is_replaced_as_a_whole() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let card = "packages/ui/src/Card.svelte";
+    let definitions = [
+        ("Shape", "export interface Shape {\n    side: number;\n  }"),
+        ("Props", "interface Props {\n    title: \"}\"; // }\n  }"),
+        ("Empty", "interface Empty {}"),
+        ("Box", "class Box {\n    size = 1;\n  }"),
+        (
+            "show",
+            "function show(props: Props) {\n    return props;\n  }",
+        ),
+    ];
+    let [shape, rest @ ..] = definitions.map(|(_, text)| text);
+    let rest = rest.join("\n  ");
+    let text = format!(
+        "<script module lang=\"ts\">\n  {shape}\n</script>\n\n<script lang=\"ts\">\n  {rest}\n</script>\n"
+    );
+    fixture.write(card, &text);
+
+    for (name, whole) in definitions {
+        let read = fixture.scia(&["read", name, "--file", card]);
+        assert_eq!(read["result"]["source"], whole, "{read}");
+    }
+}
+
+/// Another package is given the declarations that were built, and the server takes them for other symbols.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_use_of_the_built_copy_is_shown() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let package = "{\"name\": \"@m/api\", \"types\": \"dist/index.d.ts\"}\n";
+        fixture.write("packages/api/package.json", package);
+        let tools = "packages/api/src/tools.ts";
+        fixture.write(
+            tools,
+            "export function lonely() {}\nexport const other = 1;\n",
+        );
+        fixture.write("packages/api/src/index.ts", "export * from \"./tools\";\n");
+        fixture.write(
+            "packages/api/dist/index.d.ts",
+            "export * from \"./tools\";\n",
+        );
+        fixture.write(
+            "packages/api/dist/tools.d.ts",
+            "export declare function lonely(): void;\nexport declare const other = 1;\n",
+        );
+        let modules = fixture.path("mono/packages/ui/node_modules/@m");
+        std::fs::create_dir(&modules).unwrap();
+        std::os::unix::fs::symlink(fixture.path("mono/packages/api"), modules.join("api")).unwrap();
+        let user = "packages/ui/src/built.ts";
+        fixture.write(user, "import { lonely } from \"@m/api\";\nlonely();\n");
+        let refs = fixture.scia(&["refs", "lonely", "--file", tools]);
+        let told = refs["meta"]["warnings"].to_string();
+        assert!(told.contains(&format!("{user}:1")), "{refs}");
+        let rename = fixture.scia(&["rename", "lonely", "alone", "--file", tools]);
+        let told = rename["meta"]["warnings"].to_string();
+        assert!(told.contains(&format!("{user}:1")), "{rename}");
+    }
+}
+
 /// Why the answer cannot be trusted with a component.
 fn told_of_others(answer: &Value) -> String {
     let mut told = answer["meta"]["warnings"].as_array().unwrap().iter();

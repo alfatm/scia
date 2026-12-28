@@ -173,6 +173,63 @@ pub fn understands(session: &mut Session, backend: &lspctl::Backend, file: &str)
     parts.any(|part| part["text"] == COMPONENT_FUNCTION)
 }
 
+/// What the server says of a file that it was shown, in the form of the LSP. typescript-language-server only publishes that,
+/// some time later and without the version of the file it is about. `None` when the server does not tell, or does not
+/// check types.
+pub fn diagnostics(
+    session: &mut Session,
+    backend: &lspctl::Backend,
+    file: &str,
+) -> Option<Vec<Value>> {
+    let bytes = std::fs::read(session.root().join(file)).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let lengths: Vec<u64> = text
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r').encode_utf16().count() as u64)
+        .collect();
+    let file = path(session, file);
+    let arguments = json!({"file": file, "needFileNameList": false});
+    let project = ask(session, backend, "projectInfo", arguments)?;
+    if project["languageServiceDisabled"] == true {
+        return None;
+    }
+    let mut found = Vec::new();
+    for request in [
+        "syntacticDiagnosticsSync",
+        "semanticDiagnosticsSync",
+        "suggestionDiagnosticsSync",
+    ] {
+        let answer = ask(session, backend, request, json!({"file": file}))?;
+        for diagnostic in answer.as_array()? {
+            found.push(in_lsp(diagnostic, &lengths)?);
+        }
+    }
+    Some(found)
+}
+
+/// `lengths` are those of the lines.
+fn in_lsp(diagnostic: &Value, lengths: &[u64]) -> Option<Value> {
+    // tsserver counts lines and columns from 1, and places a bracket that the end of the file lacks behind the end of a line.
+    let position = |place: &Value| {
+        let line = place["line"].as_u64()?.checked_sub(1)?;
+        let length = lengths.get(usize::try_from(line).ok()?)?;
+        let character = place["offset"].as_u64()?.checked_sub(1)?.min(*length);
+        Some(json!({"line": line, "character": character}))
+    };
+    let severity = match diagnostic["category"].as_str()? {
+        "warning" => 2,
+        "suggestion" => 4,
+        _ => 1,
+    };
+    Some(json!({
+        "range": {"start": position(&diagnostic["start"])?, "end": position(&diagnostic["end"])?},
+        "severity": severity,
+        "code": diagnostic["code"],
+        "source": diagnostic["source"].as_str().unwrap_or("typescript"),
+        "message": diagnostic["text"].as_str()?,
+    }))
+}
+
 fn path(session: &Session, file: &str) -> String {
     format!("{}/{file}", session.workspace())
 }

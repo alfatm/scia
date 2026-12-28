@@ -105,7 +105,7 @@ fn known(session: &mut Session, file: &str) -> Known {
         return Err("timeout");
     }
     let part = session.file(file).and_then(|source| {
-        let part = diagnostics(session, &Scope::File(source.clone()), PAGE)?;
+        let part = diagnostics(session, &Scope::File(source.file.clone()), PAGE)?;
         Ok((source, part))
     });
     let (source, part) = part.map_err(|failure| failure.code)?;
