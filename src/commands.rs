@@ -232,8 +232,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             among,
         } => {
             let target = resolve_to_read(session, target)?;
-            let limit = refs.or(count.then_some(0));
-            let refs = limit.map(|limit| Refs {
+            let refs = uses_wanted(*refs, *count).map(|limit| Refs {
                 page: Page::first(usize::from(limit)),
                 within: None,
                 count: *count,
@@ -257,6 +256,11 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
     }
 }
 
+/// How many uses `inspect` lists, if it is to ask for them at all: a count needs none in the list.
+fn uses_wanted(refs: Option<u16>, count: bool) -> Option<u16> {
+    refs.filter(|limit| *limit > 0).or(count.then_some(0))
+}
+
 /// Whether the answer depends on files that the command does not name.
 fn asks_about_all_files(command: &Command) -> bool {
     match command {
@@ -265,7 +269,7 @@ fn asks_about_all_files(command: &Command) -> bool {
             count,
             diagnostics,
             ..
-        } => refs.is_some() || *count || *diagnostics,
+        } => uses_wanted(*refs, *count).is_some() || *diagnostics,
         Command::Refs { .. }
         | Command::Changes { .. }
         | Command::Calls { .. }

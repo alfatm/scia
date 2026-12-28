@@ -223,6 +223,15 @@ fn parse_symbols(text: &str) -> Result<u16, String> {
     up_to(text, 200)
 }
 
+/// Agents write 0 for "no uses", next to the parts that they do want.
+fn parse_uses(text: &str) -> Result<u16, String> {
+    if text == "0" {
+        Ok(0)
+    } else {
+        parse_items(text)
+    }
+}
+
 fn up_to(text: &str, most: u16) -> Result<u16, String> {
     if text.is_empty() || !text.bytes().all(|digit| digit.is_ascii_digit()) {
         return Err("it must be a whole number".to_owned());
@@ -302,7 +311,7 @@ pub enum Command {
         #[arg(long)]
         include_source: bool,
         /// Only how many uses each file has, of all of them whatever --limit says
-        #[arg(long, conflicts_with_all = ["group_by", "include_source", "offset"])]
+        #[arg(long, conflicts_with_all = ["include_source", "offset"])]
         count: bool,
         /// List the symbol's own definition too
         #[arg(long)]
@@ -375,6 +384,7 @@ pub enum Command {
     },
     /// Show a symbol, or several (a|Type/b), with source, uses and diagnostics
     #[command(group = one_symbol())]
+    #[command(group = ArgGroup::new("uses").args(["refs", "count"]).multiple(true))]
     Inspect {
         #[command(flatten)]
         target: SymbolArgs,
@@ -382,13 +392,13 @@ pub enum Command {
         #[arg(long)]
         source: bool,
         /// Add up to N uses, each with its line; at most 1000
-        #[arg(long, value_name = "N", value_parser = parse_items)]
+        #[arg(long, value_name = "N", value_parser = parse_uses)]
         refs: Option<u16>,
         /// Name the definition each use stands in
-        #[arg(long, value_enum, requires = "refs")]
+        #[arg(long, value_enum, requires = "uses")]
         group_by: Option<GroupBy>,
         /// Add only how many uses each file has, of all of them
-        #[arg(long, conflicts_with = "group_by")]
+        #[arg(long)]
         count: bool,
         /// Add the diagnostics in the definition
         #[arg(long)]

@@ -1253,6 +1253,52 @@ fn refs_can_be_counted_by_file() {
     // Agents give both, and a count needs no limit.
     let limited = [&count[..], &["--limit", "1"]].concat();
     assert_eq!(fixture.scia(&limited).ok()["result"], answer["result"]);
+    let grouped = [&count[..], &["--group-by", "symbol"]].concat();
+    assert_eq!(fixture.scia(&grouped).ok()["result"], answer["result"]);
+    let inspect = ["inspect", "UserService/create", "--count"];
+    let counted = fixture.scia(&inspect).ok();
+    assert_eq!(counted["result"]["refs"]["total"], 3);
+    assert!(counted["result"]["refs"].get("items").is_none());
+    for more in [
+        &["--group-by", "symbol"][..],
+        &["--group-by", "symbol", "--refs", "5"],
+        &["--refs", "0"],
+    ] {
+        let asked = [&inspect[..], more].concat();
+        assert_eq!(
+            fixture.scia(&asked).ok()["result"],
+            counted["result"],
+            "{more:?}"
+        );
+    }
+}
+
+#[test]
+fn inspect_with_no_uses_wanted_is_inspect_without_them() {
+    let fixture = Fixture::shared();
+    let bare = ["inspect", "UserService/create", "--source"];
+    let answer = fixture.scia(&bare).ok();
+    assert!(answer["result"].get("refs").is_none(), "{answer}");
+    for more in [
+        &["--refs", "0"][..],
+        &["--refs", "0", "--group-by", "symbol"],
+    ] {
+        let asked = [&bare[..], more].concat();
+        assert_eq!(
+            fixture.scia(&asked).ok()["result"],
+            answer["result"],
+            "{more:?}"
+        );
+    }
+    // Nor is the server asked more than for the definition alone, which one file answers.
+    let calls = |more: &[&str]| {
+        let asked = [&bare[..], &["--file", SERVICE, "--timings"], more].concat();
+        fixture.scia(&asked).ok()["meta"]["timings"]["backendCalls"].clone()
+    };
+    assert_eq!(calls(&["--refs", "0"]), calls(&[]));
+    // What is no wish for uses at all is refused as before.
+    let alone = [&bare[..], &["--group-by", "symbol"]].concat();
+    fixture.scia(&alone).refused(2, "invalid_arguments");
 }
 
 #[test]
