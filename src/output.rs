@@ -158,7 +158,7 @@ impl From<lspctl::Failure> for Failure {
 }
 
 /// For the server that the backend's failure is about, from whatever directory.
-fn command_that_stops(data: &Value) -> String {
+pub fn command_that_stops(data: &Value) -> String {
     let generation = data["ownerGeneration"].as_str().unwrap_or("OWNER");
     format!("scia backend session stop {generation}")
 }

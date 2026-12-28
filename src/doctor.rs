@@ -15,7 +15,7 @@ use crate::backend::{
     session_is_done, text_of, workspace_root,
 };
 use crate::cli::GlobalOptions;
-use crate::output::{Completeness, Exit, Failure, Meta};
+use crate::output::{Completeness, Exit, Failure, Meta, command_that_stops};
 use crate::projects::{PROJECT_FILES, Routes, named, svelte_projects};
 use crate::schema;
 use crate::setup::text_for_rust;
@@ -135,7 +135,7 @@ pub fn examine(
             Err(failure) => {
                 startable = false;
                 let name = chosen.map_or("", |server| server.name.as_str());
-                problems.push(start_problem(&failure, name, &root_text));
+                problems.push(start_problem(&failure, name));
             }
         }
     }
@@ -555,17 +555,14 @@ fn started(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
 }
 
 /// The backend tells an Owner of another build only when it is asked something.
-fn start_problem(failure: &Failure, server: &str, workspace: &str) -> Problem {
+fn start_problem(failure: &Failure, server: &str) -> Problem {
     let backend = failure.backend.as_ref();
     let code = backend.and_then(|backend| backend["code"].as_str());
     let code = code.unwrap_or(failure.code);
-    let session = format!(
-        "--workspace {} --server {}",
-        quoted(workspace),
-        quoted(server)
-    );
     let fix = match code {
-        "owner_build_incompatible" => format!("scia backend session stop {session}"),
+        "owner_build_incompatible" => {
+            command_that_stops(backend.map_or(&Value::Null, |backend| &backend["data"]))
+        }
         "request_timeout" | "queue_deadline_exceeded" => {
             "run it again with a larger --timeout".to_owned()
         }
@@ -708,13 +705,13 @@ mod tests {
 
     #[test]
     fn an_owner_of_another_build_is_to_be_stopped() {
-        let incompatible = failure("owner_build_incompatible", json!({}));
-        let problem = start_problem(&incompatible.into(), "rust", "/w");
-        assert_eq!(problem.code, "owner_build_incompatible");
-        assert_eq!(
-            problem.fix,
-            "scia backend session stop --workspace /w --server rust"
+        let incompatible = failure(
+            "owner_build_incompatible",
+            json!({"ownerGeneration": "gen_1"}),
         );
+        let problem = start_problem(&incompatible.into(), "rust");
+        assert_eq!(problem.code, "owner_build_incompatible");
+        assert_eq!(problem.fix, "scia backend session stop gen_1");
     }
 
     #[test]
