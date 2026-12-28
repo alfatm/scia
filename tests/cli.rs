@@ -1023,6 +1023,14 @@ fn lines_of_files_that_git_leaves_out_come_last() {
     let split = repl.answer("a", code);
     assert!(split.contains("\n[{'src/loose.rs'}, {"), "{split}");
     assert!(split.ends_with(", 24]"), "{split}");
+    let several = "r = s.refs(['UserService/create', 'OrderService/create'])\n\
+                   ([(len(one.unresolved), len(one.foreign)) for one in r], len(r.unresolved))";
+    let each = repl.answer("a", several);
+    assert!(each.contains("([(12, 0), (12, 0)], 12)"), "{each}");
+    assert!(
+        each.contains(" unresolved_uses: 36 lines") && each.contains("and 24 more"),
+        "{each}"
+    );
     repl.end();
 
     // They would hide what an answer in numbers says, and stay behind when their directory is named.
@@ -5744,6 +5752,9 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
         two.contains(&format!("'UserService/create': {}", items.len())),
         "{two}"
     );
+    let named =
+        "[u.symbol for u in s.refs('UserService/create', count=False)] == [u.symbol for u in uses]";
+    assert_eq!(repl.answer(session, named), "True");
     // A flag that is not set, a field of another form of the answer, and one that no answer has.
     assert_eq!(
         repl.answer(session, "print(uses[0].external, uses.files)"),
@@ -5808,6 +5819,11 @@ fn what_an_answer_in_the_repl_lacks_is_told_whatever_the_code_keeps() {
         text.contains("NoSuchThing FAILED: symbol_not_found"),
         "{text}"
     );
+    let text = repl.answer(session, "_ = s.inspect('UserService/create', refs=1)");
+    assert!(
+        text.contains("of `.refs` only 0 to 1 of") && text.contains("`s.refs` of the same symbol"),
+        "{text}"
+    );
     // Also when the code fails.
     let (text, failed) = repl
         .call(json!({"code": "s.refs('UserService/create', limit=1)\n1/0", "session": session}));
@@ -5860,14 +5876,42 @@ fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
     let text = repl.answer(session, "p");
     assert!(text.contains("orders.open()"), "{text}");
     assert_eq!(fixture.digests(), before);
-    let (text, failed) = repl.call(apply);
-    assert!(!failed, "{text}");
-    assert!(fixture.text("tests/service.rs").contains("orders.open()"));
-    let text = repl.answer(session, "len(uses)");
+    let made = repl.answer(session, "print('ID', p.previewId)");
+    let id = made.rsplit(' ').next().unwrap().to_owned();
+    let shown = format!("p = s.preview_show('{id}')");
+    for (session, code) in [
+        // Another session has not shown it, and here only a part was.
+        ("b", format!("s.apply('{id}')")),
+        ("c", format!("{shown}\nprint(str(p)[:40])\nprint(p.files)")),
+        ("c", format!("s.apply('{id}')")),
+        (
+            "d",
+            format!("s.preview_show('{id}', max_output_bytes=1024)"),
+        ),
+    ] {
+        let (text, failed) = repl.call(json!({"code": code, "session": session}));
+        assert_eq!(failed, code.starts_with("s.apply"), "{code}: {text}");
+        assert!(!failed || text.contains("preview_not_shown"), "{text}");
+    }
+    assert_eq!(fixture.digests(), before);
+
+    // The time is over while the files are written: the agent has to hear of it.
+    let late = "import signal\nsignal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})\n\
+                signal.raise_signal(signal.SIGALRM)\ns.apply(p)";
+    let (text, failed) = repl.call(json!({"code": late, "session": session}));
     assert!(
-        text.contains("is from an earlier call") && text.contains("ask again"),
+        failed && text.contains("error timeout") && text.contains("files are written: receipt"),
         "{text}"
     );
+    assert!(!text.contains("not shown whole"), "{text}");
+    assert!(fixture.text("tests/service.rs").contains("orders.open()"));
+    for code in ["len(uses)", "uses", "repr(uses)", "uses.keys()"] {
+        let text = repl.answer(session, code);
+        assert!(
+            text.contains("was answered before tests/service.rs was changed: ask again"),
+            "{code}: {text}"
+        );
+    }
     repl.end();
 }
 
@@ -5884,6 +5928,56 @@ fn code_in_the_repl_that_does_not_end_is_stopped_and_keeps_its_variables() {
         "{text}"
     );
     assert_eq!(repl.answer(session, "a + b"), "3");
+    // Also when it goes on after that.
+    let stubborn = "for _ in range(2):\n    try:\n        while True:\n            pass\n    except:\n        b += 1\n\
+                    while True:\n    pass";
+    let (text, _) = repl.call(json!({"code": stubborn, "session": session, "timeout": "1s"}));
+    assert!(text.contains("error timeout"), "{text}");
+    assert_eq!(repl.answer(session, "b"), "4");
+
+    // Nothing that runs on takes the answers of the next call.
+    let threads = "import threading, time\nlate = []\ndef ask():\n    go.wait()\n    try:\n        s.outline('src/service.rs')\n\
+                   \u{20}   except SciaError as error:\n        late.append(str(error))\n\
+                   go = threading.Event()\nthread = threading.Thread(target=ask)\nthread.start()\n\
+                   threading.Timer(0.3, go.set).start()";
+    repl.answer(session, threads);
+    std::thread::sleep(Duration::from_secs(1));
+    let text = repl.answer(session, "thread.join()\nlate");
+    assert!(
+        text.contains("the call that started this thread has ended"),
+        "{text}"
+    );
+    let forked = "import os\nchild = os.fork()\nif child == 0:\n    s.outline('src/service.rs')\n\
+                  os.waitpid(child, 0)[1] != 0, len(s.outline('src/service.rs')) > 0";
+    // Python itself may warn above that.
+    let text = repl.answer(session, forked);
+    assert!(text.ends_with("(True, True)"), "{text}");
+
+    // What the code does to its output, or cannot be sent, does not end the session.
+    for (code, expected, fails) in [
+        (
+            "import sys\nsys.stdout.close()",
+            "nothing was printed",
+            false,
+        ),
+        ("print('\\ud800')\n'x\\ud800'", "x?", false),
+        ("raise ValueError('\\ud800')", "ValueError: ?", true),
+        ("s.refs('\\ud800')", "SciaError", true),
+        ("s.refs('create', limit=float('nan'))", "ValueError", true),
+        (
+            "s.refs(s.outline('src/service.rs')[0])",
+            "pass one of its fields",
+            true,
+        ),
+    ] {
+        let (text, failed) = repl.call(json!({"code": code, "session": session}));
+        assert!(failed == fails && text.contains(expected), "{code}: {text}");
+    }
+    let (text, _) = repl.call(json!({
+        "code": "print('a' * 5000)\nraise ValueError('b' * 900)", "session": session, "max_output_bytes": 1000,
+    }));
+    assert!(text.contains("bbb") && text.len() < 1500, "{text}");
+    assert_eq!(repl.answer(session, "a"), "1");
 
     let (text, failed) = repl.call(json!({"code": "import os\nos._exit(3)", "session": session}));
     assert!(

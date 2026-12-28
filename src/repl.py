@@ -28,6 +28,8 @@ FOREIGN = re.compile(r"(\d+) lines hold .* (\d+) of them, the last, in files tha
 LISTS = ("items", "symbols", "files", "refs")
 # What agents call a field of another name, when the answer has none of the first.
 OTHERS = {"line": ("startLine",), "symbol": ("path",), "uses": ("items",)}
+# The parts of an `inspect`, and what has the whole of each.
+PARTS = {"source": "read", "refs": "refs", "diagnostics": "diagnostics"}
 # Of no use to a reader of one line.
 UNSHOWN = {"locator", "endLine", "endColumn", "startLine", "line", "column", "file", "path", "kind", "text", "symbol"}
 UNSHOWN |= {"precision", "match", "schemaVersion"}
@@ -46,26 +48,26 @@ class OutOfTime(BaseException):
 
 
 class Source:
-    """Which call an answer came from."""
+    """What an answer came from."""
 
-    def __init__(self, call, label, workspace):
-        self.call, self.label, self.workspace = call, label, workspace
+    def __init__(self, label, workspace):
+        self.label, self.workspace = label, workspace
         self.at = time.time()
         self.files = set()
-        self.checked = call
+        self.checked = state.moment()
 
     def check(self):
-        """Tells, once in each later call, when a file that the answer names has changed since."""
-        if self.checked == state.call:
+        """Tells, once in each later call and after each `apply`, when a file that the answer names has changed since."""
+        if self.checked == state.moment():
             return
-        self.checked = state.call
+        self.checked = state.moment()
         for file in sorted(self.files):
             try:
                 changed = os.stat(os.path.join(self.workspace, file)).st_mtime > self.at
             except OSError:
                 changed = True
             if changed:
-                note(f"{self.label} is from an earlier call, and {file} has changed since: ask again")
+                note(f"{self.label} was answered before {file} was changed: ask again")
                 return
 
 
@@ -106,6 +108,7 @@ class Node:
         return self[key] if key in self._fields else default
 
     def keys(self):
+        self._source.check()
         return self._fields.keys()
 
     def __contains__(self, key):
@@ -124,16 +127,18 @@ class Node:
         return len(self) > 0 if any(name in self._fields for name in LISTS) else True
 
     def __eq__(self, other):
+        self._source.check()
         return self._fields == other._fields if isinstance(other, Node) else NotImplemented
 
     def __hash__(self):
         return hash(json.dumps(self._fields, sort_keys=True))
 
     def __repr__(self):
+        self._source.check()
         return in_line(self._fields)
 
     def __str__(self):
-        seen(self._fields)
+        self._source.check()
         return in_full(self._fields)
 
 
@@ -220,14 +225,6 @@ def in_full(fields, indent=""):
     return "\n".join(lines)
 
 
-def seen(value):
-    """An edit may be applied when its whole diff has been printed."""
-    if isinstance(value, Node):
-        value = value._fields
-    if isinstance(value, dict) and "previewId" in value and "diff" in value:
-        state.printed.add(value["previewId"])
-
-
 def shown(value):
     """The value of the last line."""
     if isinstance(value, (str, Node)):
@@ -242,32 +239,102 @@ def note(text):
         state.notes.append(text)
 
 
-def warn(label, result, meta, inner=False):
-    """What the list lacks, which no filter of the code may hide."""
-    page = result.get("page") or (result.get("refs") or {}).get("page") or {}
+def range_of(page):
+    return f"{page['offset']} to {page['next'].split('/')[0]} of {page.get('total') or 'more'}"
+
+
+def lacks(result, meta):
+    """What is missing in an answer, or in that about one of several symbols."""
+    found = []
+    page = result.get("page") or {}
     if page.get("next"):
-        shown_now = f"{page['offset']} to {page['next'].split('/')[0]} of {page.get('total') or 'more'}"
-        note(f"{label} NOT COMPLETE: only {shown_now}; pass `all=True`, or `offset={page['next']!r}`")
-    elif meta.get("truncated"):
-        note(f"{label} NOT COMPLETE: cut by {meta.get('truncationReason')}")
+        found.append(f"NOT COMPLETE: only {range_of(page)}; pass `all=True`, or `offset={page['next']!r}`")
+    for name, command in PARTS.items():
+        part = result.get(name)
+        if not isinstance(part, dict) or "status" not in part:
+            continue
+        page = part.get("page") or {}
+        if page.get("next"):
+            found.append(f"NOT COMPLETE: of `.{name}` only {range_of(page)}; `s.{command}` of the same symbol has all")
+        elif part["status"] != "ok":
+            found.append(f"NOT COMPLETE: its `.{name}` is {part['status']}: {part.get('reason')}")
+    if meta.get("truncated") and not found:
+        found.append(f"NOT COMPLETE: cut by {meta.get('truncationReason')}")
+    # Of `changes`.
+    skipped = result.get("skipped")
+    if isinstance(skipped, dict):
+        names = ", ".join(skipped["definitions"])
+        found.append(f"NOT COMPLETE: {skipped['total']} more changed definitions were not looked into, as {names}")
+    if result.get("filesLeftOut"):
+        found.append(f"NOT COMPLETE: {result['filesLeftOut']} more changed files were not looked into")
+    if isinstance(result.get("left"), int) and result["left"] > len(result.get("items", ())):
+        found.append(f"NOT COMPLETE: only {len(result['items'])} of {result['left']} lines are here")
+    if isinstance(result.get("outside"), int) and result["outside"]:
+        found.append(f"{result['outside']} changed files are not below this workspace, and not looked into")
+    if not found and meta.get("completeness") == "partial":
+        found.append("NOT COMPLETE: scia could not look everywhere")
+    if result.get("freshness", "fresh") != "fresh":
+        found.append(f"the diagnostics are {result['freshness']}: they may be of an earlier text")
+    for of in (result, result.get("refs")):
+        searched = of.get("searched") if isinstance(of, dict) else None
+        outside = searched.get("outside") if isinstance(searched, dict) else None
+        if outside:
+            where = f"{outside['total']} files of projects that do not know the definition"
+            found.append(f"{where} hold `{searched['name']}`, as {', '.join(outside['files'])}: search their text")
+    return found
+
+
+def warn(label, result, meta):
+    """What the list lacks, which no filter of the code may hide."""
+    several = is_of_several(result)
+    # Whether scia looked everywhere is told of each symbol.
+    for text in lacks(result, {**meta, "completeness": None} if several else meta):
+        note(f"{label} {text}")
     for warning in meta.get("warnings", []):
         first, _, rest = warning["message"].partition("\n")
-        where = "`.unresolved`"
-        if inner:
-            where = "`.meta.warnings`"
-        elif warning["code"] != "unresolved_uses":
-            where = "`.warnings`"
-        elif FOREIGN.match(first):
-            where = "`.unresolved`, and those that git leaves out in `.foreign`"
+        where = "`.warnings`"
+        if warning["code"] == "unresolved_uses":
+            where = "`.unresolved`"
+            if FOREIGN.match(first):
+                where += ", and those that git leaves out in `.foreign`"
         more = f"; the lines are in its {where}" if rest else ""
+        # Of many only the first are there.
+        last = rest.rpartition("\n")[2]
+        if last.startswith("and "):
+            more += f", {last}"
         note(f"{label} {warning['code']}: {first.rstrip(':;')[:NOTE]}{more}")
-    for one in result.get("symbols") or []:
-        name = one.get("symbol", "")
+    for one in result["symbols"] if several else []:
         if "error" in one:
             error = one["error"]
-            note(f"{label} {name} FAILED: {error.get('code')}: {error.get('message', '')[:NOTE]}")
-        inner = one.get("refs") if isinstance(one.get("refs"), dict) else {}
-        warn(f"{label} {name}", {"page": inner.get("page")}, one.get("meta") or {}, True)
+            note(f"{label} {one['symbol']} FAILED: {error.get('code')}: {error.get('message', '')[:NOTE]}")
+        else:
+            warn(f"{label} {one['symbol']}", one, one.get("meta") or {})
+
+
+def is_of_several(result):
+    symbols = result.get("symbols")
+    return bool(symbols) and all("status" in one for one in symbols)
+
+
+def with_places(result, meta):
+    """With what the server does not know as lists."""
+    warnings = meta.get("warnings", [])
+    texts = [warning["message"] for warning in warnings if warning["code"] == "unresolved_uses"]
+    lists = dict(zip(("unresolved", "foreign"), unresolved("\n".join(texts))))
+    result = {**result, "warnings": [warning["message"] for warning in warnings], **lists}
+    if not is_of_several(result):
+        return result
+    # Those of a name that several of them have are told once, for all. Each gets its own, and the whole has every one.
+    result["symbols"] = symbols = list(result["symbols"])
+    for at, one in enumerate(symbols):
+        if "error" in one:
+            continue
+        one = symbols[at] = with_places(one, one.get("meta") or {})
+        name = re.compile(rf"\b{re.escape(one['symbol'].rsplit('/', 1)[-1])}\b")
+        for key, shared in lists.items():
+            result[key] = result[key] + [place for place in one[key] if place not in result[key]]
+            one[key] = one[key] + [place for place in shared if name.search(place["text"])]
+    return result
 
 
 def files_in(value, found):
@@ -301,26 +368,58 @@ class Tool:
                 raise TypeError(f"s.{name} got {key} twice")
             # There is only one way to group them.
             arguments[key] = "symbol" if key == "group_by" and value is True else value
-        for key, value in arguments.items():
-            if isinstance(value, (list, tuple, set)):
-                arguments[key] = "|".join(map(str, value))
-        if name == "apply":
-            may_apply(arguments.get("id"))
+        arguments = {key: plain(name, key, value) for key, value in arguments.items()}
+        if name == "apply" and "id" in arguments:
+            arguments["id"] = shown_before(str(arguments["id"]))
         return ask(name, self.about["command"], arguments)
 
     def __repr__(self):
         return about_tool(self.about)
 
 
-def may_apply(preview):
+def plain(name, key, value):
+    """What stands in a command line for this value."""
+    if isinstance(value, (list, tuple, set)):
+        return "|".join(str(plain(name, key, one)) for one in value)
+    if not isinstance(value, Node):
+        return value
+    if key == "id" and "previewId" in value:
+        return value["previewId"]
+    raise TypeError(f"s.{name} takes a text as {key}, not the whole answer: pass one of its fields, as `.path`")
+
+
+def own_id(preview):
     # A rename that lists other mentions has a mark behind the ID.
-    if preview in state.made and preview not in state.approved:
-        raise SciaError("preview_not_shown", f"print the preview {preview} whole, and apply it in a later call")
+    return preview.removesuffix("-unchecked")
+
+
+def shown_before(given):
+    """The ID as the preview had it, when the agent has seen what it changes."""
+    preview = state.previews.get(own_id(given))
+    if preview is None:
+        why = f"this session has not shown {given}: print `s.preview_show({given!r})` whole, and apply it in a later call"
+        raise SciaError("preview_not_shown", why)
+    if not preview.approved:
+        raise SciaError("preview_not_shown", f"print the preview {given} whole, and apply it in a later call")
+    return preview.id
+
+
+class Preview:
+    def __init__(self, given):
+        self.id = given
+        # Each form that shows all of it.
+        self.texts = []
+        self.approved = self.told = False
 
 
 def ask(name, command, arguments):
     label = f"s.{name}({', '.join(repr(value) for value in arguments.values())[:120]})"
     with state.lock:
+        if state.closed:
+            raise SciaError("not_run", state.closed)
+        # Code that goes on after `OutOfTime` too must not go on asking.
+        if time.monotonic() >= state.deadline:
+            raise OutOfTime
         # An answer that nobody waits for would be taken for that of the next question.
         signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
         faulthandler.cancel_dump_traceback_later()
@@ -328,6 +427,9 @@ def ask(name, command, arguments):
             left = max(1, int(state.deadline - time.monotonic()))
             send({"ask": name, "arguments": arguments, "seconds": left})
             answer = receive()
+            if name == "apply":
+                # Here, because the time may be over now, and the code does not get to see it.
+                state.applied.append(f"{label} {outcome(answer)}")
         finally:
             guard()
             signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
@@ -337,21 +439,28 @@ def ask(name, command, arguments):
     if not envelope["ok"]:
         error = envelope["error"]
         data = error.get("data")
-        told = error["message"]
-        if data:
-            told += "\n" + in_full(data)[:4000]
+        told = error["message"] + ("\n" + in_full(data) if data else "")
         raise SciaError(error["code"], told, data)
-    result, meta = envelope["result"], envelope["meta"]
-    if "previewId" in result and name != "preview_show":
-        state.made.add(result["previewId"])
+    # The server may have nothing to say.
+    result, meta = envelope["result"] or {}, envelope["meta"]
     warn(label, result, meta)
-    source = Source(state.call, label, envelope.get("workspace") or os.getcwd())
+    source = Source(label, envelope.get("workspace") or os.getcwd())
     files_in(result, source.files)
-    warnings = [warning["message"] for warning in meta.get("warnings", [])]
-    texts = [warning["message"] for warning in meta.get("warnings", []) if warning["code"] == "unresolved_uses"]
-    own, foreign = unresolved("\n".join(texts))
-    result = {**result, "warnings": warnings, "unresolved": own, "foreign": foreign}
+    result = with_places(result, meta)
+    if "previewId" in result and "receiptId" not in result:
+        preview = state.previews.setdefault(own_id(result["previewId"]), Preview(result["previewId"]))
+        if "diff" in result and not result.get("diffTruncated"):
+            preview.texts.append(in_full(result))
     return Node(result, state.schemas.get(command, {}), source)
+
+
+def outcome(answer):
+    if "refusal" in answer:
+        return "was not run"
+    envelope = answer["answer"]
+    if envelope["ok"]:
+        return f"was carried out, and files are written: receipt {envelope['result']['receiptId']}"
+    return f"failed: {envelope['error']['code']}"
 
 
 def unresolved(text):
@@ -423,13 +532,23 @@ class State:
         self.tools = {about["name"]: Tool(about) for about in hello["tools"]}
         self.call = 0
         self.deadline = 0.0
+        # Whether the code runs, and may be stopped.
+        self.running = False
+        # Why nothing can be asked now.
+        self.closed = "nothing has been called yet"
         self.notes = []
-        # The previews that this session has made, those it has printed in this call, and those it printed before.
-        self.made, self.printed, self.approved = set(), set(), set()
+        # What came of each `apply` of this call.
+        self.applied = []
+        self.previews = {}
+
+    def moment(self):
+        return self.call, len(self.applied)
 
 
 def send(message):
-    outgoing.write(json.dumps(message) + "\n")
+    # Before anything of it is sent. What JSON does not have, as `nan`, is an error of the code.
+    line = json.dumps(message, ensure_ascii=False, allow_nan=False)
+    outgoing.write(line + "\n")
     outgoing.flush()
 
 
@@ -442,12 +561,22 @@ def receive():
 
 
 def guard():
-    left = max(0.0, state.deadline - time.monotonic())
-    faulthandler.dump_traceback_later(left + GRACE, exit=True)
+    """Ends the process when the code cannot be stopped, however often it asks."""
+    faulthandler.dump_traceback_later(max(0.1, state.deadline + GRACE - time.monotonic()), exit=True)
 
 
 def out_of_time(_signal, _frame):
-    raise OutOfTime
+    if state.running:
+        raise OutOfTime
+
+
+def in_child():
+    """A copy of this process has the pipes too, and would take the answers of the first."""
+    state.lock = threading.Lock()
+    state.closed = "a copy of the process cannot ask scia: use threads"
+    # Timers are not copied.
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.setitimer(signal.ITIMER_REAL, max(0.1, state.deadline - time.monotonic()))
 
 
 def execute(code):
@@ -465,7 +594,8 @@ def execute(code):
 
 def failure(error, seconds):
     if isinstance(error, OutOfTime):
-        return f"error timeout: stopped after {seconds} s; what was set before is kept. Ask for less, or pass `timeout`"
+        text = f"error timeout: stopped after {seconds} s; what was set before is kept. Ask for less, or pass `timeout`"
+        return "\n".join([text, *state.applied])
     # Without the frames of this file.
     frames = [frame for frame in traceback.extract_tb(error.__traceback__) if frame.filename != "<string>"]
     text = "".join(traceback.format_list(frames) + traceback.format_exception_only(type(error), error)).rstrip()
@@ -473,74 +603,109 @@ def failure(error, seconds):
         text += "\nThe answer is the value of the last line: leave out `return`"
     if isinstance(error, NameError) and state.call == 1:
         text += "\nThis `session` is new, or has ended since: it has no variables of earlier calls"
-    return "error in your code; what was set before is kept\n" + text
+    return "\n".join(["error in your code; what was set before is kept", text, *state.applied])
+
+
+def cut(text, limit):
+    return text.encode("utf-8", "replace")[:limit].decode("utf-8", "ignore")
+
+
+def size_of(text):
+    return len(text.encode("utf-8", "replace"))
+
+
+def fresh_output():
+    """The code may have closed or replaced that of the call before."""
+    os.dup2(printed_to, 1)
+    os.dup2(printed_to, 2)
+    sys.stdout = os.fdopen(1, "w", buffering=1, encoding="utf-8", errors="backslashreplace", closefd=False)
+    sys.stderr = sys.stdout
+    return sys.stdout
 
 
 def answer(request):
+    stream = fresh_output()
+    seconds, limit = request["seconds"], request["bytes"]
     state.call += 1
-    state.notes, state.printed = [], set()
-    seconds = request["seconds"]
+    state.notes, state.applied = [], []
     state.deadline = time.monotonic() + seconds
+    state.closed = ""
     failed, value = "", ""
     guard()
-    signal.setitimer(signal.ITIMER_REAL, seconds)
     try:
+        state.running = True
+        # Again each second, for code that goes on after any exception.
+        signal.setitimer(signal.ITIMER_REAL, seconds, 1)
         result = execute(request["code"])
         if result is not None:
             value = shown(result)
+        state.running = False
     except BaseException as error:
+        state.running = False
         failed = failure(error, seconds)
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        faulthandler.cancel_dump_traceback_later()
-    sys.stdout.flush()
-    size = os.fstat(1).st_size
-    printed = os.pread(1, request["bytes"] + 1, 0).decode("utf-8", "replace")
-    os.ftruncate(1, 0)
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    if not stream.closed:
+        stream.flush()
+    if os.getpid() != process:
+        os._exit(1 if failed else 0)
+    # A thread that runs on asks no more, and what it has asked is answered first.
+    with state.lock:
+        state.closed = "the call that started this thread has ended"
+    faulthandler.cancel_dump_traceback_later()
+    size = os.fstat(printed_to).st_size
+    printed = os.pread(printed_to, limit + 1, 0).decode("utf-8", "replace")
+    os.ftruncate(printed_to, 0)
+    # The end tells what is wrong, so it goes first.
+    error = cut(failed, limit)
+    left = limit - size_of(error)
     text = "\n".join(part for part in (printed.rstrip("\n"), value) if part)
+    # Of what was printed only the beginning is in `text`.
+    whole = max(size, size_of(text))
+    text = cut(text, left)
     notes = state.notes[:NOTES]
     if len(state.notes) > NOTES:
         notes.append(f"and {len(state.notes) - NOTES} more such lines; ask about fewer symbols in a call")
-    limit = request["bytes"]
-    # A lone half of a character that the code has made cannot be sent.
-    encoded = text.encode("utf-8", "replace")
-    text = encoded[:limit].decode("utf-8", "ignore")
-    if max(size, len(encoded)) > limit:
-        whole = max(size, len(encoded))
-        notes.insert(0, f"NOT COMPLETE: the output has {whole} bytes, and these are the first {limit}: print less")
-    else:
-        state.approved |= state.printed
-    unseen = [preview for preview in sorted(state.made - state.approved) if preview not in told]
-    for preview in unseen:
-        told.add(preview)
-        notes.append(f"preview {preview} was made and not shown whole: print it before you apply it")
+    if whole > left:
+        notes.insert(0, f"NOT COMPLETE: the output has {whole} bytes, and these are the first {left}: print less")
+    if error != failed:
+        notes.insert(0, f"NOT COMPLETE: the error has {size_of(failed)} bytes, and these are the first {limit}")
+    for preview in state.previews.values():
+        preview.approved = preview.approved or any(form in text for form in preview.texts)
+        if not preview.approved and not preview.told:
+            preview.told = True
+            what = "it" if preview.texts else f"`s.preview_show({preview.id!r})`"
+            notes.append(f"preview {preview.id} was made and not shown whole: print {what} before you apply it")
     lines = [f"! {line}" for line in notes]
-    text = "\n".join([*lines, *filter(None, (text, failed))])
+    text = "\n".join([*lines, *filter(None, (text, error))])
     return {"text": text or "nothing was printed, and the last line has no value", "failed": bool(failed)}
 
 
 # The code gets a file for its output and no input, so that nothing of it, or of a program it runs, stands between the
 # messages.
 incoming = os.fdopen(os.dup(0), "r", encoding="utf-8")
-outgoing = os.fdopen(os.dup(1), "w", encoding="utf-8")
+# A lone half of a character that the code has made cannot be sent.
+outgoing = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="replace")
 nothing = os.open(os.devnull, os.O_RDONLY)
 os.dup2(nothing, 0)
 with tempfile.TemporaryFile() as output:
     # So that a program that runs on writes behind what is there, also after the file was emptied.
     fcntl.fcntl(output, fcntl.F_SETFL, fcntl.fcntl(output, fcntl.F_GETFL) | os.O_APPEND)
-    os.dup2(output.fileno(), 1)
-    os.dup2(output.fileno(), 2)
-sys.stdout = os.fdopen(1, "w", buffering=1, encoding="utf-8", errors="backslashreplace", closefd=False)
-sys.stderr = sys.stdout
+    printed_to = os.dup(output.fileno())
+fresh_output()
+process = os.getpid()
 
 state = State(receive())
 s = Scia()
-told = set()
 # The code is `__main__`, as in any script; this file stays reachable from here only.
 own, module = sys.modules["__main__"], types.ModuleType("__main__")
 sys.modules["__main__"] = module
 space = module.__dict__
 space.update(s=s, SciaError=SciaError, __builtins__=__builtins__)
 signal.signal(signal.SIGALRM, out_of_time)
-for line in incoming:
-    send(answer(json.loads(line)))
+os.register_at_fork(after_in_child=in_child)
+try:
+    for line in incoming:
+        send(answer(json.loads(line)))
+finally:
+    # Without waiting for threads of the code.
+    os._exit(0)

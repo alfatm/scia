@@ -211,7 +211,8 @@ impl Repl {
         };
         ran.map_err(|error| {
             let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-            sessions.retain(|session| session.id != id);
+            // Another call may have started one of that name since.
+            sessions.retain(|known| !Arc::ptr_eq(&known.python, &session.python));
             format!(
                 "session_ended: Python has stopped ({error}), and the variables are gone. If the code called `apply`, \
                  files may have been written: do not repeat it, ask `s.recovery_status()`"
@@ -321,7 +322,10 @@ fn whole(tool: &Tool, mut given: Map<String, Value>, seconds: &Value) -> Map<Str
         given.insert("all".to_owned(), json!(true));
     }
     // Which function a use stands in is what most code goes on with.
-    if tool.command == "refs" && !given.contains_key("count") && !given.contains_key("group_by") {
+    if tool.command == "refs"
+        && given.get("count") != Some(&json!(true))
+        && !given.contains_key("group_by")
+    {
         given.insert("group_by".to_owned(), json!("symbol"));
     }
     if has("max_output_bytes") && !given.contains_key("max_output_bytes") {

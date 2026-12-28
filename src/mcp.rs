@@ -566,7 +566,10 @@ fn called(
             let text = String::from_utf8_lossy(&text).into_owned();
             (text, !output.status.success())
         }
-        Ok(_) => (interrupted(tool.effect).to_owned(), true),
+        Ok(_) => {
+            let (code, message) = interrupted(tool.effect);
+            (format!("error {code}: {message}"), true)
+        }
         Err(message) => (format!("error {message}"), true),
     };
     json!({"content": [{"type": "text", "text": text}], "isError": failed})
@@ -578,23 +581,26 @@ fn data(
     given: &Map<String, Value>,
     run: impl Fn(&Line) -> Result<Option<Output>, String>,
 ) -> Result<Value, String> {
-    let output = tool
-        .line(given, Format::Json)
-        .and_then(|line| run(&line))?
-        .filter(|output| output.status.code().is_some())
-        .ok_or_else(|| interrupted(tool.effect).to_owned())?;
+    let output = tool.line(given, Format::Json).and_then(|line| run(&line))?;
+    let Some(output) = output.filter(|output| output.status.code().is_some()) else {
+        let (code, message) = interrupted(tool.effect);
+        return Ok(json!({"ok": false, "error": {"code": code, "message": message}}));
+    };
     let answer = serde_json::from_slice(&output.stdout);
     answer.map_err(|_| String::from_utf8_lossy(&output.stderr).trim().to_owned())
 }
 
 /// Of a command that has started and was stopped from outside.
-fn interrupted(effect: Effect) -> &'static str {
+fn interrupted(effect: Effect) -> (&'static str, &'static str) {
     match effect {
-        Effect::Writes => {
-            "error apply_outcome_unknown: scia was stopped, and files may have been written: do not repeat it, call \
-             recovery_status"
-        }
-        Effect::Reads | Effect::Previews => "error: scia was stopped before it answered; try again",
+        Effect::Writes => (
+            "apply_outcome_unknown",
+            "scia was stopped, and files may have been written: do not repeat it, call recovery_status",
+        ),
+        Effect::Reads | Effect::Previews => (
+            "interrupted",
+            "scia was stopped before it answered; try again",
+        ),
     }
 }
 
