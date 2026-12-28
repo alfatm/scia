@@ -7,11 +7,11 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::backend::Session;
-use crate::definitions::{self, split};
+use crate::definitions::{self, Definition, split};
 use crate::mentions::is_word;
 use crate::modules::Module;
 use crate::navigation::MAX_LINE_CHARACTERS;
-use crate::projects::MAX_READ;
+use crate::projects::{MAX_READ, rust_files_with};
 use crate::symbols::{Selector, SymbolKind, impl_target};
 
 /// The files that may define what the selector names; `None` when they are too many to read, or not all can be searched.
@@ -35,6 +35,47 @@ pub fn files_defining(session: &Session, selector: &Selector) -> Option<Vec<Stri
         }
     }
     (defining.len() <= MAX_READ).then_some(defining)
+}
+
+/// What the Rust files define with `part` in its name, in any case: what rust-analyzer lists too, so no fields, impl
+/// blocks and `pub use`. Some may be missing: what a macro writes, what stands within a function or in a file that git
+/// ignores.
+pub fn defined_with(session: &Session, part: &str) -> Vec<InFile> {
+    // Not `reading`, which walks through all directories and takes several times as long in a large project.
+    let files = rust_files_with(session.root(), part, session.time_left());
+    let part = part.to_ascii_lowercase();
+    let mut found = Vec::new();
+    for file in files.unwrap_or_default() {
+        if !session.has_time() {
+            break;
+        }
+        // The server reads none that is not UTF-8.
+        let Ok(text) = std::fs::read_to_string(session.root().join(&file)) else {
+            continue;
+        };
+        // The mark at the start of a file belongs to no word. Blanks keep every byte in its place.
+        let marked = text.strip_prefix('\u{feff}');
+        let unmarked = marked.map(|rest| format!("   {rest}"));
+        let mut definitions = definitions::of(&file, unmarked.as_ref().unwrap_or(&text));
+        definitions.retain(|one| {
+            let imported = one.path.iter().any(|name| name == "use");
+            let named = one.name().to_ascii_lowercase().contains(&part);
+            named && !imported && one.kind != SymbolKind::Field
+        });
+        found.push(InFile {
+            file,
+            text,
+            definitions,
+        });
+    }
+    found
+}
+
+/// What `defined_with` found in one file.
+pub struct InFile {
+    pub file: String,
+    pub text: String,
+    pub definitions: Vec<Definition>,
 }
 
 /// What is asked about, as far as it tells how it may be used.
