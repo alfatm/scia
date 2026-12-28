@@ -16,17 +16,13 @@ pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     Ok(plain.unwrap_or(canonical))
 }
 
-/// `None` for a path that needs the prefix or has none.
+/// `None` for a path that needs the prefix, one of a network share, where the backend keeps it, or one that has none.
 fn without_prefix(path: &str) -> Option<PathBuf> {
     /// What a program that does not ask for more can open.
     const LONGEST: usize = 259;
-    let rest = path.strip_prefix(r"\\?\")?;
-    let plain = match rest.strip_prefix(r"UNC\") {
-        Some(share) => format!(r"\\{share}"),
-        None if rest.get(1..).is_some_and(|rest| rest.starts_with(r":\")) => rest.to_owned(),
-        None => return None,
-    };
-    (plain.encode_utf16().count() <= LONGEST).then(|| plain.into())
+    let plain = path.strip_prefix(r"\\?\")?;
+    let of_drive = plain.get(1..)?.starts_with(r":\");
+    (of_drive && plain.encode_utf16().count() <= LONGEST).then(|| plain.into())
 }
 
 /// The path as answers name it, with `/` between its parts.
@@ -55,6 +51,14 @@ fn of_drive(path: &str) -> String {
             format!("{}{}", drive.to_ascii_uppercase(), &bare[1..])
         }
         _ => path.to_owned(),
+    }
+}
+
+/// The text without the drive that it begins with, whose colon is no end of a name.
+pub fn without_drive(text: &str) -> &str {
+    match text.as_bytes() {
+        [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic() => &text[2..],
+        _ => text,
     }
 }
 
@@ -91,7 +95,7 @@ mod tests {
     fn a_path_of_windows_loses_only_a_prefix_that_it_can_do_without() {
         let plain = |path: &str| without_prefix(path).map(|path| path.to_str().unwrap().to_owned());
         assert_eq!(plain(r"\\?\C:\a\я").as_deref(), Some(r"C:\a\я"));
-        assert_eq!(plain(r"\\?\UNC\server\a").as_deref(), Some(r"\\server\a"));
+        assert_eq!(plain(r"\\?\UNC\server\a"), None);
         assert_eq!(plain(r"\\?\Volume{1}\a"), None);
         assert_eq!(plain(&format!(r"\\?\C:\{}", "a".repeat(257))), None);
         assert_eq!(plain("/a"), None);
@@ -105,5 +109,7 @@ mod tests {
         for path in ["/a/b", "//server/a", "я:/a", ""] {
             assert_eq!(of_drive(path), path);
         }
+        assert_eq!(without_drive(r"C:\a.rs:1:я"), r"\a.rs:1:я");
+        assert_eq!(without_drive("a.rs:/b"), "a.rs:/b");
     }
 }

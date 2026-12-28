@@ -14,7 +14,7 @@ use crate::doctor::{Problem, SVELTE_PLUGIN, Server, configuration, installed, re
 use crate::mcp::{Registration, register};
 use crate::output::{Exit, Failure, Meta};
 use crate::paths;
-use crate::repl;
+use crate::repl::{self, PYTHON};
 use crate::skill::install_hint;
 
 /// A language server that is found by the name of its program.
@@ -90,8 +90,13 @@ pub const NOWHERE: &str = "/";
 
 pub fn run(options: &GlobalOptions, repl: bool) -> Result<(Value, Meta), Failure> {
     // Before anything is written: an agent would be told of a tool that cannot answer.
-    let no_repl = if repl { repl::refusal() } else { None };
-    if let Some(message) = no_repl {
+    if let Some(why) = repl::REFUSAL.filter(|_| repl) {
+        return Err(failure(why.to_owned()));
+    }
+    let without_python = repl && !ran(PYTHON, &["--version"]);
+    if without_python {
+        let message =
+            format!("--repl takes `{PYTHON}`, which is not there; install it, or leave --repl out");
         return Err(failure(message));
     }
     let backend = lspctl::Backend::open(Path::new(NOWHERE), None, Some(options.timeout))?;

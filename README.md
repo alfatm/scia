@@ -9,8 +9,8 @@ language server, as an editor does. And it says where that one has no answer, be
 - **The gaps are told.** Language servers leave out switched-off `cfg`s, some macros, doctests and values without a type. scia looks
   at the other places where the name stands and shows the lines that may be uses. A rename that leaves such lines is written only
   after the agent says that it has looked at them. [What it cannot tell](https://github.com/alfatm/scia/blob/main/docs/backend-contract.md) is written down too.
-- **Safe edits.** Every change is a preview first. What is written is exactly that preview, and nothing if a file has changed since. An
-  interrupted write is known afterwards, and is undone unless it stopped in the middle of a file.
+- **Safe edits.** Every change is a preview first. What is written is exactly that preview, and nothing if a file has changed since. After an
+  interrupted write nothing more is written until you settle it; one command undoes it, unless it stopped in the middle of a file.
 - **Nothing to look after.** One binary: no index to build or refresh, no database, no model, no account. `scia setup` does the rest.
 
 | The same agent and tasks, up to 587,000 lines | Without scia | With scia |
@@ -55,7 +55,7 @@ tasks. Claude Code in a workspace of 587,000 lines, against the same agent with 
 | find who calls one of many methods of the same name | 40 to 60% fewer |
 | rename a method with a common name | 25 to 60% fewer |
 | tell which of eight methods are unused | about 40% fewer |
-| list all 147 uses of a method | 93% fewer; five of five lists were right, and four of five without scia |
+| list all 147 uses of a method | 93% fewer; all five lists were right, against three of five without scia; a fourth was right too, but a copy of the sources was left behind |
 | add a parameter to a function, change a text | no gain: the compiler and text search do that as well |
 
 These are medians of three to five runs. scia was improved on the list and the rename of a common name, so expect less than

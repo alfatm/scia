@@ -670,6 +670,7 @@ fn found_in_code(names: Vec<Name>, search: &Search, output: &str) -> Vec<Name> {
     // Whether the lines below the name of a file are of code.
     let mut below = false;
     for line in output.lines() {
+        let line = paths::without_drive(line);
         let (file, rest) = line.split_once(':').unwrap_or((line, ""));
         if rest.is_empty() && file.contains('.') && !file.contains(' ') {
             below = is_code(file);

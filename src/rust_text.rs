@@ -363,15 +363,24 @@ pub fn sources(
         for entry in entries {
             let entry = entry.map_err(|error| Unread::new(&directory, &error))?;
             let path = entry.path();
+            let kind = entry
+                .file_type()
+                .map_err(|error| Unread::new(&path, &error))?;
             let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
             let rust = path.extension().is_some_and(|extension| extension == "rs");
-            let canonical = match paths::canonical(&path) {
-                Ok(canonical) => canonical,
-                // A link to nothing.
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                Err(error) => return Err(Unread::new(&path, &error)),
+            // What else a build writes and takes away is no matter here.
+            let skipped = if kind.is_dir() { hidden } else { !rust };
+            if skipped && !kind.is_symlink() {
+                continue;
+            }
+            let leads_to = led_to(&path, kind.is_symlink())?;
+            let Some(canonical) = leads_to else {
+                continue;
             };
-            let directory = canonical.is_dir();
+            let metadata = std::fs::metadata(&canonical);
+            let directory = metadata
+                .map_err(|error| Unread::new(&path, &error))?
+                .is_dir();
             let built = path.join("CACHEDIR.TAG").is_file();
             if directory && !hidden && !built {
                 let new = seen.insert(canonical);
@@ -384,6 +393,15 @@ pub fn sources(
         }
     }
     Ok(found)
+}
+
+/// `None` for a link to nothing. Any other entry was there a moment ago.
+fn led_to(path: &Path, link: bool) -> Result<Option<PathBuf>, Unread> {
+    match paths::canonical(path) {
+        Ok(canonical) => Ok(Some(canonical)),
+        Err(error) if link && error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Unread::new(path, &error)),
+    }
 }
 
 /// The text without its comments and what stands in strings: blanks are there instead, so that every byte keeps its place.
@@ -902,6 +920,10 @@ mod tests {
             found,
             [file("a.rs", "fn g() {}"), file("b.rs", "fn f() {}")]
         );
+        // One that vanishes between its listing and the look at it.
+        let vanished = root.join("vanished.rs");
+        assert!(matches!(led_to(&vanished, false), Err(Unread::Gone(_))));
+        assert_eq!(led_to(&vanished, true), Ok(None));
         // What stays unread may hold the name.
         asked.set(100);
         assert!(steady(|| read_below(&root.join("built"), |_| true, build)).is_err());

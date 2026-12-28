@@ -400,7 +400,6 @@ fn rust_analyzer() -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// Scia must not need the lspctl binary. The toolchain that runs the tests comes first, for rust-analyzer.
 /// The cargo that has built the tests, unless that was on another system.
 fn own_cargo() -> Option<&'static Path> {
     let cargo = Path::new(env!("CARGO"));
@@ -408,6 +407,7 @@ fn own_cargo() -> Option<&'static Path> {
     runs_here.then_some(cargo)
 }
 
+/// Scia must not need the lspctl binary. The toolchain that runs the tests comes first, for rust-analyzer.
 fn path_without_lspctl() -> OsString {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let toolchain = own_cargo().map(|cargo| cargo.parent().unwrap().to_owned());

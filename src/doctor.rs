@@ -15,7 +15,7 @@ use crate::backend::{
     session_is_done, text_of, workspace_root,
 };
 use crate::cli::GlobalOptions;
-use crate::output::{Completeness, Exit, Failure, Meta};
+use crate::output::{Completeness, Exit, Failure, Meta, command_that_stops};
 use crate::paths;
 use crate::projects::{PROJECT_FILES, Routes, named, svelte_projects};
 use crate::schema;
@@ -136,7 +136,7 @@ pub fn examine(
             Err(failure) => {
                 startable = false;
                 let name = chosen.map_or("", |server| server.name.as_str());
-                problems.push(start_problem(&failure, name, &root_text));
+                problems.push(start_problem(&failure, name));
             }
         }
     }
@@ -450,7 +450,16 @@ fn proxy(executable: &Path) -> Option<(&'static str, &'static str)> {
     let name = name
         .strip_suffix(std::env::consts::EXE_SUFFIX)
         .unwrap_or(name);
-    PROXIES.into_iter().find(|(proxy, _)| *proxy == name)
+    let named = PROXIES.into_iter().find(|(proxy, _)| *proxy == name);
+    // Where rustup could make no symlinks, as often on Windows, its proxies are itself under other names.
+    let rustup = format!("rustup{}", std::env::consts::EXE_SUFFIX);
+    let state = |file: &Path| {
+        let metadata = file.metadata().ok()?;
+        Some((metadata.len(), metadata.modified().ok()?))
+    };
+    let of_rustup = state(&executable.with_file_name(rustup));
+    let is_rustup = of_rustup.is_some() && of_rustup == state(executable);
+    named.or_else(|| is_rustup.then_some(PROXIES[0]))
 }
 
 fn refusal(server: &str, failure: &lspctl::Failure, files: &Files) -> Problem {
@@ -558,17 +567,14 @@ fn started(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
 }
 
 /// The backend tells an Owner of another build only when it is asked something.
-fn start_problem(failure: &Failure, server: &str, workspace: &str) -> Problem {
+fn start_problem(failure: &Failure, server: &str) -> Problem {
     let backend = failure.backend.as_ref();
     let code = backend.and_then(|backend| backend["code"].as_str());
     let code = code.unwrap_or(failure.code);
-    let session = format!(
-        "--workspace {} --server {}",
-        quoted(workspace),
-        quoted(server)
-    );
     let fix = match code {
-        "owner_build_incompatible" => format!("scia backend session stop {session}"),
+        "owner_build_incompatible" => {
+            command_that_stops(backend.map_or(&Value::Null, |backend| &backend["data"]))
+        }
         "request_timeout" | "queue_deadline_exceeded" => {
             "run it again with a larger --timeout".to_owned()
         }
@@ -711,13 +717,13 @@ mod tests {
 
     #[test]
     fn an_owner_of_another_build_is_to_be_stopped() {
-        let incompatible = failure("owner_build_incompatible", json!({}));
-        let problem = start_problem(&incompatible.into(), "rust", "/w");
-        assert_eq!(problem.code, "owner_build_incompatible");
-        assert_eq!(
-            problem.fix,
-            "scia backend session stop --workspace /w --server rust"
+        let incompatible = failure(
+            "owner_build_incompatible",
+            json!({"ownerGeneration": "gen_1"}),
         );
+        let problem = start_problem(&incompatible.into(), "rust");
+        assert_eq!(problem.code, "owner_build_incompatible");
+        assert_eq!(problem.fix, "scia backend session stop gen_1");
     }
 
     #[test]
@@ -725,6 +731,16 @@ mod tests {
         assert!(proxy(Path::new("/bin/rustup")).is_some());
         assert!(proxy(Path::new("/bin/mise")).is_some());
         assert!(proxy(Path::new("/rustup/bin/rust-analyzer")).is_none());
+        let programs = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+            programs.path().join(name)
+        };
+        std::fs::write(file("rustup"), "a proxy").unwrap();
+        std::fs::hard_link(file("rustup"), file("rust-analyzer")).unwrap();
+        assert_eq!(proxy(&file("rust-analyzer")), Some(PROXIES[0]));
+        std::fs::write(file("other"), "a server").unwrap();
+        assert_eq!(proxy(&file("other")), None);
     }
 
     #[test]

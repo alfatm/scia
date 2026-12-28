@@ -136,10 +136,8 @@ impl From<lspctl::Failure> for Failure {
         };
         let mut message = failure.message.clone();
         if failure.code == "owner_build_incompatible" {
-            let server = failure.data["server"].as_str().unwrap_or("NAME");
-            message.push_str(&format!(
-                " Run `scia backend session stop --workspace . --server {server}` and ask again."
-            ));
+            let stop = command_that_stops(&failure.data);
+            message.push_str(&format!(" Run `{stop}` and ask again."));
         }
         Self {
             code,
@@ -158,6 +156,12 @@ impl From<lspctl::Failure> for Failure {
             message,
         }
     }
+}
+
+/// For the server that the backend's failure is about, from whatever directory.
+pub fn command_that_stops(data: &Value) -> String {
+    let generation = data["ownerGeneration"].as_str().unwrap_or("OWNER");
+    format!("scia backend session stop {generation}")
 }
 
 /// Drops what only repeats the request or the record, then the ends of the lists, then everything.
@@ -2148,7 +2152,7 @@ mod tests {
             stage: "discover_owner".to_owned(),
             delivery: "not_sent".to_owned(),
             retry: "after_change".to_owned(),
-            data: json!({"server": "rust"}),
+            data: json!({"server": "rust", "ownerGeneration": "gen_1"}),
             exit_code: 4,
             partial_result: None,
             server_error: None,
@@ -2156,7 +2160,7 @@ mod tests {
         assert_eq!(refused.code, "backend_unavailable");
         assert_eq!(
             refused.message,
-            "Another build. Run `scia backend session stop --workspace . --server rust` and ask again."
+            "Another build. Run `scia backend session stop gen_1` and ask again."
         );
     }
 
