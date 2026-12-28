@@ -27,7 +27,7 @@ text, and an ordinary edit for a few characters.
   `max_output_bytes`. Commands that are no tool belong in a shell.
 - The lines at the top that begin with `!` tell what the list lacks: places where the server does not know what the name is,
   such as inactive `cfg`, macro bodies and doctests. Read each: it may be a use.
-- `checked:` under the count: the server was asked about every other place that looks like a use, or has read the files that
+- `checked:` above the count: the server was asked about every other place that looks like a use, or has read the files that
   hold the name too, and they are other symbols.
   To list or count uses take the list as it is, with what you found at the top: no text search, and no use added of your own.
   Where a call looks forgotten the server is right: on a reference Rust takes a trait's `&self` method before one of the

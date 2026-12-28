@@ -1525,13 +1525,13 @@ fn references(text: &mut String, result: &Value) {
     let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
     let page = &result["page"];
     let known = page["total"].as_u64().unwrap_or(items.len() as u64);
+    elsewhere(text, &result["elsewhere"]);
+    searched(text, &result["searched"]);
     line(text, &count_line(result, known));
     let left = page["left"].as_array().map_or(&[][..], Vec::as_slice);
     if !left.is_empty() {
         files_not_shown(text, left);
     }
-    elsewhere(text, &result["elsewhere"]);
-    searched(text, &result["searched"]);
     for item in items {
         line(text, &format!("  {}", location_line(item)));
     }
@@ -1586,14 +1586,15 @@ fn files_not_shown(text: &mut String, files: &[Value]) {
     );
 }
 
-/// What the other places are that hold the name. It stands before the list, whose end may be cut off.
+/// What the other places are that hold the name. It stands before the list, whose end may be cut off, and before the
+/// count: between the two it is read as said of the list.
 fn elsewhere(text: &mut String, elsewhere: &Value) {
     let total = elsewhere["total"].as_u64().unwrap_or_default();
     if total == 0 {
         return;
     }
     let checked = format!(
-        "checked: {total} other places in Rust files look like a use, and the server says that each is another symbol: do not count them"
+        "checked: {total} other places in Rust files look like a use, and the server says that each is another symbol: they are not in the list below"
     );
     line(text, &checked);
     let namesakes = elsewhere["namesakes"]
@@ -1647,7 +1648,7 @@ fn searched(text: &mut String, searched: &Value) {
             format!("It is no use of this symbol in the other components that hold it, {total} in all: {files}.")
         } else {
             format!(
-                "{server} has read the other components that hold `{name}` too, {files}, and knows no use of this symbol there: do not count them."
+                "{server} has read the other components that hold `{name}` too, {files}, and knows no use of this symbol there."
             )
         });
     }
@@ -1680,9 +1681,9 @@ fn some_of(some: &Value) -> Option<(u64, String)> {
 fn counts(text: &mut String, result: &Value) {
     let files = result["files"].as_array().map_or(&[][..], Vec::as_slice);
     let listed: u64 = files.iter().filter_map(|file| file["count"].as_u64()).sum();
-    line(text, &count_line(result, listed));
     elsewhere(text, &result["elsewhere"]);
     searched(text, &result["searched"]);
+    line(text, &count_line(result, listed));
     for file in files {
         line(
             text,
@@ -1691,12 +1692,39 @@ fn counts(text: &mut String, result: &Value) {
     }
 }
 
+/// How many direct calls there are, in how many functions. Who reads only the list counts its lines, and one line may
+/// hold several calls.
+fn calls_told(result: &Value, items: &[Value], with: &str) -> String {
+    let direct: Vec<u64> = items
+        .iter()
+        .filter(|item| item["depth"] == 1)
+        .map(|item| item["calls"].as_u64().unwrap_or_default())
+        .collect();
+    let whole = result["page"]["total"] == items.len();
+    let here = if whole { "" } else { "on this page " };
+    let told = if direct.is_empty() {
+        "none".to_owned()
+    } else {
+        let functions = counted(direct.len() as u64, "function");
+        format!(
+            "{} {with} {functions}",
+            counted(direct.iter().sum(), "call")
+        )
+    };
+    let deeper = if direct.len() < items.len() {
+        " directly; those with `depth` only through others"
+    } else {
+        ""
+    };
+    format!("{here}{told}{deeper}")
+}
+
 fn calls(text: &mut String, result: &Value) {
     let symbol = result["symbol"].as_str().unwrap_or_default();
     let items = result["items"].as_array().map_or(&[][..], Vec::as_slice);
     let head = match (result["direction"] == "outgoing", items.is_empty()) {
-        (false, false) => format!("callers of {symbol}"),
-        (true, false) => format!("{symbol} calls"),
+        (false, false) => format!("callers of {symbol}: {}", calls_told(result, items, "in")),
+        (true, false) => format!("{symbol} calls: {}", calls_told(result, items, "of")),
         (false, true) => {
             format!(
                 "! the server knows of no function that calls {symbol}; `scia refs` has the other uses"
@@ -1704,10 +1732,11 @@ fn calls(text: &mut String, result: &Value) {
         }
         (true, true) => format!("! the server knows of nothing that {symbol} calls"),
     };
-    line(text, &head);
     searched(text, &result["searched"]);
+    line(text, &head);
     for item in items {
-        let mut shown = format!("  {}  {}  at", item["depth"], location_line(item));
+        let count = item["calls"].as_u64().unwrap_or_default();
+        let mut shown = format!("  {}  {} at", location_line(item), counted(count, "call"));
         let lines = item["callLines"].as_array().into_iter().flatten();
         for (at, number) in lines.enumerate() {
             let comma = if at > 0 { "," } else { "" };
@@ -1717,7 +1746,7 @@ fn calls(text: &mut String, result: &Value) {
             shown.push_str(", …");
         }
         if let Some(via) = item["via"].as_str() {
-            shown.push_str(&format!("  via {via}"));
+            shown.push_str(&format!("  depth {}, via {via}", item["depth"]));
         }
         line(text, &shown);
     }
@@ -2598,19 +2627,65 @@ mod tests {
         success.command = "refs";
         let whole = success_compact(&success);
         let lines: Vec<&str> = whole.lines().collect();
-        assert_eq!(lines[0], "1 references (LSP scope)");
-        assert!(lines[1].starts_with("checked: 7 other places"), "{whole}");
+        assert!(lines[0].starts_with("checked: 7 other places"), "{whole}");
         assert_eq!(other_symbols(&whole), 7);
         assert_eq!(
-            lines[2],
+            lines[1],
             "  no use: b.rs:5 calls `impl T for A/f`  self.f()"
         );
-        assert!(lines[3].contains("`&self` comes before one with `self`"));
-        assert_eq!(lines[4], "  a.rs  1");
+        assert!(lines[2].contains("`&self` comes before one with `self`"));
+        assert_eq!(lines[3..], ["1 references (LSP scope)", "  a.rs  1"]);
         success.result["elsewhere"] = json!({"total": 0, "unknown": 2, "namesakes": []});
         let whole = success_compact(&success);
         assert!(!whole.contains("checked"));
         assert_eq!(other_symbols(&whole), 0);
+    }
+
+    #[test]
+    fn compact_calls_tell_how_many_there_are() {
+        let call = |path: &str, depth: u8, calls: u8, lines: Value| {
+            let mut call = json!({"path": path, "kind": "function", "file": "a.rs", "line": 1, "column": 4, "depth": depth, "calls": calls, "callLines": lines});
+            if depth > 1 {
+                call["via"] = json!("f");
+            }
+            call
+        };
+        let shown = |direction: &str, items: Value, total: Value| {
+            let result = json!({"symbol": "x", "direction": direction, "items": items, "page": {"offset": 0, "total": total}});
+            success_compact(&Success {
+                command: "calls",
+                ..success(result)
+            })
+        };
+        // Two of the three calls of `f` share a line.
+        let direct = [call("f", 1, 3, json!([7, 9])), call("g", 1, 1, json!([5]))];
+        let rows =
+            "  a.rs:1:4  f  function  3 calls at 7, 9\n  a.rs:1:4  g  function  1 call at 5\n";
+        assert_eq!(
+            shown("incoming", json!(direct), json!(2)),
+            format!("callers of x: 4 calls in 2 functions\n{rows}")
+        );
+        assert_eq!(
+            shown("outgoing", json!(direct), json!(2)),
+            format!("x calls: 4 calls of 2 functions\n{rows}")
+        );
+        let page = shown("incoming", json!(direct), Value::Null);
+        assert!(
+            page.contains("callers of x: on this page 4 calls in 2 functions\n"),
+            "{page}"
+        );
+
+        let further = call("h", 2, 1, json!([3]));
+        let row = "  a.rs:1:4  h  function  1 call at 3  depth 2, via f\n";
+        let both = shown("incoming", json!([direct[1], further]), json!(2));
+        let head =
+            "callers of x: 1 call in 1 function directly; those with `depth` only through others\n";
+        assert!(both.starts_with(head), "{both}");
+        assert!(both.ends_with(row), "{both}");
+        let last = shown("incoming", json!([further]), json!(2));
+        let head =
+            "callers of x: on this page none directly; those with `depth` only through others\n";
+        assert!(last.starts_with(head), "{last}");
     }
 
     #[test]
@@ -2637,15 +2712,15 @@ mod tests {
         };
         for (command, result) in results {
             let whole = shown(command, result);
-            let told = whole.lines().nth(1).unwrap();
+            let told = whole.lines().next().unwrap();
             assert!(told.starts_with(&format!("checked: {read}")), "{whole}");
             assert!(told.contains("through `any`"), "{whole}");
         }
 
         let result = json!({"total": 0, "items": [], "searched": searched(true)});
         let whole = shown("refs", result);
-        let (head, told) = whole.split_once('\n').unwrap();
-        assert_eq!(head, "0 references");
+        let (told, head) = whole.split_once('\n').unwrap();
+        assert_eq!(head, "0 references\n");
         let start = "checked: ts has read every script and component of this workspace in which git finds `view`";
         assert!(told.starts_with(start), "{whole}");
         let components = "It is no use of this symbol in the other components that hold it, 4 in all: A.svelte, B.svelte, C.svelte and 1 more.";
@@ -2655,7 +2730,7 @@ mod tests {
         let mut some = searched(true);
         some["outside"] = json!({"total": 1, "files": ["run.ts"]});
         let some = shown("refs", json!({"total": 0, "items": [], "searched": some}));
-        assert!(some.starts_with("0 references (LSP scope)\n"), "{some}");
+        assert!(some.ends_with("\n0 references (LSP scope)\n"), "{some}");
         assert!(
             some.contains("look there with `rg -w view`: run.ts."),
             "{some}"

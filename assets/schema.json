@@ -572,6 +572,7 @@
         "stale": {"const": true, "description": "the file is not the one the server was shown"},
         "depth": {"type": "integer", "minimum": 1},
         "via": {"type": "string", "description": "the function between this one and `symbol`; none at depth 1"},
+        "calls": {"type": "integer", "minimum": 0, "description": "how many there are, also those that share a line or are left out of `callLines`"},
         "callLines": {
           "type": "array",
           "items": {"type": "integer", "minimum": 1},
@@ -579,7 +580,7 @@
         },
         "callLinesTruncated": {"const": true}
       },
-      "required": ["path", "kind", "file", "line", "depth", "callLines"],
+      "required": ["path", "kind", "file", "line", "depth", "calls", "callLines"],
       "additionalProperties": false
     },
     "definition": {

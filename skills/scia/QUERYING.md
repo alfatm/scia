@@ -71,8 +71,8 @@ with such a name and `--source` gives the definition of each.
 uses, only why, and costs the others nothing. `--limit` is for each, the size of the output for all together, and the
 other options are for all. To go on with a long list ask for that symbol alone, with the `--offset` its entry gives.
 
-`calls` follows functions only, level by level: `depth` is the distance, `via` the function in between, `callLines` the
-lines of the calls. `--outgoing` turns it round; what is `external` is named and not followed. A function that is only
+`calls` follows functions only, level by level: `depth` is the distance, `via` the function in between, `calls` how many
+there are, `callLines` their lines. `--outgoing` turns it round; what is `external` is named and not followed. A function that is only
 named, as in `map(create)`, counts as called. A call the server does not know, as in a macro's body, is under `unresolved_uses`. A call outside any
 function, as in a `const` or a type, is not listed: before you change or delete something, ask `refs` for its uses.
 

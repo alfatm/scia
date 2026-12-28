@@ -2414,6 +2414,11 @@ fn a_caller_in_several_entries_is_one_and_an_external_one_is_not_followed() {
     outside["from"]["uri"] = json!("file:///nowhere/lib.rs");
     outside["from"]["name"] = json!("outside");
     entries.push(outside);
+    // A second call in the first line, and one that the server tells twice.
+    let second = json!({"line": 0, "character": 9});
+    let mut again = entries[0].clone();
+    again["fromRanges"] = json!([{"start": second, "end": second}, entries[0]["fromRanges"][0]]);
+    entries.push(again);
     answers[format!("{INCOMING} target")] = json!({"result": entries});
     fake.answers(&answers);
     let command = ["calls", "target", "--file", LIB, "--depth", "3"];
@@ -2425,6 +2430,7 @@ fn a_caller_in_several_entries_is_one_and_an_external_one_is_not_followed() {
     let alpha = items.iter().find(|item| item["path"] == "alpha").unwrap();
     assert_eq!(alpha["callLines"], json!((1..=20).collect::<Vec<_>>()));
     assert_eq!(alpha["callLinesTruncated"], true);
+    assert_eq!(alpha["calls"], 26);
     // It was not asked about, and that is no gap.
     assert_eq!(answer["meta"]["completeness"], "unknown");
     assert_eq!(asked_for_callers(&fake), 2);

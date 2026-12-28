@@ -34,8 +34,8 @@ struct Called {
     name: String,
     kind: SymbolKind,
     spot: Spot,
-    /// Where it is called, or calls.
-    lines: BTreeSet<u64>,
+    /// Where it is called, or calls: line and character, from 0.
+    places: BTreeSet<(u32, u32)>,
 }
 
 /// A function whose calls are still to be asked for.
@@ -318,12 +318,12 @@ fn functions(session: &Session, result: &Value, end: Option<&str>) -> Result<Vec
             place.clone()
         })?;
         for range in entry["fromRanges"].as_array().into_iter().flatten() {
-            let line = lsp_range(range)?.start.line;
-            called.lines.insert(u64::from(line) + 1);
+            let start = lsp_range(range)?.start;
+            called.places.insert((start.line, start.character));
         }
         found
             .entry(called.key())
-            .and_modify(|known| known.lines.extend(&called.lines))
+            .and_modify(|known| known.places.extend(&called.places))
             .or_insert(called);
     }
     Ok(found.into_values().collect())
@@ -343,7 +343,7 @@ fn called(item: &Value, place: impl FnOnce(&str) -> (String, bool)) -> Result<Ca
         kind: kind.ok_or_else(unreadable)?,
         spot: Spot::new(place(&location.uri), &location),
         item: item.clone(),
-        lines: BTreeSet::new(),
+        places: BTreeSet::new(),
     })
 }
 
@@ -364,16 +364,19 @@ fn list(
         items.mark_stale();
     }
     let (path, kind) = called.described(found.as_ref());
-    let lines: Vec<u64> = called.lines.iter().take(MAX_LINES).copied().collect();
+    let mut lines: Vec<u64> = called.places.iter().map(|at| u64::from(at.0) + 1).collect();
+    lines.dedup();
+    if lines.len() > MAX_LINES {
+        lines.truncate(MAX_LINES);
+        items.set("callLinesTruncated", json!(true));
+    }
     items.set("path", json!(path));
     items.set("kind", json!(kind));
     items.set("depth", json!(node.depth + 1));
     if node.depth > 0 {
         items.set("via", json!(node.path));
     }
-    if lines.len() < called.lines.len() {
-        items.set("callLinesTruncated", json!(true));
-    }
+    items.set("calls", json!(called.places.len()));
     items.set("callLines", json!(lines));
     called.node(found.as_ref(), path, node.depth + 1)
 }

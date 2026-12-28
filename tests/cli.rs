@@ -2072,8 +2072,21 @@ fn calls_go_up_to_the_callers_and_down_to_what_is_called() {
         "compact",
     ]);
     let text = compact.stdout();
+    let (head, first) = text.split_once('\n').unwrap();
     assert!(
-        text.starts_with("impl UserService/create calls\n  1  "),
+        head.starts_with("impl UserService/create calls: "),
+        "{text}"
+    );
+    assert!(first.starts_with("  src/"), "{text}");
+    assert!(!text.contains("depth"), "{text}");
+    let levels = ["calls", "labelled", "--depth", "2", "--format", "compact"];
+    let answer = fixture.scia(&levels);
+    let text = answer.stdout();
+    let register = text.lines().find(|line| line.contains("  register  "));
+    let register = register.unwrap();
+    assert!(register.starts_with("  src/api.rs:"), "{text}");
+    assert!(
+        register.ends_with("  depth 2, via impl UserService/create"),
         "{text}"
     );
     fixture
