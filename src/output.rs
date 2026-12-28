@@ -133,6 +133,11 @@ impl From<lspctl::Failure> for Failure {
             "after_change" => "after_change",
             _ => "never",
         };
+        let mut message = failure.message.clone();
+        if failure.code == "owner_build_incompatible" {
+            let stop = command_that_stops(&failure.data);
+            message.push_str(&format!(" Run `{stop}` and ask again."));
+        }
         Self {
             code,
             exit,
@@ -147,9 +152,15 @@ impl From<lspctl::Failure> for Failure {
                 "message": failure.message,
                 "data": bounded(failure.data),
             })),
-            message: failure.message,
+            message,
         }
     }
+}
+
+/// For the server that the backend's failure is about, from whatever directory.
+fn command_that_stops(data: &Value) -> String {
+    let generation = data["ownerGeneration"].as_str().unwrap_or("OWNER");
+    format!("scia backend session stop {generation}")
 }
 
 /// Drops what only repeats the request or the record, then the ends of the lists, then everything.
@@ -2061,6 +2072,27 @@ mod tests {
     fn items(count: usize) -> Value {
         let item = |line: usize| json!({"path": format!("f{line}"), "kind": "function", "file": "a.rs", "startLine": line, "endLine": line});
         json!({"items": (1..=count).map(item).collect::<Vec<_>>()})
+    }
+
+    #[test]
+    fn the_refusal_of_a_server_of_another_build_holds_the_command_that_stops_it() {
+        let refused = Failure::from(lspctl::Failure {
+            category: "unavailable".to_owned(),
+            code: "owner_build_incompatible".to_owned(),
+            message: "Another build.".to_owned(),
+            stage: "discover_owner".to_owned(),
+            delivery: "not_sent".to_owned(),
+            retry: "after_change".to_owned(),
+            data: json!({"server": "rust", "ownerGeneration": "gen_1"}),
+            exit_code: 4,
+            partial_result: None,
+            server_error: None,
+        });
+        assert_eq!(refused.code, "backend_unavailable");
+        assert_eq!(
+            refused.message,
+            "Another build. Run `scia backend session stop gen_1` and ask again."
+        );
     }
 
     #[test]
