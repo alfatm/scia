@@ -449,12 +449,34 @@ of each task with each version, one at a time.
 
 - **Nothing shows that they made answers worse, and nothing shows that they made them better.** Of one version the dearest run
   of a task cost 1.5 to 12 times the cheapest, more than the versions differ.
-- **The one wrong answer is not of these changes.** `calls` said `at 140, 155`, two calls, and the agent wrote one. These changes do
-  not touch `calls`. Its lines begin with the depth, `1`, which can be read as a number of calls.
+- **The answers themselves are the same.** Of 40 questions like those of these tasks, put to both versions without a model, 36 have
+  the same answer to the byte. The other four name `hir::HasContainer`: the old version refuses them, the new one answers. What
+  the model is told of the tools is the same too. The input tokens are 6% more, which chance alone gives in 64 of 100 such
+  comparisons.
+- **The one wrong answer is not of these changes.** `calls` said `at 140, 155`, two calls, and the agent wrote one.
 - **The dearest run of `n1`, 929,000 tokens, misread an answer that both versions give alike.** `checked: 62 other places … do not
   count them` stands right above the list of uses, and the agent took the list for those places.
 - **`refs: 0` was refused twice by the old version** and is answered by the new one. In all there were 15 refusals and 11.
 - **The agents hardly name modules.** One run of 40 wrote `hir::Module::parent` by itself, and got its answer.
+
+### Whether an answer is read right
+
+Both faults above are of how scia prints its answer, so this asks only that: the answer stands in the prompt, the model has no
+tool, and is asked how many calls or uses each file has. Qwen 4 again.
+
+| Answer | Read right before | Read right now |
+|---|---|---|
+| `calls` for four methods, 33 calls in the crates, one function with two | 1 of 22 | 22 of 22 |
+| `refs --all` for a method with 41 uses and 38 lines that the server does not know | 5 of 22 | 22 of 22 |
+
+- **One row was counted as one call**, whatever stood after `at`. To leave out the depth at its start changed nothing, 1 of 30.
+  `2 calls at 140, 155` in the row brought 55 of 66, the same number at the start of the row 19 of 34, and in the row and as a
+  total in the heading, `18 calls in 17 functions`, 35 of 35.
+- **`checked: 62 other places … do not count them` was taken for the list below it.** The model then said that there are no uses,
+  or counted the lines that the server does not know. Now this stands above the number of the uses.
+- **Agents are hurt less than this**, since they ask in several ways and read the code: 21 more runs of `m2` and `n1`, 11 of them with
+  the old answers, were all right.
+- It is one model, and one answer of each kind. The first 122 answers, about ways to print a row, are not among the samples.
 
 ### Two tools at once instead of a search for them
 
@@ -508,6 +530,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-28 | `8be13f4` and `2bd9221`: whether an answer is read right | two answers in the prompt, and `m2` and `n1` in helix through MCP, Qwen 4 35B in OpenCode, free | 349 and 21 | 1 to 7 | [reading](benchmarks/2026-12-28-reading.json) |
 | 2026-12-28 | `927d782` and `aa5c55e`: the last changes before 1.4.0 | five tasks in helix and rust-analyzer through MCP, Qwen 4 35B in OpenCode, free | 80 | 2 to 202 | [modules](benchmarks/2026-12-28-modules.json) |
 | 2026-12-27 | `bb838f5` and `5929a89`: several definitions and the reminder | four mixed tasks in helix through MCP, Qwen 4 35B in OpenCode, free, and Haiku 5.5, $0.71 | 99 and 87 | 1 to 84 | [several](benchmarks/2026-12-27-several.json) |
 | 2026-12-27 | 1.3.0, and up to `8ab0662`: several symbols and the reminder | two mixed tasks in helix through MCP, Qwen 4 35B in OpenCode, free | 49 in all | 1 to 46 | [mixed](benchmarks/2026-12-27-mixed.json) |

@@ -13,6 +13,10 @@
 - **A Rust symbol can be named with its module**, as the code does: `output::share`, `crate::output::share` or
   `package::output::Type::method`. When others have the name the answer says where, and an edit refuses until you name the file.
   A path through a `pub use` is refused, and the refusal tells which files have the symbol, unless they are many.
+- **`calls` says how many calls there are**: `18 calls in 17 functions` above the list, and `2 calls at 140, 155` in a row. The depth
+  stands only in rows that are not direct callers. In JSON each item has `calls`.
+- **What was checked stands above the number of uses, and not between it and the list.** A model took `do not count them` for the
+  list itself.
 - **Your own code comes first among the lines that the server knows nothing about.** Those in files that git leaves out, such as
   downloaded sources, come last.
 - **More names lead to their symbol.** `Type/new` is found however many types have a `new`; before, scia read 20 of the files and
