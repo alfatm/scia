@@ -277,21 +277,53 @@ fn reading(
     })
 }
 
+/// Why the sources were not all read.
+#[derive(Debug, PartialEq)]
+pub enum Unread {
+    /// A file or directory that was listed is not there.
+    Gone(String),
+    Other(String),
+}
+
+impl Unread {
+    pub fn new(path: &Path, error: &std::io::Error) -> Self {
+        let message = format!("{}: {error}", path.display());
+        match error.kind() {
+            ErrorKind::NotFound | ErrorKind::NotADirectory => Self::Gone(message),
+            _ => Self::Other(message),
+        }
+    }
+}
+
+impl From<String> for Unread {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
 /// A build or a checkout may take away what was listed a moment ago, and it may be back a moment later. So all is listed and
 /// read again, and the answer is of files that were all there at once.
-fn steady<T>(mut read: impl FnMut() -> Result<T, String>) -> Result<T, String> {
-    read().or_else(|_| read()).or_else(|_| read())
+pub fn steady<T>(mut read: impl FnMut() -> Result<T, Unread>) -> Result<T, String> {
+    let mut last = read();
+    for _ in 0..2 {
+        if matches!(last, Err(Unread::Gone(_))) {
+            last = read();
+        }
+    }
+    last.map_err(|unread| match unread {
+        Unread::Gone(message) | Unread::Other(message) => message,
+    })
 }
 
 fn read_below(
     root: &Path,
     mut wanted: impl FnMut(&str) -> bool,
     in_time: impl Fn() -> Result<(), String>,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<(String, String)>, Unread> {
     let mut found = Vec::new();
     for (path, shown) in sources(root, &in_time)? {
         in_time()?;
-        let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let bytes = std::fs::read(&path).map_err(|error| Unread::new(&path, &error))?;
         let contents = String::from_utf8_lossy(&bytes);
         if wanted(&contents) {
             // Outside of the workspace only the link has a path in it.
@@ -320,16 +352,16 @@ pub fn any_file(session: &Session) -> Option<String> {
 pub fn sources(
     root: &Path,
     in_time: impl Fn() -> Result<(), String>,
-) -> Result<BTreeMap<PathBuf, PathBuf>, String> {
-    let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
+) -> Result<BTreeMap<PathBuf, PathBuf>, Unread> {
     let mut found = BTreeMap::new();
     let mut seen = BTreeSet::from([root.to_owned()]);
     let mut directories = vec![root.to_owned()];
     while let Some(directory) = directories.pop() {
         in_time()?;
-        let entries = std::fs::read_dir(&directory).map_err(|error| failed(&directory, error))?;
+        let entries =
+            std::fs::read_dir(&directory).map_err(|error| Unread::new(&directory, &error))?;
         for entry in entries {
-            let entry = entry.map_err(|error| failed(&directory, error))?;
+            let entry = entry.map_err(|error| Unread::new(&directory, &error))?;
             let path = entry.path();
             let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
             let rust = path.extension().is_some_and(|extension| extension == "rs");
@@ -337,7 +369,7 @@ pub fn sources(
                 Ok(canonical) => canonical,
                 // A link to nothing.
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                Err(error) => return Err(failed(&path, error)),
+                Err(error) => return Err(Unread::new(&path, &error)),
             };
             let directory = canonical.is_dir();
             let built = path.join("CACHEDIR.TAG").is_file();
@@ -836,7 +868,10 @@ mod tests {
         let shown: BTreeSet<&PathBuf> = found.values().collect();
         assert_eq!(shown, expected.iter().collect());
         let late = || Err("late".to_owned());
-        assert_eq!(sources(&root, late).unwrap_err(), "late");
+        assert_eq!(
+            sources(&root, late).unwrap_err(),
+            Unread::Other("late".to_owned())
+        );
     }
 
     #[test]
@@ -868,7 +903,16 @@ mod tests {
             [file("a.rs", "fn g() {}"), file("b.rs", "fn f() {}")]
         );
         // What stays unread may hold the name.
+        asked.set(100);
         assert!(steady(|| read_below(&root.join("built"), |_| true, build)).is_err());
+        assert_eq!(asked.get(), 103);
+        // It would be no better the next time.
+        let late = || {
+            asked.set(asked.get() + 1);
+            Err("late".to_owned())
+        };
+        let ended = steady(|| read_below(&root, |_| true, late));
+        assert_eq!((ended, asked.get()), (Err("late".to_owned()), 104));
     }
 
     #[test]

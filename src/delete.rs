@@ -21,7 +21,7 @@ use crate::pages::Page;
 use crate::paths;
 use crate::projects::is_rust;
 use crate::resolve::{Target, range_unknown, resolve_named};
-use crate::rust_text::sources;
+use crate::rust_text::{Unread, sources, steady};
 use crate::symbols::{Precision, Symbol, SymbolKind};
 use crate::unresolved::Shown;
 
@@ -424,21 +424,24 @@ fn nowhere_mentioned(session: &Session, target: &Target) -> Result<(), Failure> 
     let root = Path::new(session.workspace());
     let name = target.symbol.name();
     let name = name.strip_prefix("r#").unwrap_or(name);
-    let mut mentions = Mentions::default();
     let own_path = root.join(&target.file.file);
     let in_time = || {
         let late = || "the time ran out; raise --timeout".to_owned();
         session.has_time().then_some(()).ok_or_else(late)
     };
-    for (path, shown_path) in sources(root, in_time).map_err(unread)? {
-        in_time().map_err(unread)?;
-        let bytes =
-            std::fs::read(&path).map_err(|error| unread(format!("{}: {error}", path.display())))?;
-        let text = String::from_utf8_lossy(&bytes);
-        let file = shown_path.strip_prefix(root).unwrap_or(&shown_path);
-        let own = (path == own_path).then_some(&target.symbol.range);
-        mentions.add(&paths::shown(file), &text, name, own);
-    }
+    let search = || {
+        let mut mentions = Mentions::default();
+        for (path, shown_path) in sources(root, in_time)? {
+            in_time()?;
+            let bytes = std::fs::read(&path).map_err(|error| Unread::new(&path, &error))?;
+            let text = String::from_utf8_lossy(&bytes);
+            let file = shown_path.strip_prefix(root).unwrap_or(&shown_path);
+            let own = (path == own_path).then_some(&target.symbol.range);
+            mentions.add(&paths::shown(file), &text, name, own);
+        }
+        Ok(mentions)
+    };
+    let mentions = steady(search).map_err(unread)?;
     if mentions.total == 0 {
         return Ok(());
     }
