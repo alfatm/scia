@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - **`refs` takes several symbols at once**, as a text search does: `refs 'follow_move|Order/create'`, in the MCP tool too. Each has
   its own list, count and warnings, and a name that is not found or fits several symbols costs the others nothing.
