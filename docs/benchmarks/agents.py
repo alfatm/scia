@@ -6,12 +6,14 @@ run is paid for.
         --model claude-haiku-5-5 --tasks h1,h7,h9 --runs 1-5 --stop-at 2 --out runs.jsonl
 
 The prompts and the answers of the tasks `h…` are in ../agent-comparison.json, those of `n…` in unseen-tasks.json, those of
-`p…` in paged-tasks.json, those of `b…` in bevy-tasks.json, those of `m…` in mixed-tasks.json, the right changes in agents/. A clone must hold the commit of its
+`p…` in paged-tasks.json, those of `b…` in bevy-tasks.json, those of `m…` in mixed-tasks.json, those of `c…` in
+chained-tasks.json, the right changes in agents/. A clone must hold the commit of its
 repository in REPOS. Each run has a copy of the sources, a cold language server and a state directory of its own; the user's
 settings, memory and other MCP servers are left out. `--scia none=` is the same agent without scia. `RUSTUP_TOOLCHAIN` must be the toolchain that
 `rustc` in PATH belongs to, or unset: rust-analyzer cannot load the proc macros that another one has built, and then knows
 less. The variants run in a random order, `--jobs` at a time. After `--minutes` no run is started; the same command goes on with
-what `--out` does not hold yet. `--hint NAME` gives the variant of that name the hook that `scia setup` installs.
+what `--out` does not hold yet. `--hint NAME` gives the variant of that name the hook that `scia setup` installs, `--note NAME=FILE` the text of the
+file behind the question.
 A model with a slash, `--model PROVIDER/MODEL`, is run by OpenCode, which takes from the user's configuration its provider and
 nothing else.
 """
@@ -32,7 +34,7 @@ unseen = json.loads((HERE / "unseen-tasks.json").read_text())
 TASKS = {**recorded["large"]["scenarios"], **recorded["largeSecondCycle"]["scenarios"]}
 TASKS = {name: {**TASKS[name], "repo": "rust-analyzer"} for name in ("h1", "h4", "h6", "h7", "h8", "h9")} | unseen["tasks"]
 bevy = json.loads((HERE / "bevy-tasks.json").read_text())
-for name in ("paged", "mixed"):
+for name in ("paged", "mixed", "chained"):
     TASKS |= json.loads((HERE / f"{name}-tasks.json").read_text())["tasks"]
 TASKS |= bevy["tasks"]
 CHECK = ["cargo", "check", "--workspace", "--tests"]
@@ -213,7 +215,8 @@ class Bench:
         env = {key: value for key, value in os.environ.items() if not key.startswith(hidden)}
         env["PATH"] = f"{path}:{env['PATH']}"
         servers = {"mcpServers": {"scia": {"command": str(wrapper), "args": ["mcp"]}} if scia else {}}
-        command = ["claude", "-p", TASKS[task]["prompt"] + RULES, "--model", given.model, "--effort", "medium",
+        prompt = TASKS[task]["prompt"] + RULES + given.notes.get(arm, "")
+        command = ["claude", "-p", prompt, "--model", given.model, "--effort", "medium",
             "--output-format", "stream-json", "--verbose", "--include-hook-events", "--no-session-persistence", "--setting-sources", "",
             "--strict-mcp-config", "--mcp-config", json.dumps(servers), "--max-budget-usd", str(given.run_budget),
             "--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,Grep,Glob,ToolSearch,mcp__scia",
@@ -222,7 +225,7 @@ class Bench:
             command += ["--plugin-dir", str(HERE.parent.parent / "assets/claude-hint")]
         reader = read
         if "/" in given.model:
-            reader, command = read_opencode, self.opencode(task, scia and wrapper, directory, state, env)
+            reader, command = read_opencode, self.opencode(prompt, scia and wrapper, directory, state, env)
             if arm in given.hint:
                 plugin = state / "opencode/config/opencode/plugins/scia-hint"
                 plugin.mkdir(parents=True)
@@ -253,7 +256,7 @@ class Bench:
             print(name, "right" if ok else f"WRONG {why[:200]}", f"{seconds} s", f"${self.spent:.2f} so far", flush=True)
         self.clean(directory, wrapper, env)
 
-    def opencode(self, task, wrapper, workspace, state, env):
+    def opencode(self, prompt, wrapper, workspace, state, env):
         """The command, for an OpenCode that finds nothing of the user's but the provider of the model."""
         own = json.loads((Path.home() / ".config/opencode/opencode.json").read_text())
         provider = self.given.model.split("/", 1)[0]
@@ -274,7 +277,7 @@ class Bench:
         shutil.copytree(Path.home() / ".config/lspctl", directory.parent / "lspctl")
         (directory / "opencode.json").write_text(json.dumps(config))
         return ["opencode", "run", "--standalone", "--auto", "--format", "json", "--model", self.given.model,
-            TASKS[task]["prompt"] + RULES]
+            prompt]
 
     def clean(self, directory, wrapper, env):
         """A repository may have several languages, as rust-analyzer has with its editor plugin."""
@@ -291,6 +294,7 @@ def main():
     parser.add_argument("--repo", action="append", required=True, metavar="NAME=CLONE")
     parser.add_argument("--scia", action="append", required=True, metavar="NAME=PATH")
     parser.add_argument("--hint", action="append", default=[], metavar="NAME")
+    parser.add_argument("--note", action="append", default=[], metavar="NAME=FILE")
     parser.add_argument("--model", required=True)
     parser.add_argument("--tasks", default=",".join(TASKS))
     parser.add_argument("--runs", default="1-5")
@@ -301,6 +305,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     given = parser.parse_args()
     given.work.mkdir(parents=True, exist_ok=True)
+    notes = (note.split("=", 1) for note in given.note)
+    given.notes = {arm: "\n\n" + Path(path).read_text() for arm, path in notes}
     tasks = given.tasks.split(",")
     prepare(given.work, dict(clone.split("=", 1) for clone in given.repo), tasks)
     bench = Bench(given)

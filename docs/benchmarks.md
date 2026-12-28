@@ -496,6 +496,32 @@ of each task and version:
   the same, $0.25 and $0.26.
 - With `rename`, `apply` and `calls` marked as well the price would double, for tools that few of the runs call.
 
+### Questions whose names come from the answer before
+
+Would one call that asks several questions and computes the answer from them be worth building? Four questions of that kind in helix,
+answered by the compiler, for scia as it is and for the same with a page on how to pipe its JSON through `jq` in a shell. Qwen 4,
+five runs of each.
+
+| Task | Right, today and `jq` | Tool calls, mean | Input tokens, mean | Seconds, mean |
+|---|---|---|---|---|
+| `c1`: 29 functions that call one method and not another | 5, 5 | 25.0, 15.2 | 700,000, 194,000 | 49, 38 |
+| `c2`: 13 implementations of a trait, uses of the `new` of each | 2, 3 | 23.2, 16.6 | 274,000, 178,000 | 38, 46 |
+| `c3`: functions of two files that only tests use, or nobody | 5, 5 | 11.2, 18.8 | 227,000, 336,000 | 35, 48 |
+| `c4`: uses of each of 20 methods of a type | 5, 5 | 18.4, 30.4 | 582,000, 652,000 | 62, 89 |
+
+- **Not shown to be needed.** It helped where one list is taken from another, `c1`. Where one call names all symbols already, `c3` and
+  `c4`, it took more calls and more time.
+- **The wrong answers are not about steps.** All five say that `Info` has no `new`: the agent looked for one in the file of the `impl`,
+  and the type is defined in another crate. In the runs that asked `refs` for all the names, that was counted right. Two of the five
+  wrong lists lack more, both without a call of `refs`.
+- **What costs is the size of the answer.** `refs` with `count` for the 20 methods is 13,500 bytes of JSON, with `all` too 150,000, and
+  140,000 of them are lines that the server does not know. Of these lines 1,139 of 1,217 are in sources that git ignores. The
+  answers of scia had 50,000 characters a run in `c3` and `c4`, in the median, against 9,000 and 17,000 with `jq`.
+- **OpenCode calls the tools of a server in code**, so its model could join several calls already, and did. In Claude Code only a shell can,
+  and it was not measured.
+- The compiler tells nothing of a use in a function with `#[allow(deprecated)]`, nor of a recursive call. Both were missing in the
+  expected answers at first, and scia had them.
+
 ### What `scia gain` counts, against what the runs saved
 
 `scia gain` takes the size of a text search for the name as what an agent would have read. The runs with and without scia of
@@ -523,6 +549,7 @@ such as the 44% of the README, would be wrong in both.
 | whether the reminder brings agents in Claude Code to scia | needs paid runs, or some days of ordinary work with it |
 | Opus without scia beside Opus with MCP | needs paid runs; the table of 2026-12-25 is of scia as a command |
 | other tools on the same tasks | needs paid runs |
+| questions in several steps in Claude Code, which joins calls only in a shell | needs paid runs |
 | times on an idle machine | the machine has not been idle |
 | memory of the TypeScript and Svelte servers | the benchmark is for Rust only |
 
@@ -530,6 +557,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-28 | `40fb709`: names from the answer before, and `jq` | four questions in helix through MCP, Qwen 4 35B in OpenCode, free | 40 | 2 to 121 | [chained](benchmarks/2026-12-28-chained.json) |
 | 2026-12-28 | `8be13f4` and `2bd9221`: whether an answer is read right | two answers in the prompt, and `m2` and `n1` in helix through MCP, Qwen 4 35B in OpenCode, free | 349 and 21 | 1 to 7 | [reading](benchmarks/2026-12-28-reading.json) |
 | 2026-12-28 | `927d782` and `aa5c55e`: the last changes before 1.4.0 | five tasks in helix and rust-analyzer through MCP, Qwen 4 35B in OpenCode, free | 80 | 2 to 202 | [modules](benchmarks/2026-12-28-modules.json) |
 | 2026-12-27 | `bb838f5` and `5929a89`: several definitions and the reminder | four mixed tasks in helix through MCP, Qwen 4 35B in OpenCode, free, and Haiku 5.5, $0.71 | 99 and 87 | 1 to 84 | [several](benchmarks/2026-12-27-several.json) |
