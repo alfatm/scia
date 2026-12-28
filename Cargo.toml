@@ -31,3 +31,7 @@ sha2 = "0.11"
 boon = "0.6"
 insta = { version = "1.49", default-features = false, features = ["filters"] }
 tempfile = "3"
+
+[[example]]
+name = "agents"
+test = true

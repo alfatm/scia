@@ -27,6 +27,11 @@ test-languages:
     npm ci --silent --ignore-scripts --prefix target/language-servers
     cargo test --locked --test languages -- --ignored
 
+# an agent on four tasks, with text search and with scia, in at most ten minutes; needs Claude Code or OpenCode
+bench-agents *args:
+    cargo build --release --locked
+    cargo run --quiet --release --locked --example agents -- "$@"
+
 # the answers in tests/snapshots, in a container without a network; `just answers accept` writes them anew
 answers mode="check":
     mkdir -p tests/snapshots target/answers

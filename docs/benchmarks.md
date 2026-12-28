@@ -232,7 +232,7 @@ took ten times as long.
 
 The same tasks with `scia mcp` in the settings that `scia setup` makes, and no other word about scia. "Before" is 1.1.2, "after"
 has shorter tools and instructions, which name the parameters as they are. Measured on 2026-12-26 with
-[agents.py](benchmarks/agents.py): Haiku 5.5 with 45 and 25 runs, Opus 5.5 with 15 and 15. Medians.
+`agents.py`, which `just bench-agents` has replaced and git still has at `4aec163`: Haiku 5.5 with 45 and 25 runs, Opus 5.5 with 15 and 15. Medians.
 
 | Task | Haiku before: right, input tokens | Haiku after | Opus before | Opus after |
 |---|---|---|---|---|
@@ -632,6 +632,9 @@ cargo run --release --locked --example measure -- memory REPOSITORY SYMBOL [REPO
 cargo run --release --locked --example measure -- project DIRECTORY SYMBOL [SYMBOL]… > project.json
 # the rest: a release build of lspctl at the commit Cargo.toml pins, and a clone of lspctl at 931b30c
 cargo run --release --locked --example measure -- --lspctl PATH --clone REPOSITORY > full.json
-# agents, paid for with Claude Code: the tasks and the judge are in the script
-docs/benchmarks/agents.py --help
+# an agent on four tasks in helix, with text search and with scia; ends within ten minutes, and a second call adds to the first.
+# With Claude Code it is paid for, one dollar at most; a model of OpenCode has a slash in its name.
+just bench-agents claude-haiku-5-5
+# or variants of scia against each other
+just bench-agents MODEL "tools=target/release/scia mcp" "repl=target/release/scia mcp --repl"
 ```
