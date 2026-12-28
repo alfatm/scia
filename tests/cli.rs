@@ -5761,7 +5761,8 @@ fn what_an_answer_in_the_repl_lacks_is_told_whatever_the_code_keeps() {
         "{text}"
     );
     // Also when the code fails.
-    let (text, failed) = repl.call(json!({"code": "s.refs('UserService/create', limit=1)\n1/0"}));
+    let (text, failed) = repl
+        .call(json!({"code": "s.refs('UserService/create', limit=1)\n1/0", "session": session}));
     assert!(
         failed && text.contains("NOT COMPLETE") && text.contains("ZeroDivisionError"),
         "{text}"
