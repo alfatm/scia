@@ -14,12 +14,13 @@ Only corrections of answers.
   with `search_incomplete` for the same reason.
 - **Uses are found in a workspace that the repository around it ignores**, and in submodules when the workspace is a directory below
   the top of the repository. Those in projects of TypeScript and Svelte that the server had not loaded were left out.
-- **A use of what another package was built from is shown** by `refs` and `rename`. In a repository of several packages one may read
-  the declarations in `dist` of another, and the server takes the function there for a different one.
+- **A use of what another package was built from is shown** by `refs`, `rename` and `changes`. In a repository of several packages one may
+  read the declarations in `dist` of another, and the server takes the function there for a different one.
 - **`replace` of an interface in a Svelte component no longer leaves a `}` behind.** The server ends such an interface before its
   last bracket.
 - **Diagnostics of TypeScript are up to date with the server that `scia setup` installs.** It only publishes them, some time later,
   so `scia diagnostics` called them `unknown` and `apply --diagnostics` had nothing to compare.
+- `act` no longer says that rust-analyzer asks for a look at every edit: only when a part of it is one to confirm.
 - When another build of scia has left its background server running, the refusal holds the command that stops it.
 
 ## 1.4.0
