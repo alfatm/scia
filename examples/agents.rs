@@ -13,7 +13,8 @@
 //! All is kept in `target/agents`: a workspace for each variant, where the server is warm and the files are put back after
 //! each run, a log of each run, and `runs.jsonl`. A comparison is one task, given once to each variant. The table is of all
 //! comparisons of this model, these builds and these tasks, so that a second call adds to the first. A cell has the right
-//! answers and the medians of the time and of the tokens that the model has read; `all` has the sums of those.
+//! answers and the medians of the time and of the tokens that the model has read; `all` has the sums of those. The tokens are of
+//! the comparisons in which no run was cut for its time.
 //!
 //! The time includes the start of the servers, but not the download of the repository, which is done once.
 
@@ -242,6 +243,8 @@ mod linux {
             }
             // An interrupted run may have left changes.
             put_back(&workspace, commit)?;
+            // The server builds the crates of its workspace, which an agent without it would have to wait for.
+            build(&workspace)?;
             let user = PathBuf::from(std::env::var("HOME")?).join(".config");
             let backend = directory.join("config/lspctl");
             fs::create_dir_all(&backend)?;
@@ -426,9 +429,13 @@ mod linux {
         run(Command::new("git").current_dir(directory).args(arguments))
     }
 
-    fn put_back(workspace: &Path, commit: &str) -> Fallible<()> {
-        // Of a git that was killed.
+    /// After a git that was killed.
+    fn unlock(workspace: &Path) {
         let _ = fs::remove_file(workspace.join(".git/index.lock"));
+    }
+
+    fn put_back(workspace: &Path, commit: &str) -> Fallible<()> {
+        unlock(workspace);
         git(
             workspace,
             &["checkout", "--quiet", "--force", "--detach", commit],
@@ -508,11 +515,15 @@ mod linux {
         git(&unready, &["init", "--quiet"])?;
         git(&unready, &["fetch", "--quiet", "--depth=1", url, commit])?;
         git(&unready, &["checkout", "--quiet", "--force", commit])?;
-        let mut check = Command::new("cargo");
-        run(check
-            .args(["check", "--workspace", "--tests"])
-            .current_dir(&unready))?;
+        build(&unready)?;
         fs::rename(unready, ready)?;
+        Ok(())
+    }
+
+    fn build(workspace: &Path) -> Fallible<()> {
+        let mut check = Command::new("cargo");
+        check.args(["check", "--quiet", "--workspace", "--tests"]);
+        run(check.current_dir(workspace))?;
         Ok(())
     }
 
@@ -583,6 +594,7 @@ mod linux {
 
     /// What is wrong with the sources that the agent has left.
     fn judge(workspace: &Path, commit: &str, task: &Value) -> Fallible<Option<String>> {
+        unlock(workspace);
         // Also what it has committed.
         git(workspace, &["reset", "--quiet", commit])?;
         let got = changed(workspace)?;
@@ -625,25 +637,8 @@ mod linux {
 
     /// Why the answer is wrong, or nothing.
     fn compare_answer(answer: &str, expected: &Value) -> String {
-        // Of any language, or the end of a block would be taken for the start of the next one.
-        let fences: Vec<(usize, &str)> = answer
-            .split_inclusive('\n')
-            .scan(0, |at, line| {
-                *at += line.len();
-                Some((*at, line))
-            })
-            .filter(|(_, line)| line.trim_start().starts_with("```"))
-            .collect();
-        let block = fences.as_chunks::<2>().0.last();
-        let block = block.map(|[(from, _), (to, fence)]| &answer[*from..to - fence.len()]);
-        // Without a block a right answer is still one.
-        let bare = || answer.lines().rfind(|line| line.starts_with('{'));
-        let Some(block) = block.or_else(bare) else {
+        let Some(got) = last_object(answer) else {
             return "no JSON in the answer".to_owned();
-        };
-        let got: Value = match serde_json::from_str(block) {
-            Ok(got) => got,
-            Err(error) => return format!("no JSON in the answer: {error}"),
         };
         let (got, want) = (pairs(&got), pairs(expected));
         if got == want {
@@ -655,6 +650,25 @@ mod linux {
             .chars()
             .take(300)
             .collect()
+    }
+
+    /// In a block or not: a right answer without one is still right, and what stands last is what the agent means.
+    fn last_object(answer: &str) -> Option<Value> {
+        let mut last = None;
+        let mut at = 0;
+        while let Some(brace) = answer[at..].find('{') {
+            at += brace;
+            let mut values = serde_json::Deserializer::from_str(&answer[at..]).into_iter();
+            let value: Option<Value> = values.next().and_then(Result::ok);
+            at += if value.is_some() {
+                values.byte_offset()
+            } else {
+                1
+            };
+            // An empty one is the body of a function.
+            last = value.filter(|value| *value != json!({})).or(last);
+        }
+        last
     }
 
     /// Each value of a list with the name of the list.
@@ -769,16 +783,16 @@ mod linux {
         let mut table = format!("| task | {} |\n|---{lines}|\n", names.join(" | "));
         let mut all: Vec<Cell> = names.iter().map(|_| Cell::default()).collect();
         for (task, comparisons) in tasks {
-            let cells: Vec<Cell> = (0..names.len())
-                .map(|at| {
-                    Cell::of(
-                        &comparisons
-                            .values()
-                            .map(|rows| rows[at])
-                            .collect::<Vec<_>>(),
-                    )
-                })
-                .collect();
+            let of = |at: usize| comparisons.values().map(move |rows| rows[at]);
+            // The tokens of a cut run are not known, and without it the others would seem to read more.
+            let read = |rows: &&Vec<&Value>| rows.iter().all(|row| row["inputTokens"].is_u64());
+            let tokens = |at: usize| {
+                let whole = comparisons.values().filter(read);
+                median(whole.map(|rows| &rows[at]["inputTokens"]))
+            };
+            let cells =
+                (0..names.len()).map(|at| Cell::of(&of(at).collect::<Vec<_>>(), tokens(at)));
+            let cells: Vec<Cell> = cells.collect();
             all.iter_mut()
                 .zip(&cells)
                 .for_each(|(all, cell)| all.add(cell));
@@ -792,6 +806,15 @@ mod linux {
         format!("| {name} | {} |\n", cells.join(" | "))
     }
 
+    fn median<'a>(values: impl Iterator<Item = &'a Value>) -> f64 {
+        let mut values: Vec<f64> = values.filter_map(Value::as_f64).collect();
+        values.sort_by(f64::total_cmp);
+        let middle = [values.len().saturating_sub(1) / 2, values.len() / 2];
+        // The sum of nothing is -0.
+        let middle = middle.iter().filter_map(|at| values.get(*at));
+        middle.fold(0.0, |sum, value| sum + value) / 2.0
+    }
+
     #[derive(Default)]
     struct Cell {
         runs: usize,
@@ -802,19 +825,12 @@ mod linux {
     }
 
     impl Cell {
-        fn of(rows: &[&Value]) -> Self {
-            let median = |name: &str| {
-                let values = rows.iter().filter_map(|row| row[name].as_f64());
-                let mut values: Vec<f64> = values.collect();
-                values.sort_by(f64::total_cmp);
-                let middle = [values.len().saturating_sub(1) / 2, values.len() / 2];
-                middle.iter().filter_map(|at| values.get(*at)).sum::<f64>() / 2.0
-            };
+        fn of(rows: &[&Value], tokens: f64) -> Self {
             Self {
                 runs: rows.len(),
                 right: rows.iter().filter(|row| row["right"] == true).count(),
-                seconds: median("seconds"),
-                tokens: median("inputTokens"),
+                seconds: median(rows.iter().map(|row| &row["seconds"])),
+                tokens,
                 dollars: rows.iter().filter_map(|row| row["dollars"].as_f64()).sum(),
             }
         }
@@ -891,11 +907,27 @@ mod linux {
             assert_eq!(wrong, r#"missing ["a \"y\""], extra ["a \"z\""]"#);
             let bare = "So:\n\n{\"b\": 1, \"a\": [\"y\", \"x\"]}\n";
             assert_eq!(compare_answer(bare, &expected), "");
+            let code = "```rust\nfn f() {}\n```\n";
+            let spread = "{\n  \"b\": 1,\n  \"a\": [\"y\", \"x\"]\n}";
+            for right in [
+                format!("{code}{bare}"),
+                format!("{bare}{code}"),
+                format!("So: {spread}."),
+                format!("```json {spread} ```"),
+            ] {
+                assert_eq!(compare_answer(&right, &expected), "", "{right}");
+            }
+            let corrected =
+                format!("```json\n{spread}\n```\nNo, it is\n```json\n{{\"a\": [\"x\"], \"b\": 1}}");
+            assert_eq!(
+                compare_answer(&corrected, &expected),
+                r#"missing ["a \"y\""], extra []"#
+            );
             assert_eq!(
                 compare_answer("x and y", &expected),
                 "no JSON in the answer"
             );
-            assert!(compare_answer("```\nx\n```", &expected).starts_with("no JSON"));
+            assert_eq!(compare_answer(code, &expected), "no JSON in the answer");
         }
 
         #[test]
@@ -975,9 +1007,9 @@ mod linux {
                 row(5, "n", "c1", "new", true, 1),
             ];
             let expected = "| task | search | scia |\n|---|---|---|\n\
-                | c1 | 1 of 2, 35 s, 35k, $0.02 | 1 of 2, 125 s, 10k, $0.02 |\n\
+                | c1 | 1 of 2, 35 s, 30k, $0.02 | 1 of 2, 125 s, 10k, $0.02 |\n\
                 | c2 | 1 of 1, 5 s, 5k, $0.01 | 1 of 1, 6 s, 6k, $0.01 |\n\
-                | all | 2 of 3, 40 s, 40k, $0.03 | 2 of 3, 131 s, 16k, $0.03 |\n";
+                | all | 2 of 3, 40 s, 35k, $0.03 | 2 of 3, 131 s, 16k, $0.03 |\n";
             assert_eq!(table(&rows, &given), expected);
         }
 
@@ -1004,7 +1036,8 @@ mod linux {
             commit().unwrap();
             let wrong = Some("wrong changes: a.rs".to_owned());
             assert_eq!(judge(place, first.trim(), &read_only).unwrap(), wrong);
-            // And all is as before.
+            // And all is as before, also after a git that was killed.
+            fs::write(place.join(".git/index.lock"), "").unwrap();
             assert_eq!(judge(place, first.trim(), &read_only).unwrap(), None);
         }
     }
