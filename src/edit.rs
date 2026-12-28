@@ -805,20 +805,50 @@ fn show(session: &Session, preview: &Value) -> Result<Value, Failure> {
 
 fn preview_answer(session: &Session, preview: &Value) -> Result<Value, Failure> {
     let mut answer = preview_head(session, preview)?;
-    let mut diff = text(preview, "diff")?.to_owned();
-    for operation in list(&preview["plan"], "operations")? {
-        if let Some(path) = operation["path"].as_str() {
-            let name = relative(session, path);
-            // Both lines and the hunk after them, so that no line of the source itself is taken for a header.
-            diff = diff.replacen(
-                &format!("--- {path}\n+++ {path}\n@@ "),
-                &format!("--- {name}\n+++ {name}\n@@ "),
-                1,
-            );
-        }
-    }
+    let operations = list(&preview["plan"], "operations")?;
+    // Between a rename of a file and the edits of it the order has a meaning.
+    let only_text = operations
+        .iter()
+        .all(|operation| operation["edits"].is_array());
+    let paths = operations
+        .iter()
+        .filter_map(|operation| operation["path"].as_str());
+    let names: Vec<_> = paths.map(|path| (path, relative(session, path))).collect();
+    let diff = named_diff(text(preview, "diff")?, &names, only_text);
     answer["diff"] = json!(diff);
     Ok(answer)
+}
+
+/// The diff with these names of its files for their paths; `sorted` by them, because a server gives the files of a rename in
+/// another order each time.
+fn named_diff(diff: &str, names: &[(&str, String)], sorted: bool) -> String {
+    let start = |(path, name)| {
+        // Both lines and the hunk after them, so that no line of the source itself is taken for a header.
+        let header = format!("--- {path}\n+++ {path}\n");
+        let start = diff.find(&format!("{header}@@ "))?;
+        Some((start, header.len(), name))
+    };
+    let mut starts: Vec<(usize, usize, &String)> = names
+        .iter()
+        .map(|(path, name)| (path, name))
+        .filter_map(start)
+        .collect();
+    starts.sort_unstable();
+    let ends = starts.iter().skip(1).map(|(start, ..)| *start);
+    let ends = ends.chain([diff.len()]);
+    let mut parts: Vec<(&String, &str)> = starts
+        .iter()
+        .zip(ends)
+        .map(|((start, header, name), end)| (*name, &diff[start + header..end]))
+        .collect();
+    if sorted {
+        parts.sort_unstable();
+    }
+    let before = &diff[..starts.first().map_or(diff.len(), |(start, ..)| *start)];
+    let parts = parts
+        .iter()
+        .map(|(name, hunks)| format!("--- {name}\n+++ {name}\n{hunks}"));
+    parts.fold(before.to_owned(), |diff, part| diff + &part)
 }
 
 /// `{previewId, expiresAt, files}`
@@ -1134,6 +1164,27 @@ mod tests {
             change(&source, &(start..end), input, place, true).map_err(|failure| failure.code)?;
         source.replace_range(range, &text);
         Ok(source)
+    }
+
+    #[test]
+    fn the_files_of_a_diff_come_in_the_order_of_their_names() {
+        // The first file has a line that looks like the header of the other one.
+        let b = "--- /w/b.rs\n+++ /w/b.rs\n@@ -1,2 +1,2 @@\n--- /w/a.rs\n+++ /w/a.rs\n x\n";
+        let a = "--- /w/a.rs\n+++ /w/a.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let names = [
+            ("/w/b.rs", "b.rs".to_owned()),
+            ("/w/a.rs", "a.rs".to_owned()),
+        ];
+        let named_a = a.replacen("/w/", "", 2);
+        let named_b = b.replacen("/w/", "", 2);
+        for diff in [[a, b].concat(), [b, a].concat()] {
+            let expected = [&*named_a, &*named_b].concat();
+            assert_eq!(named_diff(&diff, &names, true), expected);
+        }
+        // With the rename of a file the order is that of the steps.
+        let diff = ["rename /w/c.rs -> /w/b.rs\n", b, a].concat();
+        let expected = ["rename /w/c.rs -> /w/b.rs\n", &named_b, &named_a].concat();
+        assert_eq!(named_diff(&diff, &names, false), expected);
     }
 
     #[test]
