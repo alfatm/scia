@@ -6,8 +6,8 @@
   filter and join in one call, and only what it prints comes back. What a list lacks is told whatever the code keeps, and an edit
   is written only after its preview was shown. `scia setup --repl` connects it. The code is not confined, so it is not the default.
 - **A symbol is found while a build runs.** A build script that replaces Rust files, as helix's does with the grammars it fetches,
-  took one away between the listing and the reading; the search ended there, and `refs "Type/new"` said `symbol_not_found`, most
-  often for the first question after the start of the server. `delete` still refuses then.
+  took one away between the listing and the reading; the search ended there, and `refs "Type/new"` could say `symbol_not_found`
+  to the first question after the start of the server. Now all is read again.
 - **`find` no longer loses Rust symbols in a project with many names.** rust-analyzer stops at 128 names that have the letters in
   this order, and those that hold the word itself were often not among them: `find set` gave 1 function of 12 in scia's own
   code. What the files define is now added. Such a list still says `NOT COMPLETE`, because a macro may write more.

@@ -266,12 +266,20 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// The Rust files whose contents are wanted, by the paths that the server has for them, with these contents.
 fn reading(
     session: &Session,
-    wanted: impl FnMut(&str) -> bool,
+    mut wanted: impl FnMut(&str) -> bool,
 ) -> Result<Vec<(String, String)>, String> {
-    read_below(session.root(), wanted, || {
-        let late = || "the time ran out; raise --timeout".to_owned();
-        session.has_time().then_some(()).ok_or_else(late)
+    steady(|| {
+        read_below(session.root(), &mut wanted, || {
+            let late = || "the time ran out; raise --timeout".to_owned();
+            session.has_time().then_some(()).ok_or_else(late)
+        })
     })
+}
+
+/// A build or a checkout may take away what was listed a moment ago, and it may be back a moment later. So nothing is left
+/// out: all is read again.
+fn steady<T>(mut read: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    read().or_else(|_| read()).or_else(|_| read())
 }
 
 fn read_below(
@@ -282,9 +290,7 @@ fn read_below(
     let mut found = Vec::new();
     for (path, shown) in sources(root, &in_time)? {
         in_time()?;
-        let Some(bytes) = unless_gone(&path, std::fs::read(&path))? else {
-            continue;
-        };
+        let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         let contents = String::from_utf8_lossy(&bytes);
         if wanted(&contents) {
             // Outside of the workspace only the link has a path in it.
@@ -296,19 +302,9 @@ fn read_below(
     Ok(found)
 }
 
-/// What was read, or nothing when it is gone since it was listed: a build or a checkout replaces files at any time, and none
-/// that is not there can hold what is searched.
-fn unless_gone<T>(path: &Path, read: std::io::Result<T>) -> Result<Option<T>, String> {
-    match read {
-        Ok(read) => Ok(Some(read)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{}: {error}", path.display())),
-    }
-}
-
 /// Some Rust file of the workspace.
 pub fn any_file(session: &Session) -> Option<String> {
-    let files = sources(session.root(), || Ok(())).ok()?;
+    let files = steady(|| sources(session.root(), || Ok(()))).ok()?;
     // The server takes none that a link leads out to.
     let mut inside = files
         .into_iter()
@@ -324,20 +320,23 @@ pub fn sources(
     root: &Path,
     in_time: impl Fn() -> Result<(), String>,
 ) -> Result<BTreeMap<PathBuf, PathBuf>, String> {
+    let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
     let mut found = BTreeMap::new();
     let mut seen = BTreeSet::from([root.to_owned()]);
     let mut directories = vec![root.to_owned()];
     while let Some(directory) = directories.pop() {
         in_time()?;
-        let entries = unless_gone(&directory, std::fs::read_dir(&directory))?;
-        for entry in entries.into_iter().flatten() {
-            let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
+        let entries = std::fs::read_dir(&directory).map_err(|error| failed(&directory, error))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| failed(&directory, error))?;
             let path = entry.path();
             let hidden = entry.file_name().as_encoded_bytes().starts_with(b".");
             let rust = path.extension().is_some_and(|extension| extension == "rs");
-            // Also a link to nothing.
-            let Some(canonical) = unless_gone(&path, path.canonicalize())? else {
-                continue;
+            let canonical = match path.canonicalize() {
+                Ok(canonical) => canonical,
+                // A link to nothing.
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => return Err(failed(&path, error)),
             };
             let directory = canonical.is_dir();
             let built = path.join("CACHEDIR.TAG").is_file();
@@ -840,7 +839,7 @@ mod tests {
     }
 
     #[test]
-    fn what_is_gone_since_it_was_listed_does_not_end_the_search() {
+    fn all_is_read_again_when_a_build_takes_something_away() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
         for file in ["a.rs", "b.rs", "built/c.rs"] {
@@ -854,16 +853,21 @@ mod tests {
             asked.set(asked.get() + 1);
             match asked.get() {
                 2 => std::fs::remove_dir_all(root.join("built")).unwrap(),
-                3 => std::fs::remove_file(root.join("a.rs")).unwrap(),
+                // The second time: the root, and a file that is there again for the third.
+                4 => std::fs::remove_file(root.join("a.rs")).unwrap(),
+                5 => std::fs::write(root.join("a.rs"), "fn g() {}").unwrap(),
                 _ => {}
             }
             Ok(())
         };
-        let found = read_below(&root, |_| true, build).unwrap();
-        assert_eq!(found, [("b.rs".to_owned(), "fn f() {}".to_owned())]);
-        // What is there and cannot be read may hold the name.
-        let failed = std::io::Error::from(ErrorKind::PermissionDenied);
-        assert!(unless_gone::<()>(&root, Err(failed)).is_err());
+        let found = steady(|| read_below(&root, |_| true, build)).unwrap();
+        let file = |name: &str, text: &str| (name.to_owned(), text.to_owned());
+        assert_eq!(
+            found,
+            [file("a.rs", "fn g() {}"), file("b.rs", "fn f() {}")]
+        );
+        // What stays unread may hold the name.
+        assert!(steady(|| read_below(&root.join("built"), |_| true, build)).is_err());
     }
 
     #[test]
