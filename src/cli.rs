@@ -31,6 +31,7 @@ const MAX_SYMBOLS: usize = 20;
 #[derive(Debug, Clone, Parser)]
 #[command(
     name = "scia",
+    version,
     disable_help_subcommand = true,
     arg_required_else_help = false,
     after_help = "`scia backend session|trust|capabilities|recovery|state …` manages the language servers behind it.\n`scia mcp` alone serves the commands as tools to an MCP client over standard input and output.\n`scia hint` is for the hook of Claude Code that `setup` installs."
@@ -730,7 +731,10 @@ pub fn parse(arguments: &[OsString]) -> Parsed {
         Err(error) => error,
     };
     let text = error.render().to_string();
-    if error.kind() == ErrorKind::DisplayHelp {
+    if matches!(
+        error.kind(),
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+    ) {
         return Parsed::Exit(Report {
             text,
             exit: 0,

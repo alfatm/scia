@@ -134,6 +134,13 @@ impl From<lspctl::Failure> for Failure {
             "after_change" => "after_change",
             _ => "never",
         };
+        let mut message = failure.message.clone();
+        if failure.code == "owner_build_incompatible" {
+            let server = failure.data["server"].as_str().unwrap_or("NAME");
+            message.push_str(&format!(
+                " Run `scia backend session stop --workspace . --server {server}` and ask again."
+            ));
+        }
         Self {
             code,
             exit,
@@ -148,7 +155,7 @@ impl From<lspctl::Failure> for Failure {
                 "message": failure.message,
                 "data": bounded(failure.data),
             })),
-            message: failure.message,
+            message,
         }
     }
 }
@@ -2130,6 +2137,27 @@ mod tests {
             assert!(told[shown + 1].starts_with(&rest), "{told:?}");
             assert!(told[shown + 2].starts_with("and 4 outside"), "{told:?}");
         }
+    }
+
+    #[test]
+    fn the_refusal_of_a_server_of_another_build_holds_the_command_that_stops_it() {
+        let refused = Failure::from(lspctl::Failure {
+            category: "unavailable".to_owned(),
+            code: "owner_build_incompatible".to_owned(),
+            message: "Another build.".to_owned(),
+            stage: "discover_owner".to_owned(),
+            delivery: "not_sent".to_owned(),
+            retry: "after_change".to_owned(),
+            data: json!({"server": "rust"}),
+            exit_code: 4,
+            partial_result: None,
+            server_error: None,
+        });
+        assert_eq!(refused.code, "backend_unavailable");
+        assert_eq!(
+            refused.message,
+            "Another build. Run `scia backend session stop --workspace . --server rust` and ask again."
+        );
     }
 
     #[test]
