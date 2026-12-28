@@ -33,6 +33,12 @@ impl Mentions {
         }
     }
 
+    pub fn append(&mut self, others: Self) {
+        self.total += others.total;
+        let free = SHOWN.saturating_sub(self.shown.len());
+        self.shown.extend(others.shown.into_iter().take(free));
+    }
+
     /// A line for each, for a warning.
     pub fn listed(&self, name: &str) -> String {
         let field =

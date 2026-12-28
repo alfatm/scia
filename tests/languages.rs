@@ -1080,6 +1080,292 @@ fn a_definition_in_a_component_is_replaced_as_a_whole() {
     }
 }
 
+/// What a deletion is refused with.
+#[track_caller]
+fn not_deleted(fixture: &Fixture, symbol: &str, file: &str) -> (String, Value) {
+    let delete = ["delete", symbol, "--file", file, "--timeout", "2m"];
+    let answer = fixture.run(&delete);
+    let answer: Value = serde_json::from_slice(&answer.stdout).unwrap();
+    assert_eq!(answer["ok"], false, "{symbol}: {answer}");
+    let error = &answer["error"];
+    (error["code"].as_str().unwrap().to_owned(), error.clone())
+}
+
+/// `file:line` of the lines that a refusal lists.
+fn mentioned(fixture: &Fixture, symbol: &str, file: &str) -> Vec<String> {
+    let (code, error) = not_deleted(fixture, symbol, file);
+    assert_eq!(code, "still_mentioned", "{symbol}: {error}");
+    lines_of(&error["data"]["mentions"])
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn an_unused_definition_of_a_script_is_deleted_with_its_comment() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let tools = "packages/api/src/tools.ts";
+        let kept = "export const used = 1;\n";
+        let deleted = [
+            (
+                "arrow",
+                "/** Adds. */\nexport const arrow = (a: number) => {\n  return a + 1;\n};\n",
+            ),
+            // It mentions and calls itself.
+            (
+                "anew",
+                "/**\n * See {@link anew}.\n */\n// eslint-disable-next-line no-empty\nexport function anew(): void {\n  anew();\n}\n",
+            ),
+            ("Shape", "export type Shape = {\n  side: number;\n};\n"),
+            ("Side", "export interface Side {\n  side: number;\n}\n"),
+            ("Kind", "export enum Kind {\n  One,\n}\n"),
+            ("Box", "export class Box {\n  side = 1;\n  grow() {}\n}\n"),
+            ("words", "const words = [\"a\", \"b\"]\n"),
+        ];
+        let texts = deleted.map(|(_, text)| text);
+        fixture.write(tools, &format!("{kept}\n{}", texts.join("\n")));
+        let user = "import { used } from \"../../api/src/tools\";\nexport const more = used;\n";
+        fixture.write("packages/ui/src/more.ts", user);
+        for (at, (symbol, _)) in deleted.iter().enumerate() {
+            let preview = fixture.scia(&["delete", symbol, "--file", tools]);
+            assert_eq!(preview["meta"]["completeness"], "unknown", "{preview}");
+            assert!(warnings(&preview).contains(&"delete_scope"), "{preview}");
+            let id = preview["result"]["previewId"].as_str().unwrap();
+            fixture.scia(&["apply", id]);
+            let left = texts[at + 1..].join("\n");
+            let gap = if left.is_empty() { "" } else { "\n" };
+            assert_eq!(
+                fixture.text(tools),
+                format!("{kept}{gap}{left}"),
+                "{symbol}"
+            );
+        }
+    }
+}
+
+/// The server lists none of these uses.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn what_a_script_may_still_use_is_shown_before_it_is_deleted() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let tools = "packages/api/src/tools.ts";
+        fixture.write(
+            tools,
+            "export function start() {}\nexport function byName() {}\nexport function typed() {}\nfunction hidden() {}\nexport class Port {\n  send() {}\n  close() {}\n  private own() {}\n  private inner() {}\n}\nexport const table = 1;\n",
+        );
+        fixture.write(
+            "packages/ui/src/any.ts",
+            "import * as tools from \"../../api/src/tools\";\nconst all: any = tools;\nall.start();\nexport const name = \"byName\";\ntools.typed();\n// hidden, and own\n",
+        );
+        let any = |line: u32| format!("packages/ui/src/any.ts:{line}");
+        // The second line gives everything to a value without a type.
+        assert_eq!(mentioned(&fixture, "start", tools), [any(2), any(3)]);
+        assert_eq!(mentioned(&fixture, "byName", tools), [any(2), any(4)]);
+        assert_eq!(mentioned(&fixture, "table", tools), [any(2)]);
+        let (code, error) = not_deleted(&fixture, "typed", tools);
+        assert_eq!(code, "still_used", "{error}");
+        assert_eq!(lines_of(&error["data"]["uses"]), [any(5)]);
+
+        // An object of the same shape: no server connects the two.
+        let port = "import { Port } from \"../../api/src/tools\";\nconst send = (port: { send(): void }) => port.send();\nsend(new Port());\n";
+        fixture.write("packages/ui/src/port.ts", port);
+        let lines = ["packages/ui/src/port.ts:2", "packages/ui/src/port.ts:3"];
+        assert_eq!(mentioned(&fixture, "Port/send", tools), lines);
+
+        // What is only declared private can be reached so.
+        let inner = "import { Port } from \"../../api/src/tools\";\nnew Port()[\"inner\"]();\n";
+        fixture.write("packages/ui/src/inner.ts", inner);
+        let line = ["packages/ui/src/inner.ts:2"];
+        assert_eq!(mentioned(&fixture, "Port/inner", tools), line);
+
+        for symbol in ["hidden", "Port/close"] {
+            fixture.scia(&["delete", symbol, "--file", tools]);
+        }
+        let checked = ["delete", "start", "--file", tools, "--mentions-checked"];
+        let preview = fixture.scia(&checked);
+        let id = preview["result"]["previewId"].as_str().unwrap();
+        fixture.scia(&["apply", id]);
+        assert!(!fixture.text(tools).contains("start"));
+    }
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn what_is_used_out_of_sight_of_a_script_is_not_deleted() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let page = "packages/ui/src/routes/+page.ts";
+    fixture.write(
+        page,
+        "export const load = () => ({});\nfunction rest() {}\n",
+    );
+    // A test alone does not load it.
+    fixture.write(
+        "packages/ui/src/routes/page.test.ts",
+        "import \"./+page\";\n",
+    );
+    let given_on = "packages/ui/src/lib/parts.ts";
+    fixture.write(given_on, "export const part = 1;\n");
+    fixture.write(
+        "packages/ui/src/lib/index.ts",
+        "export * from \"./parts\";\n",
+    );
+    let forms = "packages/ui/src/lib/forms.ts";
+    let text = "export const kept = 1;\nconst one = 1, two = 2;\nconst { left } = { left: 1 };\nconst made = new Map();\nexport default function main() {}\n@mark\nclass Marked {}\nclass Child extends Map {\n  onOpen() {}\n}\nclass Plain {\n  toJSON() {}\n  size = 1;\n}\nclass Counted {\n  static all = new Map();\n}\nnamespace Inner {\n  export const inside = 1;\n}\nfunction mark(...all: unknown[]): any {}\n@mark\nclass Component {\n  onInit() {}\n}\nfunction over(a: string): void;\nfunction over(a: unknown) {}\ntype Pair = 1;\nconst Pair = 1;\nconst list = [1]\nfunction between() {}\n[2].forEach(over);\nclass Generic<T extends string> {\n  lonely() {}\n}\nexport { Component, Generic };\n";
+    fixture.write(forms, text);
+    fixture.write(
+        "packages/ui/src/lib/kept.ts",
+        "import { kept } from \"./forms\";\nkept;\n",
+    );
+    fixture.write("packages/ui/src/global.d.ts", "interface Shared {}\n");
+    fixture.write("packages/ui/src/page.js", "function clicked() {}\n");
+    let card = "packages/ui/src/Card.svelte";
+    fixture.write(
+        card,
+        "<script lang=\"ts\">\n  export function focus() {}\n</script>\n",
+    );
+    for (symbol, file, reason) in [
+        ("load", page, "apart from tests no import"),
+        ("part", given_on, "lib/index.ts gives on all"),
+        ("one", forms, "together with others"),
+        ("left", forms, "together with others"),
+        ("made", forms, "a part of it is computed"),
+        ("main", forms, "the default export"),
+        ("Marked", forms, "a decorator"),
+        ("Child/onOpen", forms, "Child extends another class"),
+        ("Plain/toJSON", forms, "the language itself"),
+        ("Plain/size", forms, "of the kind field"),
+        ("Counted", forms, "a part of it is computed"),
+        ("Component/onInit", forms, "a decorator of Component"),
+        ("between", forms, "no `;`"),
+        ("Inner/inside", forms, "Inner needs it"),
+        ("Shared", "packages/ui/src/global.d.ts", "only declares"),
+        ("focus", card, "a component exports it"),
+    ] {
+        let (code, error) = not_deleted(&fixture, symbol, file);
+        assert_eq!(code, "delete_refused", "{symbol}: {error}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains(reason), "{symbol}: {message}");
+    }
+    let pair = ["delete", "Pair", "--file", forms, "--kind", "constant"];
+    let pair: Value = serde_json::from_slice(&fixture.run(&pair).stdout).unwrap();
+    assert_eq!(pair["error"]["code"], "delete_refused", "{pair}");
+    fixture.scia(&["delete", "rest", "--file", page]);
+    fixture.scia(&["delete", "Generic/lonely", "--file", forms]);
+    // Once somebody imports the index, its files are parts of a program.
+    let user = "import { kept } from \"./lib\";\n";
+    fixture.write("packages/ui/src/user.ts", user);
+    // Without its last export the file is no module, and the index could not give it on.
+    let index = "packages/ui/src/lib/index.ts:1";
+    assert_eq!(mentioned(&fixture, "part", given_on), [index]);
+    fixture.write(given_on, "export const part = 1;\nexport const more = 1;\n");
+    fixture.scia(&["delete", "part", "--file", given_on]);
+}
+
+/// What an alias or the name of a package stands for only the server knows.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn who_takes_a_whole_script_is_found_behind_an_alias() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let tsconfig = TSCONFIG.replace(
+            "\"noEmit\": true",
+            "\"noEmit\": true, \"paths\": {\"parts/*\": [\"./src/widgets/*\"]}",
+        );
+        fixture.write("packages/ui/tsconfig.json", &tsconfig);
+        let widget = "packages/ui/src/widgets/button.ts";
+        fixture.write(widget, "export const lonely = 1;\n");
+        let debug = "packages/ui/src/debug.ts";
+        fixture.write(debug, "export const lonely = 1;\n");
+        fixture.write("packages/ui/node_modules/debug/index.d.ts", "export {};\n");
+        fixture.write(
+            "packages/api/package.json",
+            "{\"name\": \"@m/api\", \"types\": \"src/index.ts\"}\n",
+        );
+        let entry = "packages/api/src/index.ts";
+        fixture.write(entry, "export const lonely = 1;\n");
+        let modules = fixture.path("mono/packages/ui/node_modules/@m");
+        std::fs::create_dir(&modules).unwrap();
+        std::os::unix::fs::symlink(fixture.path("mono/packages/api"), modules.join("api")).unwrap();
+        fixture.write(
+            "packages/ui/src/whole.ts",
+            "import * as button from \"parts/button\";\nimport * as api from \"@m/api\";\nimport * as debug from \"debug\";\nObject.values(button);\nObject.values(api);\nObject.values(debug);\n",
+        );
+        let whole = |line: u32| [format!("packages/ui/src/whole.ts:{line}")];
+        assert_eq!(mentioned(&fixture, "lonely", widget), whole(4));
+        let named = "packages/api/package.json:1".to_owned();
+        let lines = [vec![named], whole(5).to_vec()].concat();
+        assert_eq!(mentioned(&fixture, "lonely", entry), lines);
+        // The package of this name is another module.
+        let (code, error) = not_deleted(&fixture, "lonely", debug);
+        assert_eq!(code, "delete_refused", "{error}");
+
+        fixture.write(
+            "packages/ui/src/glob.ts",
+            "export const all = (import.meta as any).glob;\nimport.meta.glob(\"./widgets/*.ts\");\n",
+        );
+        let lines = [
+            vec!["packages/ui/src/glob.ts:2".to_owned()],
+            whole(4).to_vec(),
+        ]
+        .concat();
+        assert_eq!(mentioned(&fixture, "lonely", widget), lines);
+    }
+}
+
+/// Another package is given the declarations that were built, and the server takes them for other symbols.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_use_of_the_built_copy_is_shown() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let package = "{\"name\": \"@m/api\", \"types\": \"dist/index.d.ts\"}\n";
+        fixture.write("packages/api/package.json", package);
+        let tools = "packages/api/src/tools.ts";
+        fixture.write(
+            tools,
+            "export function lonely() {}\nexport const other = 1;\n",
+        );
+        fixture.write("packages/api/src/index.ts", "export * from \"./tools\";\n");
+        fixture.write(
+            "packages/api/dist/index.d.ts",
+            "export * from \"./tools\";\n",
+        );
+        fixture.write(
+            "packages/api/dist/tools.d.ts",
+            "export declare function lonely(): void;\nexport declare const other = 1;\n",
+        );
+        let modules = fixture.path("mono/packages/ui/node_modules/@m");
+        std::fs::create_dir(&modules).unwrap();
+        std::os::unix::fs::symlink(fixture.path("mono/packages/api"), modules.join("api")).unwrap();
+        let user = "packages/ui/src/built.ts";
+        fixture.write(user, "import { lonely } from \"@m/api\";\nlonely();\n");
+        assert_eq!(mentioned(&fixture, "lonely", tools), [format!("{user}:1")]);
+        let rename = fixture.scia(&["rename", "lonely", "alone", "--file", tools]);
+        let told = rename["meta"]["warnings"].to_string();
+        assert!(told.contains(&format!("{user}:1")), "{rename}");
+    }
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_definition_in_a_component_is_deleted() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let card = "packages/ui/src/Card.svelte";
+    let head = "<script lang=\"ts\">\n  let shown = $state(1);\n";
+    let text = format!(
+        "{head}  function click() {{}}\n  function named() {{}}\n\n  // Kept.\n  function lonely() {{\n    shown = 2;\n  }}\n</script>\n\n<button onclick={{click}} title=\"named\">{{shown}}</button>\n"
+    );
+    fixture.write(card, &text);
+    let (code, error) = not_deleted(&fixture, "click", card);
+    assert_eq!(code, "still_used", "{error}");
+    assert_eq!(mentioned(&fixture, "named", card), [format!("{card}:12")]);
+    let preview = fixture.scia(&["delete", "lonely", "--file", card]);
+    let id = preview["result"]["previewId"].as_str().unwrap();
+    fixture.scia(&["apply", id]);
+    let lonely = "  function lonely() {\n    shown = 2;\n  }\n";
+    assert_eq!(fixture.text(card), text.replace(lonely, ""));
+}
+
 /// Why the answer cannot be trusted with a component.
 fn told_of_others(answer: &Value) -> String {
     let mut told = answer["meta"]["warnings"].as_array().unwrap().iter();

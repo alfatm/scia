@@ -10,13 +10,15 @@ use std::path::Path;
 use lspctl::ExpectedTarget;
 use serde_json::{Value, json};
 
-use crate::backend::Session;
+use crate::backend::{Answer, Session};
 use crate::cli::SymbolArgs;
+use crate::delete_in_script::{self, Removable, removable};
 use crate::edit::{MAX_REFERENCES, advised, complete, created, range_edit, shared_line};
 use crate::mentions::{Mentions, SHOWN, is_word};
 use crate::navigation::{self, Occurrence, Refs};
 use crate::output::{Exit, Failure, Warning};
 use crate::pages::Page;
+use crate::projects::is_rust;
 use crate::resolve::{Target, range_unknown, resolve_named};
 use crate::rust_text::sources;
 use crate::symbols::{Precision, Symbol, SymbolKind};
@@ -51,27 +53,26 @@ pub fn delete(
     if symbol.precision != Precision::Definition {
         return Err(range_unknown(symbol));
     }
-    let source = file.snapshot.text();
-    if let Some(reason) = out_of_reach(&target) {
-        return Err(refused(symbol, &reason));
-    }
-    let lines = lines(source, &symbol.range, symbol.depth() > 0)?;
+    let removable = if is_rust(&file.file) {
+        out_of_reach(&target).map_or(Ok(None), Err)
+    } else {
+        removable(&target).map(Some)
+    };
+    let removable = removable.map_err(|reason| refused(symbol, &reason))?;
+    let own = removable.as_ref().map_or(&symbol.range, |own| &own.range);
+    let lines = lines(file.snapshot.text(), own, symbol.depth() > 0)?;
 
     let place = Occurrence::of(&target)?;
-    let references = place.ask(session, |backend, file, at| {
-        backend.references(file, at, true, MAX_REFERENCES)
-    })?;
-    complete(&references)?;
-    let uses = navigation::uses(session, &target, &references)?;
-    if !uses.declared {
-        let reason = "the server does not list its own definition, so it does not know this code: it may be behind an inactive cfg, or in a file that no module names";
-        return Err(refused(symbol, reason));
-    }
-    if uses.elsewhere > 0 {
-        return Err(still_used(session, &target, &place, uses.elsewhere));
-    }
-    if !checked {
-        nowhere_mentioned(session, &target)?;
+    if let Some(removable) = &removable {
+        unused_in_scripts(session, &target, removable, &place, checked)?;
+    } else {
+        let references = place.ask(session, |backend, file, at| {
+            backend.references(file, at, true, MAX_REFERENCES)
+        })?;
+        unused(session, &target, own, &place, &references)?;
+        if !checked {
+            nowhere_mentioned(session, &target)?;
+        }
     }
 
     let edit = range_edit(file, lines, String::new());
@@ -81,11 +82,84 @@ pub fn delete(
     }];
     let preview = session.once(|backend| backend.preview_edit(&edit, &file.evidence, &expected));
     let result = created(session, preview.map_err(advised)?.as_ref())?;
+    let message = match &removable {
+        None => {
+            "that nothing uses it is likely and not proven, for example when a macro puts its name together: build after the apply"
+        }
+        Some(own) if own.exported => {
+            "that nothing uses it is likely and not proven: it is exported, and what is outside of this workspace, or takes it by a name that is put together, is not known; `apply --diagnostics` tells what no longer compiles"
+        }
+        Some(_) => {
+            "that nothing uses it is likely and not proven, for example when its name is put together: `apply --diagnostics` tells what no longer compiles"
+        }
+    };
     let warning = Warning {
         code: "delete_scope",
-        message: "that nothing uses it is likely and not proven, for example when a macro puts its name together: build after the apply".to_owned(),
+        message: message.to_owned(),
     };
     Ok((result, warning))
+}
+
+/// Refuses when the server knows a use, or does not know the definition itself.
+fn unused(
+    session: &mut Session,
+    target: &Target,
+    own: &Range<usize>,
+    place: &Occurrence,
+    references: &Answer,
+) -> Result<(), Failure> {
+    complete(references)?;
+    let uses = navigation::uses(session, target, own, references)?;
+    if !uses.declared {
+        let reason = if is_rust(&target.file.file) {
+            "the server does not list its own definition, so it does not know this code: it may be behind an inactive cfg, or in a file that no module names"
+        } else {
+            "the server does not list its own definition, so it does not know this code"
+        };
+        return Err(refused(&target.symbol, reason));
+    }
+    if uses.elsewhere > 0 {
+        return Err(still_used(session, target, own, place, uses.elsewhere));
+    }
+    Ok(())
+}
+
+fn unused_in_scripts(
+    session: &mut Session,
+    target: &Target,
+    removable: &Removable,
+    place: &Occurrence,
+    checked: bool,
+) -> Result<(), Failure> {
+    let everywhere = place.ask_everywhere(session, false, |backend, file, at| {
+        backend.references(file, at, true, MAX_REFERENCES)
+    })?;
+    unused(session, target, &removable.range, place, &everywhere.answer)?;
+    let whole = if removable.exported {
+        let whole = delete_in_script::taken_whole(session, target, removable.last)?;
+        whole.map_err(|reason| refused(&target.symbol, &reason))?
+    } else {
+        Vec::new()
+    };
+    if checked {
+        return Ok(());
+    }
+    let mentions =
+        delete_in_script::mentions(session, target, removable, place, &everywhere, &whole)?;
+    if mentions.total == 0 {
+        return Ok(());
+    }
+    let last = if removable.last {
+        " (nothing else is exported there, so without it the file is no module)"
+    } else {
+        ""
+    };
+    let message = format!(
+        "the server knows of no use of {}, but {} other lines may mean it: they hold the name, or take all that its file exports{last}, and it does not see a use through a value of type `any`, by a string, or in a file that it does not read; when none of the lines means it, run this again with --mentions-checked",
+        target.symbol.qualified(),
+        mentions.total
+    );
+    Err(mentions.refusal(message))
 }
 
 fn refused(symbol: &Symbol, reason: &str) -> Failure {
@@ -96,17 +170,24 @@ fn refused(symbol: &Symbol, reason: &str) -> Failure {
     Failure::new("delete_refused", Exit::Conflict, message)
 }
 
-fn still_used(session: &mut Session, target: &Target, place: &Occurrence, total: usize) -> Failure {
+fn still_used(
+    session: &mut Session,
+    target: &Target,
+    own: &Range<usize>,
+    place: &Occurrence,
+    total: usize,
+) -> Failure {
     let options = Refs {
         count: false,
         page: Page::first(SHOWN),
         within: None,
         group: true,
         source: false,
-        declaration: false,
+        // One server takes `export { a } from` for one.
+        declaration: true,
         unresolved: SHOWN,
     };
-    let own = target.file.snapshot.display_lines(&target.symbol.range);
+    let own = target.file.snapshot.display_lines(own);
     let inside = |item: &Value| {
         let line = item["line"].as_u64().unwrap_or_default();
         let own = own.map(|(first, last)| u64::from(first)..=u64::from(last));
@@ -134,9 +215,6 @@ fn still_used(session: &mut Session, target: &Target, place: &Occurrence, total:
 /// Why something may use the definition that no list of references would show; `None` when its text rules that out.
 fn out_of_reach(target: &Target) -> Option<String> {
     let (file, symbol) = (&target.file, &target.symbol);
-    if !file.file.ends_with(".rs") {
-        return Some("only Rust is supported".to_owned());
-    }
     let kinds = [
         SymbolKind::Function,
         SymbolKind::Method,
@@ -326,7 +404,9 @@ fn lines(source: &str, definition: &Range<usize>, enclosed: bool) -> Result<Rang
     if gap_above && !line_below.is_empty() && line_below.trim().is_empty() {
         return Ok(start..end + line_below.len());
     }
-    let block_ends = below.is_empty() || line_below.trim_start().starts_with('}');
+    let block_ends = below.is_empty()
+        || line_below.trim_start().starts_with('}')
+        || line_below.trim_start().starts_with("</");
     match line_above {
         Some((true, length)) if block_ends => Ok(start - length..end),
         _ => Ok(start..end),

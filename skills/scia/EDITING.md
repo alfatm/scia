@@ -62,17 +62,20 @@ scia delete never_called --file src/service.rs
 ```
 
 It takes a Rust function, type, trait or constant that is not `pub`, with its doc comments, attributes, and the comments
-right above it.
+right above it. In TypeScript, JavaScript and Svelte it takes a function, class, type, enum or constant at the top level of a
+file, exported or not, and a method of a class, with its `/** … */`.
 
 - `still_used`: `uses` lists where, also in tests. Change those first, or leave the code.
 - `still_mentioned`: the server knows of no use, but the name stands on the lines under `mentions`. It does not see macro
   bodies, code behind an inactive `cfg`, names in strings such as `#[serde(default = "name")]`, and every use of a file
   that two crates share, such as `tests/common/mod.rs`. Hidden directories and files other than `.rs` are not searched. Look at each line (`mentionsTruncated`: `rg -w NAME` has the
   rest). Only when none means this definition, run it again with `--mentions-checked`.
+  In scripts the lines are uses through a value of type `any`, strings, comments, other files, and lines that take all that
+  the file exports, such as `Object.values(all)` after `import * as all`: that one is a use although the name is not in it.
 - `delete_refused`: something out of sight may use it, and the message says what. When you know that nothing does, use an
   ordinary edit.
 
-Build after the apply.
+Build after the apply; in TypeScript and Svelte `scia apply ID --diagnostics` tells what no longer compiles.
 
 ## Fixes and refactorings of the server
 

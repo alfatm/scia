@@ -40,7 +40,7 @@ section 7. The MVP is not the whole catalogue: a P1 or P2 that is open does not 
 | EDIT-01 | P0 | done | `a_rename_reaches_every_file_that_uses_the_symbol`, `a_rename_that_cannot_be_trusted_is_refused`, `a_rename_names_the_text_that_keeps_the_old_name` | |
 | EDIT-02 | P0 | done | `a_replacement_is_previewed_then_written_exactly_once`, `edits_keep_every_other_byte` | |
 | EDIT-03 | P0 | done | `insertions_stand_on_lines_of_their_own` | |
-| EDIT-04 | P1 | part | `an_unused_definition_is_deleted_with_its_lines`, `what_something_may_still_use_is_not_deleted` | the uses are not looked for again at the apply, so one written after the preview is found by the build only; what is `pub` is always refused |
+| EDIT-04 | P1 | part | `an_unused_definition_is_deleted_with_its_lines`, `what_something_may_still_use_is_not_deleted`; in scripts `an_unused_definition_of_a_script_is_deleted_with_its_comment`, `what_a_script_may_still_use_is_shown_before_it_is_deleted`, `what_is_used_out_of_sight_of_a_script_is_not_deleted`, `a_definition_in_a_component_is_deleted` | the uses are not looked for again at the apply, so one written after the preview is found by the build only; what is `pub` in Rust is always refused |
 | EDIT-05 | P1 | open | | |
 | EDIT-06 | P1/P2 | open | | |
 | EDIT-07 | P2 | part | the first test of DIA-04 | extraction and inlining within one file only; no move, no change of a signature, no rename of files |

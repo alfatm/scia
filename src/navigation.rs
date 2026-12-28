@@ -956,7 +956,13 @@ pub struct Uses {
     pub elsewhere: usize,
 }
 
-pub fn uses(session: &Session, target: &Target, references: &Answer) -> Result<Uses, Failure> {
+/// `definition`: what of the file belongs to it.
+pub fn uses(
+    session: &Session,
+    target: &Target,
+    definition: &Range<usize>,
+    references: &Answer,
+) -> Result<Uses, Failure> {
     let encoding = references.result.evidence.position_encoding;
     let mut uses = Uses {
         declared: false,
@@ -965,10 +971,8 @@ pub fn uses(session: &Session, target: &Target, references: &Answer) -> Result<U
     for spot in spots(session, &references.result.result)? {
         let here = !spot.external && spot.file == target.file.file;
         let range = target.file.snapshot.byte_range(spot.name, encoding);
-        let own = range.filter(|range| {
-            let definition = &target.symbol.range;
-            here && definition.start <= range.start && range.end <= definition.end
-        });
+        let own = range
+            .filter(|range| here && definition.start <= range.start && range.end <= definition.end);
         match own {
             Some(own) => uses.declared |= own == target.symbol.selection,
             None => uses.elsewhere += 1,

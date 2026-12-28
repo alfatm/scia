@@ -165,7 +165,7 @@ Read from their documentation and sources on 2026-12-27. "Not told" means that w
 | Who says whose a name is | the language server | the language server | the language server | the language server | an index of their own from the syntax, some with types worked out by themselves |
 | Uses the language server does not know | **each line is shown** | not told | after a rename, the files that still hold the name | not told | seen as text is, as there is no server |
 | Rename | **always a preview; not written before the lines it leaves are looked at** | writes at once | writes at once, a preview if asked | none | GitNexus: a preview, then exactly that. The others: none |
-| Replace, insert, delete a symbol | yes; delete in Rust only | yes | yes | no | no |
+| Replace, insert, delete a symbol | yes | yes | yes | no | no |
 | Errors after an edit | in the changed files | on request | yes, also before writing | yes, by itself | no |
 | Languages | **3** tested | over 40 | 36 tested | by plugin | dozens; codebase-memory-mcp 165 |
 | "How does this work?" in one call | no | no | no | no | **yes** |
@@ -262,7 +262,7 @@ $ scia apply prv_…
 | `rename SYMBOL NEW_NAME` | refused unless every file it touches was among the symbol's references and is unchanged. It reaches the uses the server knows, not comments, strings or text files: the lines there that keep the old name are listed (`old_name_in_text`), to be changed by hand. When the name also stands where the server does not know what it is, as in macro bodies, behind an inactive `cfg` or in files it does not look into, the answer lists those lines (`still_mentioned`), and `apply` writes only with `--mentions-checked`: after you have looked |
 | `actions --file FILE (--text CODE \| --position L:C [--end L:C]) [--kind KIND]` | lists the fixes and refactorings the server offers for that code, such as an import, an extraction or an inlining |
 | `act TITLE`, with the same place | previews one of them. Refused when it changes other files or only runs a command of the server's (`action_refused`) |
-| `delete SYMBOL` | refused when the server knows a use (`still_used` lists them), when the name stands anywhere else in the Rust files (`still_mentioned`; `--mentions-checked` goes on after you have looked), and for what may be used out of its sight: what is `pub`, implements a trait, or has an attribute such as `#[test]` or `#[no_mangle]` (`delete_refused`). Rust only |
+| `delete SYMBOL` | refused when the server knows a use (`still_used` lists them), when the name stands anywhere else in the Rust files (`still_mentioned`; `--mentions-checked` goes on after you have looked), and for what may be used out of its sight: what is `pub`, implements a trait, or has an attribute such as `#[test]` or `#[no_mangle]` (`delete_refused`). In TypeScript, JavaScript and Svelte it shows the places that the server cannot judge, such as a use through `any`, and refuses for example a default export, what has a decorator, and what a file exports that only tests import |
 | `preview show ID`, `preview discard ID` | show the diff and why it can no longer be applied; drop it |
 | `apply ID [--diagnostics]` | refused when a file changed or the language server was restarted since the preview; a second apply writes nothing; `--diagnostics` tells which ones the change added to and removed from the files it wrote and, in TypeScript and Svelte, from those that use what it changed |
 | `receipt show ID`, `recovery status` | tell what an apply did, and which one was interrupted |

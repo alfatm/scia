@@ -8,6 +8,13 @@
 - **`apply --diagnostics` finds the errors in the files that use what you changed**, in TypeScript and Svelte. A changed parameter
   breaks the callers, which stand in other files, and only those that the edit wrote were compared before. The preview of such an
   edit names the option. For Rust `cargo check` still answers that.
+- **`delete` works in TypeScript, JavaScript and Svelte.** It takes a function, class, type, enum or constant at the top level of a
+  file, and a method of a class, with the documentation above it. What the server cannot see is shown first (`still_mentioned`):
+  uses through a value of type `any`, in strings, by an object of the same shape, and lines that take all that a file exports,
+  such as `import * as all`. It refuses what may be used from outside, for example what a file exports that nothing but a test
+  imports, as SvelteKit's `+page.ts`, and what has an effect when the file is loaded.
+- **A use of what another package was built from is shown** by `refs`, `rename` and `delete`. In a repository of several packages one
+  may read the declarations in `dist` of another, and the server takes the function there for a different one.
 - **Diagnostics of TypeScript are up to date with the server that `scia setup` installs.** It only publishes them, some time later,
   so `scia diagnostics` called them `unknown` and `apply --diagnostics` had nothing to compare.
 - **`replace` of an interface in a Svelte component no longer leaves a `}` behind.** The server ends such an interface before its
