@@ -802,12 +802,19 @@ fn grep(
         // Not `:(icase)`: with it git 2.56 finds nothing from a directory two levels below the repository.
         git.args(patterns);
         git.arg(":(exclude,glob)**/node_modules/**");
+        if scope.contains(&"--no-index") {
+            // What a repository around it ignores does not matter.
+            git.env("GIT_CEILING_DIRECTORIES", root.parent().unwrap_or(root));
+        }
         output(git.current_dir(root), time)
     };
-    let submodules = root.join(".gitmodules").is_file();
+    let mut above = root.ancestors();
+    let submodules = above.any(|directory| directory.join(".gitmodules").is_file());
     let mut found = grep(&["--untracked", "--no-recurse-submodules"]);
-    if found.is_err() {
-        // Not in a repository.
+    // In a directory that the repository around it ignores git finds nothing.
+    let ignored = found.as_ref().is_ok_and(Vec::is_empty) && is_ignored(root, time);
+    if found.is_err() || ignored {
+        // Not in a repository, or no part of it.
         found = grep(&["--no-index", "--exclude-standard"]);
     } else if submodules {
         // Git does not take both in one search.
@@ -822,6 +829,14 @@ fn grep(
         .filter(|name| !name.is_empty())
         .filter_map(|name| String::from_utf8(name.to_vec()).ok())
         .collect())
+}
+
+fn is_ignored(root: &Path, time: Duration) -> bool {
+    let mut git = Command::new("git");
+    // It prints what is ignored of the paths it is given.
+    git.args(["-c", "core.fsmonitor=false", "check-ignore", "."]);
+    let told = output(git.current_dir(root), time);
+    told.is_ok_and(|told| !told.is_empty())
 }
 
 /// How many bytes a search for the whole word prints, with the file and the number of each line, or with `count` for each
@@ -1156,6 +1171,29 @@ mod tests {
         git(&root, &["submodule", "--quiet", "add", "../module", "sub"]);
         std::fs::write(root.join("new.ts"), "Name").unwrap();
         assert_eq!(found(&root, "Name", false), ["new.ts", "sub/a.ts"]);
+
+        // In a workspace below the top of the repository.
+        git(
+            &root,
+            &["submodule", "--quiet", "add", "../module", "deep/sub"],
+        );
+        assert_eq!(found(&root.join("deep"), "Name", false), ["sub/a.ts"]);
+    }
+
+    #[test]
+    fn text_is_searched_in_a_directory_that_the_repository_ignores() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        git(&root, &["init", "--quiet"]);
+        std::fs::write(root.join(".gitignore"), "/tmp\n").unwrap();
+        let own = root.join("tmp/own");
+        std::fs::create_dir_all(own.join("built")).unwrap();
+        std::fs::write(own.join(".gitignore"), "built\n").unwrap();
+        for file in ["a.ts", "built/b.ts"] {
+            std::fs::write(own.join(file), "Name").unwrap();
+        }
+        assert_eq!(found(&own, "Name", false), ["a.ts"]);
+        assert_eq!(found(&root, "Name", false), [""; 0]);
     }
 
     #[test]
