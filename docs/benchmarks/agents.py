@@ -123,7 +123,9 @@ def read_opencode(log):
         part = event.get("part") or {}
         if event["type"] == "tool_use":
             state = part.get("state") or {}
-            calls[part["id"]] = {"name": part["tool"], "input": state.get("input")}
+            name = part["tool"]
+            name = SCIA + name.removeprefix("scia_") if name.startswith("scia_") else name
+            calls[part["id"]] = {"name": name, "input": state.get("input")}
             results[part["id"]] = {"content": state.get("output") or state.get("error") or "",
                 "is_error": state.get("status") == "error"}
         elif event["type"] == "text":

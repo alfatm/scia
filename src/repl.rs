@@ -5,10 +5,9 @@
 //!
 //! Python can write any file, whatever scia refuses. So a user has to ask for this tool.
 
-use std::io::{BufRead, BufReader, Error, ErrorKind, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -50,11 +49,11 @@ const COMMON: [&str; 7] = [
 
 type Asked<'a> = &'a dyn Fn(&Tool, &Map<String, Value>) -> Result<Value, String>;
 
+/// The agent names its session, because agents that run at the same time have one server and no name of their own there.
 #[derive(Default)]
 pub struct Repl {
     /// The last used is the last.
     sessions: Mutex<Vec<Session>>,
-    started: AtomicUsize,
 }
 
 #[derive(Clone)]
@@ -74,13 +73,11 @@ struct Python {
 struct Outcome {
     text: String,
     failed: bool,
-    /// The variables that the session has now.
-    names: Vec<String>,
 }
 
 struct Call<'a> {
     code: &'a str,
-    session: Option<&'a str>,
+    session: &'a str,
     timeout: Duration,
     bytes: usize,
 }
@@ -97,11 +94,14 @@ pub fn listed(tools: &[Tool]) -> Value {
             "type": "object",
             "properties": {
                 "code": {"type": "string", "description": "Python"},
-                "session": {"type": "string", "description": "The one an earlier answer named, to have its variables"},
+                "session": {
+                    "type": "string",
+                    "description": "A name of your own for this task, as `callers-of-apply`: calls with the same one share their variables",
+                },
                 "timeout": {"type": "string", "description": format!("As 5m [default: {}s]", TIMEOUT.as_secs())},
                 "max_output_bytes": {"type": "integer", "description": format!("[default: {bytes}]")},
             },
-            "required": ["code"],
+            "required": ["code", "session"],
         },
         "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
         "_meta": {"anthropic/alwaysLoad": true},
@@ -156,25 +156,27 @@ impl<'a> Call<'a> {
                 "{NAME} has no parameter {unknown:?}; it takes {known}"
             ));
         }
-        let code = given.get("code").and_then(Value::as_str);
-        let timeout = match given.get("timeout").and_then(Value::as_str) {
-            Some(text) => parse_duration(text).map_err(|why| format!("\"timeout\": {why}"))?,
-            None => TIMEOUT,
+        let text = |name: &str| {
+            let text = given.get(name).and_then(Value::as_str);
+            text.ok_or_else(|| format!("{NAME} needs {name:?}, a text"))
         };
-        let bytes = given.get("max_output_bytes").and_then(Value::as_u64);
+        let timeout = match given.get("timeout") {
+            Some(Value::Null) | None => TIMEOUT,
+            Some(given) => parse_duration(given.as_str().unwrap_or_default())
+                .map_err(|why| format!("\"timeout\": {why}"))?,
+        };
+        let bytes = match given.get("max_output_bytes") {
+            Some(Value::Null) | None => default_bytes(Format::Compact, NAME),
+            Some(given) => given
+                .as_u64()
+                .and_then(|bytes| usize::try_from(bytes).ok())
+                .ok_or("\"max_output_bytes\" takes a whole number")?,
+        };
         Ok(Self {
-            code: code.ok_or_else(|| format!("{NAME} needs \"code\", a text"))?,
-            session: given
-                .get("session")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty()),
+            code: text("code")?,
+            session: text("session")?,
             timeout,
-            bytes: match bytes {
-                Some(bytes) => usize::try_from(bytes)
-                    .unwrap_or(ALL_BYTES)
-                    .clamp(1, ALL_BYTES),
-                None => default_bytes(Format::Compact, NAME),
-            },
+            bytes,
         })
     }
 }
@@ -190,72 +192,41 @@ impl Repl {
     }
 
     fn run(&self, call: &Call, tools: &[Tool], ask: Asked) -> Result<Outcome, String> {
-        let known = call.session.map(|id| self.known(id)).transpose()?;
-        let is_new = known.is_none();
-        let session = match known {
-            Some(session) => session,
-            None => self.start(tools)?,
-        };
-        let ran = match session.python.try_lock() {
+        let id = call.session;
+        let session = self.session(id, tools).map_err(|error| {
+            format!("python_not_started: `{PYTHON}`: {error}; without it use `scia mcp`, which has a tool for each command")
+        })?;
+        // Behind another call of that name, which ends by its own time limit.
+        let ran = match session.python.lock() {
             Ok(mut python) => python.run(call, tools, ask),
-            Err(TryLockError::WouldBlock) => {
-                let id = session.id;
-                return Err(format!("session_busy: another call still runs in {id}"));
-            }
-            Err(TryLockError::Poisoned(_)) => Err(Error::from(ErrorKind::BrokenPipe)),
+            Err(_) => Err(ErrorKind::BrokenPipe.into()),
         };
-        let mut outcome = ran.map_err(|error| {
-            self.forget(&session.id);
+        ran.map_err(|error| {
+            let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            sessions.retain(|session| session.id != id);
             format!(
                 "session_ended: Python has stopped ({error}), and the variables are gone. If the code called `apply`, \
                  files may have been written: do not repeat it, ask `s.recovery_status()`"
             )
-        })?;
-        if is_new && !outcome.names.is_empty() {
-            let (id, names) = (&session.id, outcome.names.join(", "));
-            outcome.text = format!("session {id} keeps {names}\n{}", outcome.text);
-            self.keep(session);
-        }
-        Ok(outcome)
-    }
-
-    fn known(&self, id: &str) -> Result<Session, String> {
-        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        let place = sessions.iter().position(|session| session.id == id);
-        let place = place.ok_or_else(|| {
-            format!(
-                "session_unknown: there is no session {id:?}, or not any more, and its variables are gone: leave \
-                 `session` out, and set them again"
-            )
-        })?;
-        let session = sessions.remove(place);
-        sessions.push(session.clone());
-        Ok(session)
-    }
-
-    fn start(&self, tools: &[Tool]) -> Result<Session, String> {
-        let number = self.started.fetch_add(1, Ordering::Relaxed);
-        let python = Python::start(tools).map_err(|error| {
-            format!("python_not_started: `{PYTHON}`: {error}; without it use `scia mcp`, which has a tool for each command")
-        })?;
-        Ok(Session {
-            // Another server, before this one or beside it, may have had the same number.
-            id: format!("{}-{number}", std::process::id()),
-            python: Arc::new(Mutex::new(python)),
         })
     }
 
-    fn keep(&self, session: Session) {
+    /// The one of that name, or a new one.
+    fn session(&self, id: &str, tools: &[Tool]) -> std::io::Result<Session> {
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        sessions.push(session);
-        if sessions.len() > MAX_SESSIONS {
+        let known = sessions.iter().position(|session| session.id == id);
+        let session = match known {
+            Some(place) => sessions.remove(place),
+            None => Session {
+                id: id.to_owned(),
+                python: Arc::new(Mutex::new(Python::start(tools)?)),
+            },
+        };
+        if sessions.len() == MAX_SESSIONS {
             sessions.remove(0);
         }
-    }
-
-    fn forget(&self, id: &str) {
-        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        sessions.retain(|session| session.id != id);
+        sessions.push(session.clone());
+        Ok(session)
     }
 }
 
@@ -299,11 +270,9 @@ impl Python {
         self.send(&json!({"code": call.code, "seconds": seconds, "bytes": call.bytes}))?;
         while let Some(mut message) = self.receive()? {
             if let Some(text) = message["text"].as_str() {
-                let names = message["names"].as_array().into_iter().flatten();
                 return Ok(Outcome {
                     text: text.to_owned(),
                     failed: message["failed"] == true,
-                    names: names.filter_map(Value::as_str).map(str::to_owned).collect(),
                 });
             }
             let name = message["ask"].take();

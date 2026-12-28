@@ -4,8 +4,8 @@ replacement of a whole function. Use text search for text, and an ordinary edit 
 
 - Put the whole question into one piece of Python: `a = {c.path for c in s.calls("x")}`, then `a - b`. Only what you print and
   the value of the last line come back to you. There is no `return` and no `await`.
-- An answer that sets variables names its `session`. Pass that to go on with them; without it you begin anew. After an edit
-  ask again: a list in a variable is as old as the call that made it.
+- `session` is a name you choose for your task. Calls with the same one share their variables, so go on with a list you have
+  instead of asking again or typing it in. After an edit ask again: a list is as old as the call that made it.
 - The lines at the top that begin with `!` are true whatever your code has filtered out. `NOT COMPLETE` and `FAILED`: a list
   lacks something, so do not count or conclude from it. `unresolved_uses`: places where the server does not know what the name
   is, such as inactive `cfg`, macro bodies and doctests. Print the `unresolved` of that answer: each may be a use.

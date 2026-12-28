@@ -5645,18 +5645,6 @@ impl Repl {
         text
     }
 
-    /// The ID of a new session with the variables of `code`, and what it printed.
-    fn start(&mut self, code: &str) -> (String, String) {
-        let text = self.answer("", code);
-        let (first, rest) = text.split_once('\n').unwrap();
-        let id = first.split(' ').nth(1).unwrap().to_owned();
-        assert!(
-            first.starts_with("session ") && first.contains(" keeps "),
-            "{text}"
-        );
-        (id, rest.to_owned())
-    }
-
     fn end(mut self) {
         drop(self.requests);
         assert!(self.scia.wait().unwrap().success());
@@ -5685,13 +5673,14 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
         .join("\n")
         .replace('"', "")
         .replace(" null", " None");
-    let (session, listed) = repl.start(
+    let session = "a";
+    let listed = repl.answer(session,
         "uses = s.refs('UserService/create')\nfor u in uses:\n    print(f'{u.file}:{u.line} {u.symbol}')",
     );
     assert!(!expected.is_empty());
     assert_eq!(listed, expected);
     let counted = repl.answer(
-        &session,
+        session,
         "len(uses), uses.total, len({u.file for u in uses})",
     );
     assert!(
@@ -5700,16 +5689,16 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
     );
 
     // Another agent has the same server, and not these variables.
-    let (other, failed) = repl.call(json!({"code": "uses"}));
+    let (other, failed) = repl.call(json!({"code": "uses", "session": "b"}));
     assert!(
-        failed && other.contains("NameError") && other.contains("new session"),
+        failed && other.contains("NameError") && other.contains("`session` is new"),
         "{other}"
     );
-    let (gone, failed) = repl.call(json!({"code": "1", "session": "1-1"}));
-    assert!(failed && gone.contains("session_unknown"), "{gone}");
+    let (gone, failed) = repl.call(json!({"code": "1"}));
+    assert!(failed && gone.contains("needs \"session\""), "{gone}");
 
     let two = repl.answer(
-        &session,
+        session,
         "{one.symbol: one.refs.total for one in s.refs(['UserService/create', 'OrderService/create'], count=True)}",
     );
     assert!(
@@ -5718,7 +5707,7 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
     );
     // A flag that is not set, a field of another form of the answer, and one that no answer has.
     assert_eq!(
-        repl.answer(&session, "print(uses[0].external, uses.files)"),
+        repl.answer(session, "print(uses[0].external, uses.files)"),
         "None None"
     );
     let text = items[0]["file"].as_str().unwrap();
@@ -5730,7 +5719,7 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
         .unwrap()
         .trim()
         .to_owned();
-    assert_eq!(repl.answer(&session, "uses[0].text"), line);
+    assert_eq!(repl.answer(session, "uses[0].text"), line);
     for (code, expected) in [
         (
             "uses[0].name",
@@ -5743,7 +5732,7 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
         let (text, failed) = repl.call(json!({"code": code, "session": session}));
         assert!(failed && text.contains(expected), "{code}: {text}");
     }
-    let known = repl.answer(&session, "s.info('refs')");
+    let known = repl.answer(session, "s.info('refs')");
     for part in [
         "in_: Only the uses",
         "total: null when",
@@ -5758,14 +5747,15 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
 fn what_an_answer_in_the_repl_lacks_is_told_whatever_the_code_keeps() {
     let fixture = Fixture::cold();
     let mut repl = Repl::new(&fixture);
-    let (session, text) = repl.start("n = len(s.refs('UserService/create', limit=1))\nn");
+    let session = "a";
+    let text = repl.answer(session, "n = len(s.refs('UserService/create', limit=1))\nn");
     let (first, rest) = text.split_once('\n').unwrap();
     assert!(
         first.starts_with("! ") && first.contains("NOT COMPLETE: only 0 to 1 of"),
         "{text}"
     );
     assert_eq!(rest, "1");
-    let text = repl.answer(&session, "_ = s.refs('UserService/create|NoSuchThing')");
+    let text = repl.answer(session, "_ = s.refs('UserService/create|NoSuchThing')");
     assert!(
         text.contains("NoSuchThing FAILED: symbol_not_found"),
         "{text}"
@@ -5777,15 +5767,16 @@ fn what_an_answer_in_the_repl_lacks_is_told_whatever_the_code_keeps() {
         "{text}"
     );
 
-    let (text, _) = repl.call(json!({"code": "print('я' * 5000)", "max_output_bytes": 1000}));
+    let (text, _) = repl
+        .call(json!({"code": "print('я' * 5000)", "session": session, "max_output_bytes": 1000}));
     assert!(
         text.starts_with("! NOT COMPLETE: the output has 10001 "),
         "{text}"
     );
     // What was cut does not come up in the next answer, nor does what a program prints.
-    let text = repl.answer(&session, "import subprocess\nprint('a' * 40000)");
+    let text = repl.answer(session, "import subprocess\nprint('a' * 40000)");
     assert!(text.starts_with("! NOT COMPLETE"), "{text}");
-    let text = repl.answer(&session, "_ = subprocess.run(['echo', 'b'])");
+    let text = repl.answer(session, "_ = subprocess.run(['echo', 'b'])");
     assert_eq!(text, "b");
     repl.end();
 }
@@ -5796,13 +5787,17 @@ fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
     let before = fixture.digests();
     let mut repl = Repl::new(&fixture);
     let (text, failed) = repl.call(json!({
-        "code": "p = s.rename('OrderService/create', 'open')\ns.apply(p.previewId)"
+        "code": "p = s.rename('OrderService/create', 'open')\ns.apply(p.previewId)",
+    "session": "b",
     }));
     assert!(failed && text.contains("preview_not_shown"), "{text}");
     assert_eq!(fixture.digests(), before);
 
-    let (session, text) = repl
-        .start("uses = s.refs('OrderService/create')\np = s.rename('OrderService/create', 'open')");
+    let session = "a";
+    let text = repl.answer(
+        session,
+        "uses = s.refs('OrderService/create')\np = s.rename('OrderService/create', 'open')",
+    );
     assert!(text.contains("was made and not shown whole"), "{text}");
     let apply = json!({"code": "s.apply(p.previewId)", "session": session});
     let (text, failed) = repl.call(apply.clone());
@@ -5813,13 +5808,13 @@ fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
     let (text, failed) = repl.call(apply.clone());
     assert!(failed && text.contains("preview_not_shown"), "{text}");
 
-    let text = repl.answer(&session, "p");
+    let text = repl.answer(session, "p");
     assert!(text.contains("orders.open()"), "{text}");
     assert_eq!(fixture.digests(), before);
     let (text, failed) = repl.call(apply);
     assert!(!failed, "{text}");
     assert!(fixture.text("tests/service.rs").contains("orders.open()"));
-    let text = repl.answer(&session, "len(uses)");
+    let text = repl.answer(session, "len(uses)");
     assert!(
         text.contains("is from an earlier call") && text.contains("ask again"),
         "{text}"
@@ -5831,14 +5826,15 @@ fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
 fn code_in_the_repl_that_does_not_end_is_stopped_and_keeps_its_variables() {
     let fixture = Fixture::cold();
     let mut repl = Repl::new(&fixture);
-    let (session, _) = repl.start("a = 1");
+    let session = "a";
+    repl.answer(session, "a = 1");
     let endless = "b = 2\nwhile True:\n    try:\n        pass\n    except Exception:\n        pass";
     let (text, failed) = repl.call(json!({"code": endless, "session": session, "timeout": "1s"}));
     assert!(
         failed && text.contains("error timeout: stopped after 1 s"),
         "{text}"
     );
-    assert_eq!(repl.answer(&session, "a + b"), "3");
+    assert_eq!(repl.answer(session, "a + b"), "3");
 
     let (text, failed) = repl.call(json!({"code": "import os\nos._exit(3)", "session": session}));
     assert!(
@@ -5846,6 +5842,6 @@ fn code_in_the_repl_that_does_not_end_is_stopped_and_keeps_its_variables() {
         "{text}"
     );
     let (text, failed) = repl.call(json!({"code": "a", "session": session}));
-    assert!(failed && text.contains("session_unknown"), "{text}");
+    assert!(failed && text.contains("NameError"), "{text}");
     repl.end();
 }

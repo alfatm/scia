@@ -236,7 +236,7 @@ def warn(label, result, meta, where=".unresolved"):
     """What the list lacks, which no filter of the code may hide."""
     page = result.get("page") or (result.get("refs") or {}).get("page") or {}
     if page.get("next"):
-        shown_now = f"{page['offset']} to {page['next'].split('/')[0]} of {page.get('total')}"
+        shown_now = f"{page['offset']} to {page['next'].split('/')[0]} of {page.get('total') or 'more'}"
         note(f"{label} NOT COMPLETE: only {shown_now}; pass `all=True`, or `offset={page['next']!r}`")
     elif meta.get("truncated"):
         note(f"{label} NOT COMPLETE: cut by {meta.get('truncationReason')}")
@@ -276,6 +276,8 @@ class Tool:
             raise TypeError(f"s.{name} takes {takes} without a name; `s.info({name!r})` tells the others")
         arguments = dict(zip(places, given))
         for key, value in named.items():
+            if value is None:
+                continue
             # `in` is a word of Python.
             key = key.rstrip("_")
             if key in arguments:
@@ -444,7 +446,7 @@ def failure(error, seconds):
     if isinstance(error, SyntaxError) and "'return' outside function" in str(error):
         text += "\nThe answer is the value of the last line: leave out `return`"
     if isinstance(error, NameError) and state.call == 1:
-        text += "\nThis is a new session: pass the `session` that an earlier answer named to have its variables"
+        text += "\nThis `session` is new, or has ended since: it has no variables of earlier calls"
     return "error in your code; what was set before is kept\n" + text
 
 
@@ -488,9 +490,7 @@ def answer(request):
         notes.append(f"preview {preview} was made and not shown whole: print it before you apply it")
     lines = [f"! {line}" for line in notes]
     text = "\n".join([*lines, *filter(None, (text, failed))])
-    names = [name for name in space if not name.startswith("__")]
-    names = [name for name in names if name not in given and not isinstance(space[name], types.ModuleType)]
-    return {"text": text or "nothing was printed, and the last line has no value", "failed": bool(failed), "names": names}
+    return {"text": text or "nothing was printed, and the last line has no value", "failed": bool(failed)}
 
 
 # The code gets a file for its output and no input, so that nothing of it, or of a program it runs, stands between the
@@ -515,7 +515,6 @@ own, module = sys.modules["__main__"], types.ModuleType("__main__")
 sys.modules["__main__"] = module
 space = module.__dict__
 space.update(s=s, SciaError=SciaError, __builtins__=__builtins__)
-given = set(space)
 signal.signal(signal.SIGALRM, out_of_time)
 for line in incoming:
     send(answer(json.loads(line)))
