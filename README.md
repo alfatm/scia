@@ -416,7 +416,7 @@ A release is `publish-plz update`, a commit, then `publish-plz publish -- --lock
 | `just lint`, `just fix` | checks; repairs what can be repaired without a decision. They need `cargo-deny`, `cargo-sort` and `cargo-machete` |
 | `just test`, `just test-languages` | the tests; those with the TypeScript and Svelte servers, which need npm |
 | `just answers`, `just answers accept` | compares what scia says to about fifty questions with `tests/snapshots`, in a container with fixed servers; writes the new answers there, for you to read in `git diff`. Needs Docker |
-| `just bench-agents MODEL` | an agent on four tasks, with scia and with text search: right answers, time and tokens, within ten minutes; `--tasks edit-tasks.json` has twelve changes that real projects have made. With Claude Code it costs up to a dollar |
+| `just bench-agents MODEL` | an agent on four tasks, with scia and with text search: right answers, time and tokens, within ten minutes; `--tasks edit-tasks.json` has fifteen changes that real projects have made. With Claude Code it costs up to a dollar |
 
 `scia` is one file, and only `scia setup` downloads anything. Once the language servers and the dependencies of your project
 are on the machine, scia works offline.
