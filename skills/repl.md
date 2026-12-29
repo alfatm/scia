@@ -3,7 +3,8 @@ apart what only looks the same: the definition, the uses, the callers and the im
 replacement of a whole function. Use text search for text, and an ordinary edit for a few characters.
 
 - Put the whole question into one piece of Python: `a = {c.path for c in s.calls("x")}`, then `a - b`. Only what you print and
-  the value of the last line come back to you. There is no `return` and no `await`.
+  the value of the last line come back to you. There is no `return` and no `await`. It is a sandbox with a part of Python's
+  library, as `json` and `re`: it sees no files and no other programs.
 - `session` is a name you choose for your task. Calls with the same one share their variables, so go on with a list you have
   instead of asking again or typing it in. After an edit ask again: a list is as old as the call that made it.
 - The lines at the top that begin with `!` are true whatever your code has filtered out. `NOT COMPLETE` and `FAILED`: a list
@@ -11,7 +12,7 @@ replacement of a whole function. Use text search for text, and an ordinary edit 
   is, such as inactive `cfg`, macro bodies and doctests. Print the `unresolved` of that answer: each may be a use.
 - Else take the lists as they are: no text search, and no use added of your own. Before you call something unused, delete it,
   or change its name or parameters, search the text for the whole word too (`rg -w NAME`).
-- A refusal of scia is an exception, `SciaError`, and its `code` names the reason. `ambiguous_symbol` lists what fits: take one
+- A refusal of scia is an exception, `SciaError`, and its text begins with the reason. `ambiguous_symbol` lists what fits: take one
   with `file=`, `kind=` or a longer path. On `backend_unavailable`, `backend_blocked` or `trust_required` ask
   `s.doctor(start=True)` and do what it says.
 - `s.rename`, `s.replace`, `s.insert`, `s.delete` and `s.act` only preview. Print the preview, look at it, and write it with

@@ -9,7 +9,7 @@ but nothing here vouches for it.
 |---|---|
 | Linux x86_64, glibc | tested: Ubuntu 24.04 and 26.04, Arch, CachyOS |
 | Linux on other architectures, musl | not tried |
-| Windows x86_64 | built, and run under wine 11 and not on Windows: the tests of the library and of the command line pass with rust-analyzer (all at once, one of the hundred may miss the time allowed for the start of a server; alone it passes), `scia setup` installs and configures all three servers, and TypeScript answers and is edited. For wine, three checks of lspctl were switched off that it cannot meet: that its files are private to the user, that a file keeps its time of creation, and alternate data streams. So nobody has seen these work with scia. Not tried at all: a workspace on a network share or in WSL seen from Windows, and paths longer than 259 characters. No `--repl` |
+| Windows x86_64 | built, and run under wine 11 and not on Windows: the tests of the library and of the command line pass with rust-analyzer (all at once, one of the hundred may miss the time allowed for the start of a server; alone it passes), `scia setup` installs and configures all three servers, TypeScript answers and is edited, and the tests of `--repl` pass. For wine, three checks of lspctl were switched off that it cannot meet: that its files are private to the user, that a file keeps its time of creation, and alternate data streams. So nobody has seen these work with scia. Not tried at all: a workspace on a network share or in WSL seen from Windows, and paths longer than 259 characters |
 | macOS, arm64 and x86_64 | built on Linux, not run |
 | A sandbox without a network | works, as long as the loopback interface is up: the client and the Owner talk over it. With it down, every query ends in `timeout`, which does not name the reason |
 | A workspace on a tmpfs | works, but rust-analyzer may miss changes to files that scia never opened ([acceptance](acceptance.md#files-changed-behind-the-servers-back)) |
@@ -18,7 +18,7 @@ but nothing here vouches for it.
 
 | Component | State |
 |---|---|
-| Building scia | stable 1.101.0, nightly 1.102.0 (2026-12-04), and 1.89, which `rust-version` promises (2026-12-26) |
+| Building scia | stable 1.101.0, nightly 1.102.0 (2026-12-04), and 1.98.0, which `rust-version` promises (2026-12-29) |
 | lspctl | only the commit that `Cargo.toml` pins, on crates.io as `scia-lspctl`. An Owner of another build is refused with `backend_unavailable` and the command that stops it, and never stopped by itself |
 | A standalone `lspctl` beside scia | not needed. Its Owners are of another build, so one of them on the same workspace has to be stopped first |
 

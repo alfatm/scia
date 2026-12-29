@@ -375,7 +375,7 @@ pub fn serve(repl: bool) -> std::io::Result<()> {
     // Now, because later another version may stand there under a name that no longer leads to it.
     let executable = std::env::current_exe()?;
     let tools = Tool::all();
-    let repl = repl.then(Repl::default);
+    let repl = repl.then(|| Repl::new(executable.clone()));
     let session = Session::default();
     let output = Mutex::new(std::io::stdout());
     let send = |message: &Value| {
@@ -684,9 +684,6 @@ pub fn install(
     repl: bool,
     workspace: &mut Option<String>,
 ) -> Result<(Value, Meta), Failure> {
-    if let Some(why) = repl::REFUSAL.filter(|_| repl) {
-        return Err(Failure::new("invalid_input", Exit::Input, why));
-    }
     let next = match (client, user) {
         (Client::Claude, false) => {
             "commit .mcp.json, or another worktree does not have it (`--user` needs no commit); start a new session and let it use the server, for which Claude Code asks once"

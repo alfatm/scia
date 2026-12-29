@@ -1,11 +1,10 @@
 //! The tool `repl` of `scia mcp --repl`: Python that asks scia, for questions whose names come from the answer before.
 //!
-//! The code runs in `python3`, one process for each session, so that agents that share this server do not share their
-//! variables. A question of the code comes back here and runs scia like a call of the tool of that name.
-//!
-//! Python can write any file, whatever scia refuses. So a user has to ask for this tool.
+//! The code runs in Monty, a Python in Rust, one process for each session, so that agents that share this server do not
+//! share their variables. A question of the code comes back here and runs scia like a call of the tool of that name.
 
 use std::io::{BufRead, BufReader, ErrorKind, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -15,7 +14,9 @@ use serde_json::{Map, Value, json};
 use crate::cli::{default_bytes, parse_duration};
 use crate::mcp::{Parameter, Place, Tool};
 use crate::output::Format;
-use crate::schema::ANSWERS;
+
+mod answer;
+pub mod session;
 
 pub const NAME: &str = "repl";
 
@@ -24,16 +25,8 @@ pub const INSTRUCTIONS: &str = include_str!("../skills/repl.md");
 
 const DESCRIPTION: &str = include_str!("../skills/repl-tool.md");
 
-const PROGRAM: &str = include_str!("repl.py");
-
-pub const PYTHON: &str = "python3";
-
-/// `None` where there can be a REPL: its time limits and pipes are those of Unix.
-pub const REFUSAL: Option<&str> = if cfg!(unix) {
-    None
-} else {
-    Some("--repl does not work on Windows; leave it out, and there is a tool for each command")
-};
+/// What runs the code of one session, as arguments of scia.
+pub const SESSION: [&str; 2] = ["mcp", "--repl-session"];
 
 /// The one that is longest unused ends when there would be more.
 const MAX_SESSIONS: usize = 16;
@@ -57,8 +50,9 @@ const COMMON: [&str; 7] = [
 type Asked<'a> = &'a dyn Fn(&Tool, &Map<String, Value>) -> Result<Value, String>;
 
 /// The agent names its session, because agents that run at the same time have one server and no name of their own there.
-#[derive(Default)]
 pub struct Repl {
+    /// Scia itself.
+    executable: PathBuf,
     /// The last used is the last.
     sessions: Mutex<Vec<Session>>,
 }
@@ -66,11 +60,11 @@ pub struct Repl {
 #[derive(Clone)]
 struct Session {
     id: String,
-    python: Arc<Mutex<Python>>,
+    process: Arc<Mutex<Process>>,
 }
 
 /// The process ends with it.
-struct Python {
+struct Process {
     child: Child,
     requests: ChildStdin,
     answers: BufReader<ChildStdout>,
@@ -139,7 +133,7 @@ fn own(tool: &Tool) -> Vec<&str> {
     own.into_iter().map(|one| one.name.as_str()).collect()
 }
 
-/// What the program in Python is told of the functions before the first call.
+/// What the functions of a session are made from.
 fn hello(tools: &[Tool]) -> Value {
     let tools: Vec<Value> = tools
         .iter()
@@ -158,7 +152,7 @@ fn hello(tools: &[Tool]) -> Value {
             })
         })
         .collect();
-    json!({"schemas": ANSWERS, "tools": tools})
+    json!(tools)
 }
 
 impl<'a> Call<'a> {
@@ -199,6 +193,13 @@ impl<'a> Call<'a> {
 }
 
 impl Repl {
+    pub fn new(executable: PathBuf) -> Self {
+        Self {
+            executable,
+            sessions: Mutex::default(),
+        }
+    }
+
     /// The answer to the agent, and whether it is a failure.
     pub fn call(&self, given: &Map<String, Value>, tools: &[Tool], ask: Asked) -> (String, bool) {
         let ran = Call::new(given).and_then(|call| self.run(&call, tools, ask));
@@ -210,34 +211,34 @@ impl Repl {
 
     fn run(&self, call: &Call, tools: &[Tool], ask: Asked) -> Result<Outcome, String> {
         let id = call.session;
-        let session = self.session(id, tools).map_err(|error| {
-            format!("python_not_started: `{PYTHON}`: {error}; without it use `scia mcp`, which has a tool for each command")
+        let session = self.session(id).map_err(|error| {
+            format!("session_not_started: {error}; `scia mcp` has a tool for each command instead")
         })?;
         // Behind another call of that name, which ends by its own time limit.
-        let ran = match session.python.lock() {
-            Ok(mut python) => python.run(call, tools, ask),
+        let ran = match session.process.lock() {
+            Ok(mut process) => process.run(call, tools, ask),
             Err(_) => Err(ErrorKind::BrokenPipe.into()),
         };
         ran.map_err(|error| {
             let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
             // Another call may have started one of that name since.
-            sessions.retain(|known| !Arc::ptr_eq(&known.python, &session.python));
+            sessions.retain(|known| !Arc::ptr_eq(&known.process, &session.process));
             format!(
-                "session_ended: Python has stopped ({error}), and the variables are gone. If the code called `apply`, \
+                "session_ended: its process has stopped ({error}), and the variables are gone. If the code called `apply`, \
                  files may have been written: do not repeat it, ask `s.recovery_status()`"
             )
         })
     }
 
     /// The one of that name, or a new one.
-    fn session(&self, id: &str, tools: &[Tool]) -> std::io::Result<Session> {
+    fn session(&self, id: &str) -> std::io::Result<Session> {
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let known = sessions.iter().position(|session| session.id == id);
         let session = match known {
             Some(place) => sessions.remove(place),
             None => Session {
                 id: id.to_owned(),
-                python: Arc::new(Mutex::new(Python::start(tools)?)),
+                process: Arc::new(Mutex::new(Process::start(&self.executable)?)),
             },
         };
         if sessions.len() == MAX_SESSIONS {
@@ -248,26 +249,20 @@ impl Repl {
     }
 }
 
-impl Python {
-    fn start(tools: &[Tool]) -> std::io::Result<Self> {
-        if let Some(why) = REFUSAL {
-            return Err(std::io::Error::new(ErrorKind::Unsupported, why));
-        }
-        // Isolated: a module of the project must not take the place of one of Python's.
-        let mut child = Command::new(PYTHON)
-            .args(["-I", "-X", "utf8", "-c", PROGRAM])
+impl Process {
+    fn start(executable: &Path) -> std::io::Result<Self> {
+        let mut child = Command::new(executable)
+            .args(SESSION)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
         let pipes = child.stdin.take().zip(child.stdout.take());
         let (requests, answers) = pipes.ok_or(ErrorKind::BrokenPipe)?;
-        let mut python = Self {
+        Ok(Self {
             child,
             requests,
             answers: BufReader::new(answers),
-        };
-        python.send(&hello(tools))?;
-        Ok(python)
+        })
     }
 
     fn send(&mut self, message: &Value) -> std::io::Result<()> {
@@ -313,7 +308,7 @@ impl Python {
     }
 }
 
-impl Drop for Python {
+impl Drop for Process {
     fn drop(&mut self) {
         // It may have ended already.
         let _ = self.child.kill();
@@ -354,6 +349,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::schema::ANSWERS;
 
     /// An agent writes its first code by what these texts say.
     #[test]

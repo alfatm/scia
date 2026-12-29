@@ -12,7 +12,12 @@ use scia::edit;
 use scia::hint;
 use scia::mcp;
 use scia::output::{Exit, Failure, Format, Report};
+use scia::repl;
 use serde_json::json;
+
+/// Without it nothing keeps the code of the REPL from taking all memory of the machine.
+#[global_allocator]
+static ALLOCATOR: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 
 const BACKEND_GROUPS: [&str; 5] = ["session", "trust", "capabilities", "recovery", "state"];
 
@@ -35,6 +40,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         [mcp] if *mcp == "mcp" => return serve(false),
         [mcp, repl] if *mcp == "mcp" && *repl == "--repl" => return serve(true),
+        words if words == repl::SESSION => return ended(repl::session::serve()),
         _ => {}
     }
     if arguments.len() == 2 && arguments[1] == "hint" {
@@ -98,7 +104,10 @@ fn backend(arguments: &[OsString]) -> ExitCode {
 }
 
 fn serve(repl: bool) -> ExitCode {
-    let served = mcp::serve(repl);
+    ended(mcp::serve(repl))
+}
+
+fn ended(served: std::io::Result<()>) -> ExitCode {
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

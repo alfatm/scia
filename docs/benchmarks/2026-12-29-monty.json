@@ -1,0 +1,263 @@
+{
+  "date": "2026-12-29",
+  "agent": "OpenCode",
+  "model": "swift-qwen4-35b-a3b, on a server of the owner's",
+  "arms": {
+    "old": "scia mcp --repl at 11872ba, in the python3 of the system",
+    "new": "scia mcp --repl in Monty, before the corrections of the review"
+  },
+  "note": "just bench-agents, one at a time, one portion of ten minutes",
+  "runs": [
+    {
+      "build": "bbfdb8a9",
+      "comparison": 1798513365,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 625439,
+      "outputTokens": 27169,
+      "right": true,
+      "seconds": 48,
+      "task": "c1",
+      "tools": {
+        "grep": 2,
+        "shell": 26
+      },
+      "variant": "old",
+      "why": ""
+    },
+    {
+      "build": "1e97b90f",
+      "comparison": 1798513365,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 343381,
+      "outputTokens": 6261,
+      "right": true,
+      "seconds": 18,
+      "task": "c1",
+      "tools": {
+        "grep": 4,
+        "read": 4,
+        "scia_repl": 10
+      },
+      "variant": "new",
+      "why": ""
+    },
+    {
+      "build": "1e97b90f",
+      "comparison": 1798513432,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 554593,
+      "outputTokens": 8312,
+      "right": true,
+      "seconds": 40,
+      "task": "c2",
+      "tools": {
+        "grep": 5,
+        "read": 8,
+        "scia_repl": 18
+      },
+      "variant": "new",
+      "why": ""
+    },
+    {
+      "build": "bbfdb8a9",
+      "comparison": 1798513432,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 223979,
+      "outputTokens": 10926,
+      "right": false,
+      "seconds": 45,
+      "task": "c2",
+      "tools": {
+        "read": 1,
+        "scia_repl": 8,
+        "shell": 6
+      },
+      "variant": "old",
+      "why": "missing [\"types \\\"Menu 3\\\"\", \"types \\\"Overlay 0\\\"\", \"types \\\"Picker 17\\\"\", \"types \\\"Popup 11\\\"\", \"types \\\"Select 2\\\"\"], extra []"
+    },
+    {
+      "build": "bbfdb8a9",
+      "comparison": 1798513518,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 217142,
+      "outputTokens": 22528,
+      "right": true,
+      "seconds": 35,
+      "task": "c3",
+      "tools": {
+        "grep": 5,
+        "read": 2,
+        "shell": 5
+      },
+      "variant": "old",
+      "why": ""
+    },
+    {
+      "build": "1e97b90f",
+      "comparison": 1798513518,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 394990,
+      "outputTokens": 6174,
+      "right": true,
+      "seconds": 26,
+      "task": "c3",
+      "tools": {
+        "grep": 3,
+        "read": 3,
+        "scia_repl": 13
+      },
+      "variant": "new",
+      "why": ""
+    },
+    {
+      "build": "1e97b90f",
+      "comparison": 1798513579,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 242441,
+      "outputTokens": 5915,
+      "right": true,
+      "seconds": 20,
+      "task": "r1",
+      "tools": {
+        "grep": 4,
+        "read": 1,
+        "scia_repl": 4,
+        "shell": 3
+      },
+      "variant": "new",
+      "why": ""
+    },
+    {
+      "build": "bbfdb8a9",
+      "comparison": 1798513579,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 154734,
+      "outputTokens": 5713,
+      "right": true,
+      "seconds": 16,
+      "task": "r1",
+      "tools": {
+        "grep": 5,
+        "read": 1,
+        "scia_repl": 4,
+        "shell": 2
+      },
+      "variant": "old",
+      "why": ""
+    },
+    {
+      "build": "1e97b90f",
+      "comparison": 1798513617,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 192322,
+      "outputTokens": 6925,
+      "right": true,
+      "seconds": 18,
+      "task": "c1",
+      "tools": {
+        "read": 3,
+        "scia_repl": 9
+      },
+      "variant": "new",
+      "why": ""
+    },
+    {
+      "build": "bbfdb8a9",
+      "comparison": 1798513617,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 515620,
+      "outputTokens": 23716,
+      "right": true,
+      "seconds": 44,
+      "task": "c1",
+      "tools": {
+        "scia_repl": 15,
+        "shell": 13
+      },
+      "variant": "old",
+      "why": ""
+    },
+    {
+      "build": "bbfdb8a9",
+      "comparison": 1798513680,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 160831,
+      "outputTokens": 38228,
+      "right": true,
+      "seconds": 70,
+      "task": "c2",
+      "tools": {
+        "grep": 12,
+        "read": 4,
+        "scia_repl": 1,
+        "shell": 2
+      },
+      "variant": "old",
+      "why": ""
+    },
+    {
+      "build": "1e97b90f",
+      "comparison": 1798513680,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 272353,
+      "outputTokens": 7304,
+      "right": true,
+      "seconds": 45,
+      "task": "c2",
+      "tools": {
+        "grep": 18,
+        "read": 5,
+        "scia_repl": 12
+      },
+      "variant": "new",
+      "why": ""
+    },
+    {
+      "build": "1e97b90f",
+      "comparison": 1798513795,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 402218,
+      "outputTokens": 8540,
+      "right": true,
+      "seconds": 24,
+      "task": "c3",
+      "tools": {
+        "read": 8,
+        "scia_repl": 11
+      },
+      "variant": "new",
+      "why": ""
+    },
+    {
+      "build": "bbfdb8a9",
+      "comparison": 1798513795,
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 479009,
+      "outputTokens": 13487,
+      "right": true,
+      "seconds": 30,
+      "task": "c3",
+      "tools": {
+        "grep": 3,
+        "read": 10,
+        "scia_repl": 9
+      },
+      "variant": "old",
+      "why": ""
+    }
+  ]
+}

@@ -32,7 +32,7 @@ cargo install scia --locked && scia setup
 ```
 
 That is all: start a new session of your agent, in any project. The setup is one for all of them, and each is served by the
-servers of the languages it has. It takes Rust 1.89 or newer with rustup, and npm with Node 22.22.2
+servers of the languages it has. It takes Rust 1.98 or newer with rustup, and npm with Node 22.22.2
 or newer for TypeScript and Svelte. With [mise](https://mise.jdx.dev): `mise use --global cargo:scia`, then `scia setup`.
 
 | `scia setup` | How |
@@ -374,12 +374,12 @@ applied - {c.path for c in s.calls("Document/append_changes_to_history")}
 | Variables | stay for the next call with the same `session`, a name that the agent chooses, so that agents which share the server do not share them. They end with the server; of more than 16 sessions the longest unused ends |
 | What a list lacks | stands above the answer whatever the code keeps: `NOT COMPLETE`, a symbol that was not found, places the server does not know, a file that has changed since the list was made |
 | An edit | is written by `s.apply` only when its whole preview was printed in an earlier call of that session. What came of it stands above the answer |
-| Limits | 110 seconds for a call (`timeout`), 16 KiB of output (`max_output_bytes`), one call at a time in a session |
-| It takes | `python3` in the `PATH` of the client. scia installs nothing for it. Not on Windows |
+| Limits | 110 seconds for a call (`timeout`), 16 KiB of output (`max_output_bytes`), 1 GiB of memory for the variables of a session, one call at a time in a session |
+| It takes | nothing: the Python is [Monty](https://github.com/pydantic/monty), and it is a part of scia |
+| The code sees | the functions of `s`, and a part of Python's own library, such as `json`, `re` and `math`: no files, no network, no environment, no other programs. It changes files only by `s.apply` |
 
-**The code is not confined.** It can read and write whatever you can, and run programs, without `s`. A client that asks before a
-shell command does not see one here: allow this tool only where you would allow a shell. That is why it is not the default.
-OpenCode has a tool of its own that runs code and calls the tools of `scia mcp` from there, so it needs this one less.
+It is not the default because it was not better than the tools. OpenCode has a tool of its own that runs code and calls the tools
+of `scia mcp` from there, so it needs this one less.
 
 **With small models it was no better, and no worse**: Qwen 4 35B had 15 right answers of 20 against 16 with the tools, for 24%
 more tokens, and Haiku 5.5 had 19 against 15, for 5% more, all of the difference in one task. It saved where one list is taken

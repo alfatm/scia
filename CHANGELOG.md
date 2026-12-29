@@ -4,12 +4,13 @@
 
 - **scia builds for macOS and Windows, and on Windows it answers.** There a path had one form in scia and another in git, cargo and the
   servers, so lines that may be uses were listed twice or as unknown; npm and the servers it installs were not found. It was tried
-  under wine, not on Windows, and on macOS not at all ([what was tried](docs/compatibility.md#platforms)). `--repl` does not
-  work on Windows.
+  under wine, not on Windows, and on macOS not at all ([what was tried](docs/compatibility.md#platforms)).
 - `scia --version` prints the version.
 - **`scia mcp --repl` is one tool that runs Python**, with the commands as functions: `s.refs("Type/method")`. An agent can loop,
   filter and join in one call, and only what it prints comes back. What a list lacks is told whatever the code keeps, and an edit
-  is written only after its preview was shown. `scia setup --repl` connects it. The code is not confined, so it is not the default.
+  is written only after its preview was shown. `scia setup --repl` connects it. The Python is a part of scia
+  ([Monty](https://github.com/pydantic/monty)): it needs no other, and its code sees no files, network or programs.
+- **scia takes Rust 1.98 to build**, where it was 1.89, and its binary is 34 MB instead of 15, both because of that Python.
 - `--kind Method` is taken as `method`.
 - `refs --count` and `refs` of several symbols list the uses in files that git leaves out when there are only a few, not their number.
 - The diff of a preview has its files in the order of their names. A server gives them in another order each time.

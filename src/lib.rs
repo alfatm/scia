@@ -35,7 +35,7 @@ pub mod output;
 pub mod pages;
 pub mod paths;
 mod projects;
-mod repl;
+pub mod repl;
 pub mod resolve;
 mod rust_text;
 pub mod schema;

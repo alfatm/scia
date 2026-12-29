@@ -585,6 +585,10 @@ tests use, and `r1`, a rename. Sums of the medians of the tasks.
 - **In the other two scia was wrong.** To the first question after the start of the server it said `symbol_not_found` for types that are
   there: the build script of helix replaced a file while scia read the sources. That is fixed. Without these two runs the tools have 15 of 18.
 
+**After the move from the system's Python to Monty it is not worse**, as far as one portion of ten minutes can show: Qwen 4 was right in 7
+of 7 runs, and in 6 of 7 with the old one, for 4% more input tokens and in 106 seconds instead of 152. In two of its runs the old
+one was not called at all, so the time says little.
+
 ### What `scia gain` counts, against what the runs saved
 
 `scia gain` takes the size of a text search for the name as what an agent would have read. The runs with and without scia of
@@ -620,6 +624,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-29 | `11872ba` and the REPL in Monty | four tasks in helix in the REPL, Qwen 4 35B in OpenCode, free | 14 | 5 to 14 | [monty](benchmarks/2026-12-29-monty.json) |
 | 2026-12-28 | 1.4.0, `0f42c61`, `8ed700f` and `36b6ce5`: before the next release | four tasks in helix, without scia, through MCP and in the REPL, Qwen 4 35B in OpenCode, free, and Haiku 5.5, $0.29 | 66 and 40 | not taken | [agents](benchmarks/2026-12-28-agents.json) |
 | 2026-12-28 | `dfeb2f0` and `b7ffe1b`: the REPL against the tools | four questions in helix through MCP, Qwen 4 35B in OpenCode, free | 40 | 2 to 202 | [repl](benchmarks/2026-12-28-repl.json) |
 | 2026-12-28 | `738787f` and `fff528e`: shorter answers about several symbols | three of these questions, the same setting | 15 | 36 to 339 | [chained](benchmarks/2026-12-28-chained.json), `less` |

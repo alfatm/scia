@@ -1153,23 +1153,20 @@ fn lines_of_files_that_git_leaves_out_come_last() {
     assert_eq!(all.len(), 37);
     let last = "24 of them, the last, in files that git leaves out; look at each:";
     assert!(all[0].ends_with(last), "{all:?}");
-    #[cfg(unix)]
-    {
-        let mut repl = Repl::new(&fixture);
-        let code = "r = s.refs('UserService/create')\n[{u.file for u in l} for l in (r.unresolved, r.foreign)] + [len(r.foreign)]";
-        let split = repl.answer("a", code);
-        assert!(split.contains("\n[{'src/loose.rs'}, {"), "{split}");
-        assert!(split.ends_with(", 24]"), "{split}");
-        let several = "r = s.refs(['UserService/create', 'OrderService/create'])\n\
-                   ([(len(one.unresolved), len(one.foreign)) for one in r], len(r.unresolved))";
-        let each = repl.answer("a", several);
-        assert!(each.contains("([(12, 0), (12, 0)], 12)"), "{each}");
-        assert!(
-            each.contains(" unresolved_uses: 36 lines") && each.contains("and 24 more"),
-            "{each}"
-        );
-        repl.end();
-    }
+    let mut repl = Repl::new(&fixture);
+    let code = "r = s.refs('UserService/create')\n[{u.file for u in l} for l in (r.unresolved, r.foreign)] + [len(r.foreign)]";
+    let split = repl.answer("a", code);
+    assert!(split.contains("\n[{'src/loose.rs'}, {"), "{split}");
+    assert!(split.ends_with(", 24]"), "{split}");
+    let several = "r = s.refs(['UserService/create', 'OrderService/create'])\n\
+               ([(len(one.unresolved), len(one.foreign)) for one in r], len(r.unresolved))";
+    let each = repl.answer("a", several);
+    assert!(each.contains("([(12, 0), (12, 0)], 12)"), "{each}");
+    assert!(
+        each.contains(" unresolved_uses: 36 lines") && each.contains("and 24 more"),
+        "{each}"
+    );
+    repl.end();
 
     // They would hide what an answer in numbers says, and stay behind when their directory is named.
     let numbers = told(&["--all", "--count"]);
@@ -5347,12 +5344,8 @@ done",
     assert_eq!(calls(), [CLAUDE, OPENCODE]);
     assert_eq!(text(), own);
 
-    // The REPL takes Python, and a client that has scia with the tools keeps those until its user takes them away.
+    // A client that has scia with the tools keeps those until its user takes them away.
     let repl = ["--repl", "--format", "json"];
-    let refused = setup(&repl).refused(4, "setup_incomplete");
-    assert!(refused["message"].as_str().unwrap().contains("python3"));
-    assert_eq!(calls(), [""; 0]);
-    program("python3", "");
     for (interface, action) in [("mcp", "failed"), ("mcp --repl", "kept")] {
         let script = format!(
             "[ $2 = get ] && echo Args: {interface} && exit 0\necho scia already exists >&2; exit 1"
@@ -5823,14 +5816,12 @@ fn what_a_change_has_forgotten_is_told_with_its_doubts() {
 }
 
 /// `scia mcp --repl` with one client.
-#[cfg(unix)]
 struct Repl {
     scia: std::process::Child,
     requests: std::process::ChildStdin,
     answers: std::io::Lines<BufReader<std::process::ChildStdout>>,
 }
 
-#[cfg(unix)]
 impl Repl {
     fn new(fixture: &Fixture) -> Self {
         let mut scia = fixture
@@ -5873,7 +5864,6 @@ impl Repl {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
     let fixture = Fixture::cold();
@@ -5951,9 +5941,9 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
             "uses[0].name",
             "there is no field 'name'; there are: column, endColumn",
         ),
-        ("s.refs('NoSuchThing')", "SciaError: symbol_not_found"),
+        ("s.refs('NoSuchThing')", "Error: symbol_not_found: "),
         ("s.refs('create', name='a')", "refs has no parameter"),
-        ("return uses", "leave out `return`"),
+        ("s.reefs('create')", "There are: act, actions, "),
         (
             "s.apply('prv_0', False, False, 1)",
             "s.apply takes only id, mentions_checked, diagnostics",
@@ -5967,10 +5957,14 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
          n.line == n.startLine, n.symbol == n.path, len(s.refs('UserService/create', 'src/service.rs', 'method'))";
     let expected = format!("(True, True, {})", items.len());
     assert_eq!(repl.answer(session, code), expected);
-    let code = "import json\nuses.refs.total == uses.total, json.loads(json.dumps(uses))['total'] == uses.total, \\\n\
+    let code = "bool(uses), uses.refs.total == uses.total, \\\n\
                 len(s.refs('UserService/create', kind='Method', timeout=60)) == len(uses)";
     let (text, failed) = repl.call(json!({"code": code, "session": session, "timeout": 60}));
     assert!(!failed && text == "(True, True, True)", "{text}");
+    assert_eq!(
+        repl.answer(session, "return uses.total"),
+        items.len().to_string()
+    );
     let known = repl.answer(session, "s.info('refs')");
     for part in [
         "in_: Only the uses",
@@ -5982,7 +5976,6 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
     repl.end();
 }
 
-#[cfg(unix)]
 #[test]
 fn what_an_answer_in_the_repl_lacks_is_told_whatever_the_code_keeps() {
     let fixture = Fixture::cold();
@@ -6019,15 +6012,13 @@ fn what_an_answer_in_the_repl_lacks_is_told_whatever_the_code_keeps() {
         text.starts_with("! NOT COMPLETE: the output has 10001 "),
         "{text}"
     );
-    // What was cut does not come up in the next answer, nor does what a program prints.
-    let text = repl.answer(session, "import subprocess\nprint('a' * 40000)");
+    // What was cut does not come up in the next answer.
+    let text = repl.answer(session, "print('a' * 40000)");
     assert!(text.starts_with("! NOT COMPLETE"), "{text}");
-    let text = repl.answer(session, "_ = subprocess.run(['echo', 'b'])");
-    assert_eq!(text, "b");
+    assert_eq!(repl.answer(session, "print('b')"), "b");
     repl.end();
 }
 
-#[cfg(unix)]
 #[test]
 fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
     let fixture = Fixture::cold();
@@ -6089,15 +6080,9 @@ fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
     }
     assert_eq!(fixture.digests(), before);
 
-    // The time is over while the files are written: the agent has to hear of it.
-    let late = "import os, signal, threading, time\nos.chdir(ROOT)\nover = False\ndef end():\n\
-                \u{20}   while not over:\n        time.sleep(0.01)\n\
-                \u{20}       if 'orders.open()' in open('tests/service.rs').read():\n\
-                \u{20}           os.kill(os.getpid(), signal.SIGALRM)\n\
-                threading.Thread(target=end).start()\n\
-                try:\n    s.apply(p, diagnostics=True)\n    time.sleep(5)\nfinally:\n    over = True"
-        .replace("ROOT", &format!("{:?}", fixture.workspace()));
-    let (text, failed) = repl.call(json!({"code": late, "session": session}));
+    // Whatever comes after it, the agent has to hear of it.
+    let late = "s.apply(p, diagnostics=True)\nwhile True:\n    pass";
+    let (text, failed) = repl.call(json!({"code": late, "session": session, "timeout": "5s"}));
     assert!(
         failed && text.contains("error timeout") && text.contains("outcome applied, receipt"),
         "{text}"
@@ -6123,7 +6108,6 @@ fn an_edit_in_the_repl_is_written_only_after_it_was_shown() {
     repl.end();
 }
 
-#[cfg(unix)]
 #[test]
 fn code_in_the_repl_that_does_not_end_is_stopped_and_keeps_its_variables() {
     let fixture = Fixture::cold();
@@ -6137,54 +6121,31 @@ fn code_in_the_repl_that_does_not_end_is_stopped_and_keeps_its_variables() {
         "{text}"
     );
     assert_eq!(repl.answer(session, "a + b"), "3");
-    // Also when it goes on after that.
+    // No `except` keeps it from that.
     let stubborn = "for _ in range(2):\n    try:\n        while True:\n            pass\n    except:\n        b += 1\n\
                     while True:\n    pass";
     let (text, _) = repl.call(json!({"code": stubborn, "session": session, "timeout": "1s"}));
     assert!(text.contains("error timeout"), "{text}");
-    assert_eq!(repl.answer(session, "b"), "4");
+    assert_eq!(repl.answer(session, "b"), "2");
 
-    // Nothing that runs on takes the answers of the next call.
-    let threads = "import threading, time\nlate = []\ndef ask():\n    go.wait()\n    try:\n        s.outline('src/service.rs')\n\
-                   \u{20}   except SciaError as error:\n        late.append(str(error))\n\
-                   go = threading.Event()\nthread = threading.Thread(target=ask)\nthread.start()\n\
-                   threading.Timer(0.3, go.set).start()";
-    repl.answer(session, threads);
-    std::thread::sleep(Duration::from_secs(1));
-    let text = repl.answer(session, "thread.join()\nlate");
-    assert!(
-        text.contains("the call that started this thread has ended"),
-        "{text}"
-    );
-    let forked = "import os\nchild = os.fork()\nif child == 0:\n    s.outline('src/service.rs')\n\
-                  os.waitpid(child, 0)[1] != 0, len(s.outline('src/service.rs')) > 0";
-    // Python itself may warn above that.
-    let text = repl.answer(session, forked);
-    assert!(text.ends_with("(True, True)"), "{text}");
-
-    // The time limit holds and nothing is lost whatever stands for the output, and whatever thread there is besides.
-    let beside = "import contextlib, io, threading, time\n\
-                  threading.Thread(target=time.sleep, args=(3,), daemon=True).start()\n\
-                  with contextlib.redirect_stderr(io.StringIO()):\n    s.outline('src/service.rs')\n    while True:\n        pass";
-    let (text, _) = repl.call(json!({"code": beside, "session": session, "timeout": "1s"}));
-    assert!(text.contains("error timeout"), "{text}");
-    let wrapped = "import io, sys\nsys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')\nprint('x')";
-    assert_eq!(repl.answer(session, wrapped), "x");
     let none = repl.answer(session, "s.find('zzzq')");
     assert!(none.contains("items: 0"), "{none}");
 
-    // What the code does to its output, or cannot be sent, does not end the session.
+    // It sees nothing but scia, and what cannot be sent does not end the session.
     for (code, expected, fails) in [
+        ("open('src/service.rs')", "the code sees no files", true),
         (
-            "import sys\nsys.stdout.close()",
-            "nothing was printed",
+            "open('src/service.rs', errors='replace')",
+            "the code sees no files",
+            true,
+        ),
+        ("import os\nos.environ", "network or environment", true),
+        ("import subprocess", "No module named \"subprocess\"", true),
+        (
+            "import time\ntime.sleep(0.01)\ntime.time() > 1",
+            "True",
             false,
         ),
-        ("import sys\nsys.stdout.detach()\n1", "1", false),
-        ("import os\nprint('y')\nos.close(1)", "y", false),
-        ("print('\\ud800')\n'x\\ud800'", "x?", false),
-        ("raise ValueError('\\ud800')", "ValueError: ?", true),
-        ("s.refs('\\ud800')", "SciaError", true),
         ("s.refs('create', limit=float('nan'))", "ValueError", true),
         (
             "s.refs(s.outline('src/service.rs')[0])",
@@ -6201,7 +6162,23 @@ fn code_in_the_repl_that_does_not_end_is_stopped_and_keeps_its_variables() {
     assert!(text.contains("bbb") && text.len() < 1500, "{text}");
     assert_eq!(repl.answer(session, "a"), "1");
 
-    let (text, failed) = repl.call(json!({"code": "import os\nos._exit(3)", "session": session}));
+    // It gets a part of the memory of the machine, and can make room again.
+    for (code, expected) in [
+        ("10 ** 10 ** 10", "MemoryError"),
+        (
+            "l = []\nwhile True:\n    l.append('x' * 100000)",
+            "`del` large variables",
+        ),
+    ] {
+        let (text, failed) = repl.call(json!({"code": code, "session": session}));
+        assert!(failed && text.contains(expected), "{code}: {text}");
+    }
+    repl.answer(session, "del l");
+    assert_eq!(repl.answer(session, "a"), "1");
+
+    // One step that the interpreter cannot leave ends the process.
+    let stuck = json!({"code": "3 ** 10 ** 9", "session": session, "timeout": "1s"});
+    let (text, failed) = repl.call(stuck);
     assert!(
         failed && text.contains("session_ended") && text.contains("recovery_status"),
         "{text}"

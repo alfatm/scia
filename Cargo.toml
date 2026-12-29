@@ -2,7 +2,7 @@
 name = "scia"
 version = "1.4.1"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.98"
 description = "Semantic Code Intelligence for Agents: symbol-level code navigation and editing on top of LSP servers"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/alfatm/scia"
@@ -23,6 +23,13 @@ clap = { version = "4.6", default-features = false, features = ["std", "derive",
 hex = "0.4"
 # Built here from the commit. crates.io takes the version alone, so publish the fork first, from that commit.
 lspctl = { package = "scia-lspctl", version = "=0.2.1", git = "https://github.com/alfatm/lspctl", rev = "c7075e16600e2c15aba4e604ea493e25e8c31943" }
+# The Python of `scia mcp --repl`. Before 1.8 an empty answer is true there. A release of scia waits for the stable one.
+monty = "=1.8.0-beta.4"
+monty-alloc = { version = "=1.8.0-beta.4", features = ["exit-code"] }
+monty-types = "=1.8.0-beta.4"
+# Those of monty, for the last expression of the code.
+ruff_python_ast = "=0.0.23"
+ruff_python_parser = "=0.0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
