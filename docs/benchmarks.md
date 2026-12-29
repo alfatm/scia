@@ -667,6 +667,22 @@ some of 21,974 tests of prettier fail for each file that is put back alone. Qwen
   of 166 for six of them on servers that have just started. But the REPL also asks which function each use stands in, and
   the Svelte server waits a second before it answers that for a file. It is E53 of the list.
 
+**Then scia learned to ask the Svelte server about ten files at once**, and `dead-members` ran once more
+([runs](benchmarks/2026-12-29-at-once.json)). All five are right:
+
+| Seconds of the run, of them waiting for scia | Before | After |
+|---|---|---|
+| tools | 145 (106), 81 (0) | 173 (107), 139 (with calls at the same time), 63 (0) |
+| REPL | 302 (271), 415 (383) | 131 (96), 422 (372) |
+
+- **The questions are faster, the runs not surely.** On servers that have just started, 13 members of one class with the function
+  around each use take 23 seconds instead of 74, callers 4 instead of 18, and a search for 60 names 3 instead of 20. Two runs a side
+  that lie between 131 and 422 seconds tell nothing about the whole.
+- **The REPL run of 422 seconds went through all members of the five classes about three times**, each time for another print of the same uses.
+- **What is left is the function around each use.** 20 members in one question take 3 to 5 seconds without it and 13 to 15 with it, where it
+  was 19 to 20: each member is asked about in a session of its own, and what one has read the next one reads again. In none of the
+  four REPL runs, before and after, did the agent look at it.
+
 The runs of Qwen through `just bench-agents` of 2026-12-28 and of the REPL in Monty had a flaw that these do not: they worked below
 the directory of scia, and OpenCode gave the agent scia's own AGENTS.md, in every variant alike. The variants can still be compared
 with each other; how readily the agent turns to scia may be too high there.
@@ -706,6 +722,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-29 | `0c1c473`: ten components at once | `dead-members`, through MCP and in the REPL, Qwen 4 35B in OpenCode, free | 5 | not taken | [at once](benchmarks/2026-12-29-at-once.json) |
 | 2026-12-29 | `109bf63`: components by their name, common names faster | the two tasks in Svelte of the seven, through MCP and in the REPL, Qwen 4 35B in OpenCode, free | 10 | not taken | [svelte](benchmarks/2026-12-29-svelte.json) |
 | 2026-12-29 | `08cd1d9`: where no compiler helps | seven tasks in ruff, prettier, eslint and immich, without scia, through MCP and in the REPL, and seven of the fifteen changes again, Qwen 4 35B in OpenCode, free | 63 and 7 | 4 to 80 | [silent](benchmarks/2026-12-29-silent.json) |
 | 2026-12-29 | `92b74d6` and `1c68ca8`: changes of real projects | fifteen commits of five projects, without scia, through MCP and in the REPL, before and after the changes to the first call, Qwen 4 35B in OpenCode, free | 75 | not taken | [edits](benchmarks/2026-12-29-edits.json) |

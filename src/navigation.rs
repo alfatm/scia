@@ -752,12 +752,15 @@ impl Items {
             .map(|spot| spot.file.as_str())
             .collect();
         let mut all = true;
+        let free = MAX_FILES.saturating_sub(self.tried.len());
+        let new = files.iter().filter(|file| !self.tried.contains(**file));
+        session.read_ahead(new.take(free).copied());
         for file in files {
             if self.tried.contains(file) {
                 continue;
             }
-            // The Svelte server takes a second for each file.
-            if self.tried.len() == MAX_FILES || !session.has_time() {
+            let time = session.has_read(file) || session.has_time();
+            if self.tried.len() == MAX_FILES || !time {
                 all = false;
                 break;
             }

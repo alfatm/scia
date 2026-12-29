@@ -18,6 +18,9 @@
 - **Uses of a common name in SvelteKit take seconds and not most of a minute.** `refs` of a member called `height` or `title` in a
   project of 250 components took up to 45 seconds each time, of which nearly all was the TypeScript server working out types that
   nobody needs. The lists are the same.
+- **What names the function of each use in Svelte takes a second or two, and not one for each file**: `refs --group-by symbol`, which
+  `s.refs` of the REPL always asks for, `calls` and `find`. The uses of 13 members of a class, one question each, took 74 seconds and
+  take 23. A component without any symbol took 11 seconds, and takes one.
 - A component with an `{@attach}` can be read. Before, every question about it was refused with `malformed_server_result`.
 - A scope that is no path, and `diagnostics` of a whole project from a server that tells only those of one file, are refused with what
   to do instead.

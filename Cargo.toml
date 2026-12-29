@@ -22,7 +22,7 @@ exclude = [
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 hex = "0.4"
 # Built here from the commit. crates.io takes the version alone, so publish the fork first, from that commit.
-lspctl = { package = "scia-lspctl", version = "=0.2.1", git = "https://github.com/alfatm/lspctl", rev = "c7075e16600e2c15aba4e604ea493e25e8c31943" }
+lspctl = { package = "scia-lspctl", version = "=0.2.2", git = "https://github.com/alfatm/lspctl", rev = "be17b69e33bd018aba47ef09ea496789ea059a38" }
 # The Python of `scia mcp --repl`. Before 1.8 an empty answer is true there. A release of scia waits for the stable one.
 monty = "=1.8.0-beta.4"
 monty-alloc = { version = "=1.8.0-beta.4", features = ["exit-code"] }

@@ -31,6 +31,10 @@ const PARTLY_LOADED_CHARACTERS: usize = 200;
 /// Kept back from the time limit when waiting for the index, for the answer itself.
 const RESERVE: Duration = Duration::from_secs(1);
 
+/// How many components are asked about in one question, and the least time that has to be left for it.
+const AT_ONCE: usize = 10;
+const TIME_AT_ONCE: Duration = Duration::from_secs(5);
+
 const TOO_SLOW: &str = "the language server did not answer in the time that the backend gives it for one question. Make the same call again: what the server has worked out by now it often keeps";
 const WITH_MORE_TIME: &str = "With `--timeout 5m` scia asks again by itself";
 
@@ -429,6 +433,34 @@ impl Session {
         self.files.clear();
     }
 
+    /// Asks for several components at once, before `file` is called for each: the Svelte server waits a second before it
+    /// answers for one, and for ten no longer. Other servers work all the time, and the limit for one question would be
+    /// for all of the files. What is wrong with a file is told by `file`.
+    pub fn read_ahead<'a>(&mut self, files: impl IntoIterator<Item = &'a str>) {
+        let unread = |file: &&str| has_extension(file, &COMPONENTS) && !self.has_read(file);
+        let files: Vec<_> = files.into_iter().filter(unread).collect();
+        for some in files.chunks(AT_ONCE).filter(|some| some.len() > 1) {
+            // A server that has not answered in time may be ended, with all that it knows.
+            if self.time_left() < TIME_AT_ONCE {
+                return;
+            }
+            let asked: Vec<_> = some.iter().map(Path::new).collect();
+            self.timings.backend_calls += 1;
+            let answers = self.backend.symbols_of(&asked, self.time_left());
+            for (file, answer) in some.iter().zip(answers.unwrap_or_default()) {
+                let source = answer.map(|answer| self.source_of(file, answer));
+                if let Ok(Ok(Some(source))) = source {
+                    self.files.insert((*file).to_owned(), Rc::new(source));
+                }
+            }
+        }
+    }
+
+    /// Whether `file` has it without a question.
+    pub fn has_read(&self, file: &str) -> bool {
+        self.files.contains_key(file)
+    }
+
     /// Reads and queries a file once per command. `path` is relative to the workspace.
     pub fn file(&mut self, path: &str) -> Result<Rc<SourceFile>, Failure> {
         let file = self.relative(&self.root.join(path))?;
@@ -456,9 +488,11 @@ impl Session {
     fn read_file(&mut self, file: &str) -> Result<Option<SourceFile>, Failure> {
         let ask = |backend: &lspctl::Backend| backend.document_symbols(Path::new(file));
         let mut answer = self.call(&ask)?;
-        // rust-analyzer finds no symbols in any file while it loads the workspace, also when it loads it again.
+        // rust-analyzer finds no symbols in any file while it loads the workspace, also when it loads it again. A component
+        // may have none, and each question about one takes a second.
+        let may_load = !has_extension(file, &COMPONENTS);
         let mut idle_polls = 0;
-        while has_no_symbols(&answer) && idle_polls < SETTLED_POLLS {
+        while may_load && has_no_symbols(&answer) && idle_polls < SETTLED_POLLS {
             if Instant::now() + RESERVE >= self.deadline {
                 return Err(Gap::Indexing.refusal());
             }
@@ -467,6 +501,15 @@ impl Session {
             idle_polls = settled_polls(&idle, &answer.evidence.owner_generation, idle_polls);
             answer = self.call(&ask)?;
         }
+        self.source_of(file, answer)
+    }
+
+    /// The file with what the server says are its symbols. `None` when the bytes on disk are not the ones it was shown.
+    fn source_of(
+        &mut self,
+        file: &str,
+        answer: QueryResult,
+    ) -> Result<Option<SourceFile>, Failure> {
         let evidence = answer.evidence;
         // That it is idle now proves nothing: this call may have started it, and it may only pause.
         self.stayed_idle(&evidence);

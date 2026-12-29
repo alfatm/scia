@@ -335,8 +335,12 @@ impl Asked<'_> {
         let mut found: Vec<WorkspaceCandidate> = Vec::new();
         let mut answered = false;
         let mut failed = None;
+        if defining {
+            session.read_ahead(files.iter().map(String::as_str));
+        }
         for (index, file) in files.iter().enumerate() {
-            if index > 0 && !session.has_time() {
+            let time = defining && session.has_read(file) || session.has_time();
+            if index > 0 && !time {
                 all = false;
                 break;
             }
@@ -684,6 +688,7 @@ fn resolve_by(
                     message: failure.message,
                 })
             });
+        session.read_ahead(files.iter().take(MAX_FILES).map(String::as_str));
         for file in files.into_iter().take(MAX_FILES) {
             matches.push(component(session, &file, parsed.name())?);
         }
@@ -918,6 +923,7 @@ fn matches_in(
 ) -> Result<Matches, Failure> {
     let mut matches = Matches::default();
     let mut direct = false;
+    session.read_ahead(names.iter().take(MAX_FILES).map(String::as_str));
     for name in names.iter().take(MAX_FILES) {
         let file = session.file(name)?;
         let readings = readings(session, selector, name);

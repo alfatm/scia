@@ -481,6 +481,7 @@ impl Find<'_> {
         let some = files.iter().take(MAX_FILES);
         let read: BTreeSet<&str> = some.chain(sure.iter().take(MAX_FILES)).copied().collect();
         let mut found = Vec::new();
+        session.read_ahead(read.iter().copied());
         for file in &read {
             let source = if files.contains(file) {
                 Some(session.file(file)?)

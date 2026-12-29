@@ -3,7 +3,7 @@
 What scia takes from [lspctl](https://github.com/alfatm/lspctl) without checking it, and what it learned by measuring.
 Read this again whenever the pin moves.
 
-Pinned revision: `c7075e16600e2c15aba4e604ea493e25e8c31943` (lspctl 0.1.5 with our changes, `scia-lspctl` 0.2.1).
+Pinned revision: `be17b69e33bd018aba47ef09ea496789ea059a38` (lspctl 0.1.5 with our changes, `scia-lspctl` 0.2.2).
 
 ## Relied on, not checked
 
@@ -76,7 +76,7 @@ typescript-language-server 6.1.0 with TypeScript 6.0.3 and typescript-svelte-plu
 | typescript-language-server looks for mistakes in all open files again after each that it opens, and a question waits until the file at hand is done | ends that search (`geterr` without files) before many questions, and after one that took longer than 200 ms |
 | the Svelte plugin keeps a second program for the routes of SvelteKit, `+page.ts`, and builds it anew for the first `hover` in each: a second in a project of 250 components | shows a script by a question for its symbols, which needs no types, and asks for no type where the place and the colon behind it tell that it is the key of an object |
 | extractions and other refactorings come as a command of its own | `act` refuses them with `action_refused`; its quick fixes work. TypeScript 7 offers no refactorings |
-| the Svelte server waits a second before it answers `documentSymbol` | uses `hover` to show it a file; every command about a component still takes that second for each |
+| the Svelte server waits a second before it answers `documentSymbol` | uses `hover` to show it a file, and asks for the symbols of up to ten components at once (`symbols_of`), so a list of 20 files takes two seconds. Only of components: another server works while it is asked, and the time for one question would be for all of the files. A component without symbols is not asked about again, as a Rust file is while the server loads |
 | it learns of a changed script only by watching the files, some 100 ms later | `apply --diagnostics` waits a second, once, before it asks about a component that uses what changed |
 | the range of an interface in the script of an instance ends before its last bracket | adds that bracket: a `replace` left it behind, and the component was broken |
 | it gives the whole definition as the place of its name | looks for the name in its head. When that holds the word twice or not at all, `refs`, `calls` and `rename` refuse with `name_position_unknown`: a question about another word would get an answer that looks right |

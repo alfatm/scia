@@ -117,6 +117,16 @@ impl Fake {
         std::fs::write(self.path("config/lspctl/config.toml"), text).unwrap();
     }
 
+    /// Makes it a server of other files than Rust.
+    fn serves(&self, language: &str, extension: &str) {
+        let config = self.path("config/lspctl/config.toml");
+        let configured = std::fs::read_to_string(&config).unwrap();
+        let other = configured
+            .replace("\"rust\"", &format!("\"{language}\""))
+            .replace(".rs", extension);
+        std::fs::write(config, other).unwrap();
+    }
+
     /// What the server answers from now on, by method or by method and file.
     fn answers(&self, answers: &Value) {
         let script = json!({"capabilities": self.capabilities, "answers": answers});
@@ -758,12 +768,7 @@ fn a_script_is_opened_and_a_key_is_told_without_types() {
         ("src/member.ts", member),
     ];
     let mut fake = Fake::new(&files);
-    let config = fake.path("config/lspctl/config.toml");
-    let configured = std::fs::read_to_string(&config).unwrap();
-    let script = configured
-        .replace("\"rust\"", "\"typescript\"")
-        .replace(".rs", ".ts");
-    std::fs::write(config, script).unwrap();
+    fake.serves("typescript", ".ts");
     fake.capabilities["definitionProvider"] = json!(true);
     fake.capabilities["hoverProvider"] = json!(true);
     fake.capabilities["executeCommandProvider"] =
@@ -798,6 +803,55 @@ fn a_script_is_opened_and_a_key_is_told_without_types() {
     }
     let stopped = log.find("\"geterr\"").unwrap();
     assert!(stopped < log.find("textDocument/definition").unwrap());
+}
+
+/// The Svelte server waits a second before it answers for one.
+#[test]
+fn the_symbols_of_components_are_asked_at_once_and_kept_when_the_time_runs_out() {
+    const USED: &str = "src/Used.svelte";
+    let text = "<script>\nexport function target() {}\n</script>\n";
+    let user = "<script>\nfunction user() {\n    target();\n}\n</script>\n";
+    let users = ["src/A.svelte", "src/B.svelte", "src/C.svelte"];
+    let mut files = vec![(USED, text)];
+    files.extend(users.map(|file| (file, user)));
+    let mut fake = Fake::new(&files);
+    // One of them is never answered, and there is no time to ask about it alone and go on.
+    fake.configure("3s");
+    fake.serves("svelte", ".svelte");
+    fake.capabilities["hoverProvider"] = json!(true);
+    let target = "export function target() {}";
+    let target = symbol(text, "target", FUNCTION, target, json!([]));
+    let function = "function user() {\n    target();\n}";
+    let symbols = json!([symbol(user, "user", FUNCTION, function, json!([]))]);
+    let uses = users.map(|file| json!({"uri": fake.uri(file), "range": range(user, "target")}));
+    fake.answers(&json!({
+        fake.symbols_of(USED): {"result": [target]},
+        fake.symbols_of(users[0]): {"result": symbols, "after": fake.symbols_of(users[2])},
+        fake.symbols_of(users[1]): {"silent": "until_cancelled"},
+        fake.symbols_of(users[2]): {"result": symbols},
+        REFERENCES: {"result": uses},
+    }));
+
+    let refs = ["refs", "target", "--file", USED, "--group-by", "symbol"];
+    let answer = fake.scia(&[&refs[..], &["--timeout", "7s"]].concat()).ok();
+
+    let items = answer["result"]["items"].as_array().unwrap().iter();
+    let symbols: Vec<_> = items.map(|item| item["symbol"].as_str()).collect();
+    assert_eq!(symbols, [Some("user"), None, Some("user")], "{answer}");
+}
+
+/// Only a server that is still loading would have more to say, and that of components waits a second each time.
+#[test]
+fn a_component_without_symbols_is_asked_about_once() {
+    const EMPTY: &str = "src/Empty.svelte";
+    let fake = Fake::new(&[(EMPTY, "text\n")]);
+    fake.serves("svelte", ".svelte");
+    fake.answers(&json!({DOCUMENT_SYMBOLS: {"result": []}}));
+
+    let outline = fake.scia(&["outline", EMPTY]).ok();
+
+    assert_eq!(outline["result"]["items"], json!([]));
+    assert_eq!(fake.asked(), [asked(DOCUMENT_SYMBOLS, EMPTY)]);
 }
 
 /// In a large project there are hundreds of them, and most are in the examples of the documentation.

@@ -6,7 +6,7 @@
 //! or with the name of the item that a call hierarchy goes on from, goes first and ANSWER is `{"result": …}`, `{"error": …}`, `{"silent": "until_cancelled"}` as the protocol wants it of
 //! a slow server, or `{"silent": "forever"}`. With `"write": {"file": …, "text": …}` the file is written before the
 //! answer is sent, and with `"status": …` the server first tells its own state, as rust-analyzer does; that of
-//! `initialized` right after its start. A method without an answer gets null. Each request is appended to the log as one
+//! `initialized` right after its start. With `"after": "METHOD URI"` it waits for that request. A method without an answer gets null. Each request is appended to the log as one
 //! line, `{"method": …, "params": …}`.
 
 use std::error::Error;
@@ -23,6 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
     let mut cancellable = Vec::new();
+    let mut held: Vec<(Value, Value)> = Vec::new();
     while let Some(message) = receive(&mut input)? {
         let method = message["method"].as_str().unwrap_or_default();
         if method == "exit" {
@@ -66,7 +67,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             reply["error"] = answer["error"].clone();
         }
+        if !answer["after"].is_null() {
+            held.push((answer["after"].clone(), reply));
+            continue;
+        }
         send(&mut output, &reply)?;
+        let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
+        let request = format!("{method} {uri}");
+        for (_, reply) in held.extract_if(.., |(after, _)| *after == request) {
+            send(&mut output, &reply)?;
+        }
     }
     Ok(())
 }
