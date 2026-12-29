@@ -10,6 +10,10 @@
   filter and join in one call, and only what it prints comes back. What a list lacks is told whatever the code keeps, and an edit
   is written only after its preview was shown. `scia setup --repl` connects it. The Python is a part of scia
   ([Monty](https://github.com/pydantic/monty)): it needs no other, and its code sees no files, network or programs.
+- What another language's server could not load is no longer told above an answer in which that language has no part: in a project of
+  TypeScript with a little Rust each answer began with it.
+- A scope that is no path, and `diagnostics` of a whole project from a server that tells only those of one file, are refused with what
+  to do instead.
 - **scia takes Rust 1.98 to build**, where it was 1.89, and its binary is 34 MB instead of 15, both because of that Python.
 - **An ambiguous name lists first what an agent mostly means**: the field of a type or what stands at the top level, and last what is
   inside of functions and values. When only one stands in none, the refusal names it.

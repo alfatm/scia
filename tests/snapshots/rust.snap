@@ -245,7 +245,7 @@ pub fn cancel(stock: &mut Stock, basket: Basket) {
 }
 
 $ scia diagnostics --all
-error capability_unavailable: The selected server does not support this Query.
+error capability_unavailable: this language server tells the diagnostics of one file at a time: name it with --file
 (exit 4)
 
 $ scia refs add

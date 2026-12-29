@@ -16,7 +16,7 @@ use crate::pages::{Known, Offset, Page, is_in};
 use crate::projects::{is_rust, no_server};
 use crate::resolve::{
     MAX_FILES, Search, Target, bare, parse_selector, range_unknown, readings, resolve_to_read,
-    search_workspace,
+    search_workspace, tell_first,
 };
 use crate::symbols::{
     MatchRank, Precision, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
@@ -272,6 +272,16 @@ fn place(session: &mut Session, asked: Option<&str>) -> Result<Option<String>, F
         session.warn("whole_workspace", message);
         return Ok(None);
     }
+    let found = found.map_err(|failure| {
+        if !missing(&failure) {
+            return failure;
+        }
+        let message = format!(
+            "{}; {asked:?} should be a file or directory: leave it out for the whole workspace, and ask for what a type has as Type/method",
+            failure.message
+        );
+        Failure { message, ..failure }
+    });
     found.map(Some)
 }
 
@@ -352,6 +362,7 @@ impl Find<'_> {
         if let Some(message) = search.not_served(|file| self.in_scope(file)) {
             session.warn("other_languages", message);
         }
+        let idle = std::mem::take(&mut search.idle);
         search.candidates.retain(|(file, _)| self.in_scope(file));
         let in_text = if search.full {
             self.in_text(session, &mut search)
@@ -367,6 +378,9 @@ impl Find<'_> {
         let empty = result["items"].as_array().is_none_or(Vec::is_empty);
         if let Some(gap) = gap.filter(|_| empty) {
             return Err(gap.refusal());
+        }
+        if empty {
+            tell_first(session, idle);
         }
         if cut.is_some() || reasons.contains(&"file_limit") {
             result["page"]["total"] = Value::Null;

@@ -1,0 +1,147 @@
+diff --git a/src/language-css/print/sequence.js b/src/language-css/print/sequence.js
+index 97051c7e6..e7961c788 100644
+--- a/src/language-css/print/sequence.js
++++ b/src/language-css/print/sequence.js
+@@ -36,7 +36,7 @@ function printSequence(path, options, print) {
+     } else {
+       parts.push(options.__isHTMLStyleAttribute ? line : hardline);
+       if (
+-        isNextLineEmpty(options.originalText, locEnd(node)) &&
++        isNextLineEmpty(locEnd(node), options.originalText) &&
+         !isFrontMatter(node)
+       ) {
+         parts.push(hardline);
+diff --git a/src/language-css/print/value/parenthesized-value-group.js b/src/language-css/print/value/parenthesized-value-group.js
+index 109f675e8..0d542ea4a 100644
+--- a/src/language-css/print/value/parenthesized-value-group.js
++++ b/src/language-css/print/value/parenthesized-value-group.js
+@@ -139,7 +139,7 @@ function printParenthesizedValueGroup(path, options, print) {
+         last = last.close;
+       }
+ 
+-      if (last.source && isNextLineEmpty(options.originalText, locEnd(last))) {
++      if (last.source && isNextLineEmpty(locEnd(last), options.originalText)) {
+         parts.push(hardline);
+       }
+     }
+diff --git a/src/language-graphql/utilities/is-next-line-empty.js b/src/language-graphql/utilities/is-next-line-empty.js
+index 20b377efb..3d447de4a 100644
+--- a/src/language-graphql/utilities/is-next-line-empty.js
++++ b/src/language-graphql/utilities/is-next-line-empty.js
+@@ -18,7 +18,7 @@ function isNextLineEmpty(text, startIndex) {
+     index = skipEverythingButNewLine(text, index);
+   }
+ 
+-  return index !== false && isNextLineEmptyAfterIndex(text, index);
++  return index !== false && isNextLineEmptyAfterIndex(index, text);
+ }
+ 
+ export { isNextLineEmpty };
+diff --git a/src/language-js/print/array.js b/src/language-js/print/array.js
+index 9dd3c1029..089fe294f 100644
+--- a/src/language-js/print/array.js
++++ b/src/language-js/print/array.js
+@@ -172,7 +172,7 @@ function isLineAfterElementEmpty({ node }, { originalText: text }) {
+     );
+   }
+ 
+-  return isNextLineEmptyAfterIndex(text, currentIdx);
++  return isNextLineEmptyAfterIndex(currentIdx, text);
+ }
+ 
+ function printArrayElements(path, options, print, elementsProperty, inexact) {
+diff --git a/src/language-js/print/member-chain.js b/src/language-js/print/member-chain.js
+index 4e722688f..fb7b83b8a 100644
+--- a/src/language-js/print/member-chain.js
++++ b/src/language-js/print/member-chain.js
+@@ -81,7 +81,7 @@ function printMemberChain(path, options, print) {
+     if (nextChar === ")") {
+       return (
+         nextCharIndex !== false &&
+-        isNextLineEmptyAfterIndex(originalText, nextCharIndex + 1)
++        isNextLineEmptyAfterIndex(nextCharIndex + 1, originalText)
+       );
+     }
+ 
+diff --git a/src/language-js/utilities/is-next-line-empty.js b/src/language-js/utilities/is-next-line-empty.js
+index 091f1e260..baaf84fb2 100644
+--- a/src/language-js/utilities/is-next-line-empty.js
++++ b/src/language-js/utilities/is-next-line-empty.js
+@@ -14,7 +14,7 @@ import { locEnd, locEndWithFullText } from "../location/index.js";
+ const isNextLineEmpty = (node, { originalText }) => {
+   const end = locEnd(node);
+ 
+-  if (isNextLineEmptyAfterIndex(originalText, end)) {
++  if (isNextLineEmptyAfterIndex(end, originalText)) {
+     return true;
+   }
+ 
+@@ -23,7 +23,7 @@ const isNextLineEmpty = (node, { originalText }) => {
+     return false;
+   }
+ 
+-  return isNextLineEmptyAfterIndex(originalText, endWithSemicolon);
++  return isNextLineEmptyAfterIndex(endWithSemicolon, originalText);
+ };
+ 
+ export { isNextLineEmpty };
+diff --git a/src/utilities/is-next-line-empty.js b/src/utilities/is-next-line-empty.js
+index 12585cc99..9100fc5ca 100644
+--- a/src/utilities/is-next-line-empty.js
++++ b/src/utilities/is-next-line-empty.js
+@@ -5,11 +5,11 @@ import skipNewline from "./skip-newline.js";
+ import skipTrailingComment from "./skip-trailing-comment.js";
+ 
+ /**
+- * @param {string} text
+  * @param {number} startIndex
++ * @param {string} text
+  * @returns {boolean}
+  */
+-function isNextLineEmpty(text, startIndex) {
++function isNextLineEmpty(startIndex, text) {
+   /** @type {number | false} */
+   let oldIdx = null;
+   /** @type {number | false} */
+diff --git a/src/utilities/public.js b/src/utilities/public.js
+index a8bc4968c..55582554e 100644
+--- a/src/utilities/public.js
++++ b/src/utilities/public.js
+@@ -1,5 +1,5 @@
+ import getNextNonSpaceNonCommentCharacterIndexWithStartIndex from "./get-next-non-space-non-comment-character-index.js";
+-import isNextLineEmptyAfterIndex from "./is-next-line-empty.js";
++import isNextLineEmptyWithStartIndex from "./is-next-line-empty.js";
+ import isPreviousLineEmptyWithStartIndex from "./is-previous-line-empty.js";
+ 
+ /** @import {Quote} from "./get-preferred-quote.js" */
+@@ -67,7 +67,7 @@ export function isPreviousLineEmpty(text, startIndex) {
+  * @returns {boolean}
+  */
+ function legacyIsNextLineEmpty(text, node, locEnd) {
+-  return isNextLineEmptyAfterIndex(text, locEnd(node));
++  return isNextLineEmptyWithStartIndex(locEnd(node), text);
+ }
+ 
+ // TODO: export `makeString` from `make-string.js` in v4
+@@ -127,7 +127,7 @@ export function makeString(
+  */
+ export function isNextLineEmpty(text, startIndex) {
+   return arguments.length === 2 || typeof startIndex === "number"
+-    ? isNextLineEmptyAfterIndex(text, startIndex)
++    ? isNextLineEmptyWithStartIndex(startIndex, text)
+     : // @ts-expect-error -- expected
+       // eslint-disable-next-line prefer-rest-params
+       legacyIsNextLineEmpty(...arguments);
+@@ -159,4 +159,11 @@ export { default as skipNewline } from "./skip-newline.js";
+ export { default as skipTrailingComment } from "./skip-trailing-comment.js";
+ 
+ // TODO: Remove this in v4
+-export { isNextLineEmptyAfterIndex };
++/**
++ * @param {string} text
++ * @param {number} startIndex
++ * @returns {boolean}
++ */
++export function isNextLineEmptyAfterIndex(text, startIndex) {
++  return isNextLineEmptyWithStartIndex(startIndex, text);
++}
