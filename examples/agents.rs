@@ -399,13 +399,16 @@ mod linux {
 
         fn agent(&self, given: &Given, task: &Task) -> Fallible<Command> {
             let (directory, workspace) = (self.directory(), self.workspace(&task.repository));
-            let prompt = &(task.prompt.clone() + RULES);
+            // Not an argument: an agent that runs `pkill -f` with words of its task would hit itself.
+            let (prompt, mut writer) = std::io::pipe()?;
+            writer.write_all((task.prompt.clone() + RULES).as_bytes())?;
+            drop(writer);
             // Ends when this program does, for a run may cost money.
             let mut agent = Command::new("setpriv");
             // Ends with 124, or with 137 when the agent had to be killed.
             agent.args(["--pdeathsig", "TERM", "timeout", "--kill-after=5"]);
             agent.arg(task.seconds.to_string());
-            agent.current_dir(&workspace).stdin(Stdio::null());
+            agent.current_dir(&workspace).stdin(prompt);
             for (name, _) in std::env::vars_os() {
                 let text = name.to_string_lossy();
                 let of_a_client = ["CLAUDE", "T3", "ENABLE_TOOL_SEARCH"];
@@ -421,7 +424,7 @@ mod linux {
             agent.envs(toolchains()?);
             if given.provider().is_some() {
                 agent.args(["opencode", "run", "--standalone", "--auto", "--format=json"]);
-                agent.args(["--model", &given.model, prompt]);
+                agent.args(["--model", &given.model]);
                 for kind in ["CONFIG", "DATA", "STATE", "CACHE"] {
                     let own = directory.join("opencode").join(kind.to_lowercase());
                     agent.env(format!("XDG_{kind}_HOME"), own);
@@ -435,7 +438,7 @@ mod linux {
                 let servers = json!({"mcpServers": servers}).to_string();
                 let tools = "Bash,Read,Edit,Write,Grep,Glob,ToolSearch,mcp__scia";
                 let closed = "Agent,Task,Workflow,WebFetch,WebSearch,Skill";
-                agent.args(["claude", "--print", prompt, "--model", &given.model]);
+                agent.args(["claude", "--print", "--model", &given.model]);
                 agent.args([
                     "--effort",
                     "medium",
