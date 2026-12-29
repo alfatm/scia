@@ -613,12 +613,44 @@ says at the start what it serves.
   may still be chance.
 - **More calls are not less work.** In the three tasks with shared names all variants need the same time, 142 to 160 seconds, for the
   compiler lists every use that was forgotten. A search for the name and `cargo check` do what `refs` does. scia saves where nothing
-  names the places: in the questions above, and in a language without such a check.
+  names the places, and even there [not always](#seven-tasks-in-which-no-compiler-names-what-was-forgotten).
 - **The tokens of the new REPL are one run**: `class-literal` took 20,052,000, with 125 reads where the others needed about 20.
   Without this task the new REPL has 25,652,000, the others 20,377,000 to 28,809,000.
 - **In `bound-element` the agents did better than the authors**, who left one use of the removed field in `App.tsx`, where the compiler
   does not object, and with it the field in the state. The solution of this task is therefore a corrected one.
 - What still went wrong in the calls is in the [list of errors](scia-agent-errors-todo.md#в-правках-настоящих-проектов).
+
+### Seven tasks in which no compiler names what was forgotten
+
+After the fifteen changes the question was where scia helps at all. These are six questions and one change in ruff, prettier, eslint
+and immich, where nothing complains about a place that was left out: the callers of a method whose signature stays, who takes
+a new enum variant for an old one, dead members, props that nobody passes, plain JavaScript
+([silent-tasks.json](benchmarks/silent-tasks.json)). The right answers do not come from scia: each member and prop was renamed
+alone and `svelte-check` asked, the method was renamed and `cargo check` asked, and the rest was read. In the change,
+some of 21,974 tests of prettier fail for each file that is put back alone. Qwen 4, three runs of each variant.
+
+| Right, median seconds, median tokens | Without scia | Tools | REPL |
+|---|---|---|---|
+| `behaviour`: callers of a method that ten others share the name with, Rust | 3 of 3, 54 s, 1,010k | 3 of 3, **16 s, 196k** | 3 of 3, 33 s, 528k |
+| `dead-members` of five classes, TypeScript and Svelte | 2 of 3, 70 s, 2,937k | **3 of 3**, 268 s, 1,749k | **3 of 3**, 304 s, 3,300k |
+| `dead-utilities`, JavaScript | 2 of 3, 29 s, 755k | 2 of 3, 79 s, 1,409k | 3 of 3, 77 s, 719k |
+| `next-line-callers` through five functions of one name, JavaScript | 3 of 3, 13 s, 55k | 3 of 3, 19 s, 131k | 3 of 3, 16 s, 58k |
+| `silent-variant`, Rust | 2 of 3, 71 s, 1,058k | 3 of 3, 85 s, 1,210k | 2 of 3, 57 s, 929k |
+| `swap-parameters`, a change, JavaScript | 3 of 3, 45 s, 317k | 3 of 3, 55 s, 868k | 3 of 3, 58 s, 461k |
+| `unused-props` of eight components, Svelte | 3 of 3, 29 s, 683k | **1 of 3**, 58 s, 1,855k | 2 of 3, 32 s, 1,220k |
+| all | 18 of 21, 311 s | 18 of 21, 580 s | 19 of 21, 577 s |
+
+- **No variant is better over all of them.** One more right answer in 21 is chance.
+- **scia pays where many types share the name.** In `behaviour` it takes a fifth of the tokens, less than a third of them in each
+  run against any without scia, and by the median a third of the time. Where the name is rare, as in `silent-variant` and the JavaScript tasks, a text search is as good and faster.
+- **Without being told to, the agent called scia in 15 of 21 runs with the tools and in 8 of 21 with the REPL.** Where it did, the answer
+  was right in 13 and in 8. The two wrong ones are both `unused-props`: scia did not know a Svelte component by its name
+  and refused all 16 questions about one, after which the agent went on by hand and got one prop wrong, or was not done in ten
+  minutes.
+- **In Svelte scia is slow where the name is common.** In `dead-members` nearly all of the time is its own: about 40 seconds for the
+  uses of `TimelineMonth/height`, for the word stands in many components, and the server reads one a second. The one wrong answer
+  without scia called a getter unused that a page reads.
+- Both are in the [list of errors](scia-agent-errors-todo.md#где-компилятор-забытых-мест-не-показывает), as E51 and E52.
 
 The runs of Qwen through `just bench-agents` of 2026-12-28 and of the REPL in Monty had a flaw that these do not: they worked below
 the directory of scia, and OpenCode gave the agent scia's own AGENTS.md, in every variant alike. The variants can still be compared
@@ -659,6 +691,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-29 | `08cd1d9`: where no compiler helps | seven tasks in ruff, prettier, eslint and immich, without scia, through MCP and in the REPL, and seven of the fifteen changes again, Qwen 4 35B in OpenCode, free | 63 and 7 | 4 to 80 | [silent](benchmarks/2026-12-29-silent.json) |
 | 2026-12-29 | `92b74d6` and `1c68ca8`: changes of real projects | fifteen commits of five projects, without scia, through MCP and in the REPL, before and after the changes to the first call, Qwen 4 35B in OpenCode, free | 75 | not taken | [edits](benchmarks/2026-12-29-edits.json) |
 | 2026-12-29 | `11872ba` and the REPL in Monty | four tasks in helix in the REPL, Qwen 4 35B in OpenCode, free | 14 | 5 to 14 | [monty](benchmarks/2026-12-29-monty.json) |
 | 2026-12-28 | 1.4.0, `0f42c61`, `8ed700f` and `36b6ce5`: before the next release | four tasks in helix, without scia, through MCP and in the REPL, Qwen 4 35B in OpenCode, free, and Haiku 5.5, $0.29 | 66 and 40 | not taken | [agents](benchmarks/2026-12-28-agents.json) |
@@ -705,6 +738,8 @@ just bench-agents claude-haiku-5-5
 just bench-agents MODEL "tools=target/release/scia mcp" "repl=target/release/scia mcp --repl"
 # the changes of real projects, a run of up to ten minutes; needs about 180 GB of disk, most of it shared, and pnpm and node 24 through mise
 just bench-agents MODEL --tasks edit-tasks.json --rounds 1
+# questions and a change where no compiler names what was forgotten
+just bench-agents MODEL --tasks silent-tasks.json --rounds 3
 # whether the judge tells right from wrong, without a model
 just bench-agents --prove --tasks edit-tasks.json
 ```

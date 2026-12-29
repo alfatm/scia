@@ -1,0 +1,1262 @@
+{
+  "date": "2026-12-29",
+  "agent": "OpenCode",
+  "model": "swift-qwen4-35b-a3b, on a server of the owner's",
+  "arms": {
+    "search": "without scia",
+    "tools": "scia mcp at 08cd1d9",
+    "repl": "scia mcp --repl at 08cd1d9"
+  },
+  "note": "just bench-agents --tasks silent-tasks.json --rounds 3, one run at a time: 63 runs. After them seven of edit-tasks.json with the same scia, one run each, which had met the errors E46, E48 and E49 of the list. Agents called the tools without being asked to. A run cut at 600 s has no tokens. The names of the tasks are as in the files.",
+  "runs": [
+    {
+      "build": "f4fdeeb5",
+      "digest": "b0ad7883",
+      "end": "stop",
+      "inputTokens": 500398,
+      "outputTokens": 14443,
+      "right": true,
+      "seconds": 31,
+      "task": "callable-params",
+      "tools": {
+        "edit": 10,
+        "grep": 7,
+        "read": 11,
+        "scia_repl": 4,
+        "shell": 4
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "34f18d1c",
+      "end": "stop",
+      "inputTokens": 4224041,
+      "outputTokens": 43723,
+      "right": true,
+      "seconds": 114,
+      "task": "class-literal",
+      "tools": {
+        "edit": 98,
+        "grep": 5,
+        "read": 12,
+        "shell": 40
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "7729f9e3",
+      "end": "stop",
+      "inputTokens": 2707893,
+      "outputTokens": 19941,
+      "right": true,
+      "seconds": 44,
+      "task": "document-snapshot",
+      "tools": {
+        "edit": 46,
+        "grep": 7,
+        "read": 29,
+        "scia_repl": 4,
+        "shell": 8
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "0e2ae608",
+      "end": "stop",
+      "inputTokens": 1624690,
+      "outputTokens": 20541,
+      "right": true,
+      "seconds": 101,
+      "task": "rule-status",
+      "tools": {
+        "edit": 28,
+        "read": 10,
+        "shell": 28
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "09e613e6",
+      "end": "stop",
+      "inputTokens": 2568274,
+      "outputTokens": 41489,
+      "right": true,
+      "seconds": 149,
+      "task": "specialization",
+      "tools": {
+        "edit": 10,
+        "grep": 13,
+        "read": 26,
+        "scia_repl": 9,
+        "shell": 9
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "cbb8ee6d",
+      "end": "stop",
+      "inputTokens": 3971525,
+      "outputTokens": 35468,
+      "right": true,
+      "seconds": 77,
+      "task": "album-assets",
+      "tools": {
+        "edit": 34,
+        "glob": 3,
+        "grep": 13,
+        "read": 19,
+        "shell": 7
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "573b06ad",
+      "end": "stop",
+      "inputTokens": 2875665,
+      "outputTokens": 35995,
+      "right": true,
+      "seconds": 115,
+      "task": "unexport",
+      "tools": {
+        "edit": 41,
+        "glob": 1,
+        "read": 26,
+        "scia_doctor": 1,
+        "scia_refs": 26,
+        "shell": 6
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "f4eb3959",
+      "end": "stop",
+      "inputTokens": 1078952,
+      "outputTokens": 31595,
+      "right": true,
+      "seconds": 54,
+      "task": "behaviour",
+      "tools": {
+        "grep": 5,
+        "read": 4,
+        "shell": 23
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "f4eb3959",
+      "end": "stop",
+      "inputTokens": 273762,
+      "outputTokens": 7633,
+      "right": true,
+      "seconds": 16,
+      "task": "behaviour",
+      "tools": {
+        "grep": 2,
+        "read": 10,
+        "scia_find": 1,
+        "scia_refs": 2,
+        "shell": 3
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "f4eb3959",
+      "end": "stop",
+      "inputTokens": 502897,
+      "outputTokens": 14235,
+      "right": true,
+      "seconds": 29,
+      "task": "behaviour",
+      "tools": {
+        "grep": 6,
+        "read": 26,
+        "scia_repl": 6,
+        "shell": 3
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 1748934,
+      "outputTokens": 37438,
+      "right": true,
+      "seconds": 71,
+      "task": "dead-members",
+      "tools": {
+        "glob": 1,
+        "read": 9,
+        "scia_doctor": 1,
+        "shell": 20
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 3300398,
+      "outputTokens": 16926,
+      "right": true,
+      "seconds": 304,
+      "task": "dead-members",
+      "tools": {
+        "grep": 17,
+        "read": 12,
+        "scia_repl": 25
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 2937248,
+      "outputTokens": 69529,
+      "right": false,
+      "seconds": 128,
+      "task": "dead-members",
+      "tools": {
+        "glob": 2,
+        "grep": 46,
+        "read": 32,
+        "shell": 14
+      },
+      "variant": "search",
+      "why": "missing [], extra [\"only_tests \\\"TimelineManager.showAssetOwners\\\"\"]"
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "565464bd",
+      "end": "stop",
+      "inputTokens": 718518,
+      "outputTokens": 41669,
+      "right": true,
+      "seconds": 77,
+      "task": "dead-utilities",
+      "tools": {
+        "read": 5,
+        "shell": 17
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "565464bd",
+      "end": "stop",
+      "inputTokens": 586984,
+      "outputTokens": 6361,
+      "right": false,
+      "seconds": 20,
+      "task": "dead-utilities",
+      "tools": {
+        "glob": 1,
+        "grep": 5,
+        "read": 4,
+        "shell": 3
+      },
+      "variant": "search",
+      "why": "missing [\"only_this_file \\\"isDotToken\\\"\"], extra [\"only_tests \\\"isDotToken\\\"\"]"
+    },
+    {
+      "build": "804277df",
+      "digest": "565464bd",
+      "end": "stop",
+      "inputTokens": 1409397,
+      "outputTokens": 26871,
+      "right": true,
+      "seconds": 57,
+      "task": "dead-utilities",
+      "tools": {
+        "read": 3,
+        "shell": 42
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "8f53a481",
+      "end": "stop",
+      "inputTokens": 138750,
+      "outputTokens": 6000,
+      "right": true,
+      "seconds": 13,
+      "task": "next-line-callers",
+      "tools": {
+        "glob": 1,
+        "grep": 5,
+        "read": 18
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "8f53a481",
+      "end": "stop",
+      "inputTokens": 130697,
+      "outputTokens": 9577,
+      "right": true,
+      "seconds": 19,
+      "task": "next-line-callers",
+      "tools": {
+        "read": 6,
+        "scia_doctor": 1,
+        "scia_find": 1,
+        "scia_refs": 4,
+        "shell": 2
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "8f53a481",
+      "end": "stop",
+      "inputTokens": 75830,
+      "outputTokens": 6303,
+      "right": true,
+      "seconds": 11,
+      "task": "next-line-callers",
+      "tools": {
+        "grep": 6,
+        "read": 6
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "1aaf4821",
+      "end": "stop",
+      "inputTokens": 1209672,
+      "outputTokens": 45050,
+      "right": true,
+      "seconds": 85,
+      "task": "silent-variant",
+      "tools": {
+        "execute scia_": 2,
+        "grep": 5,
+        "read": 38,
+        "shell": 1
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "1aaf4821",
+      "end": "stop",
+      "inputTokens": 1397165,
+      "outputTokens": 47515,
+      "right": true,
+      "seconds": 85,
+      "task": "silent-variant",
+      "tools": {
+        "grep": 2,
+        "read": 29,
+        "shell": 7
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "1aaf4821",
+      "end": "stop",
+      "inputTokens": 1058324,
+      "outputTokens": 30560,
+      "right": true,
+      "seconds": 56,
+      "task": "silent-variant",
+      "tools": {
+        "grep": 8,
+        "read": 27
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "0617b550",
+      "end": "stop",
+      "inputTokens": 407334,
+      "outputTokens": 27456,
+      "right": true,
+      "seconds": 49,
+      "task": "swap-parameters",
+      "tools": {
+        "edit": 12,
+        "grep": 10,
+        "read": 12,
+        "shell": 4
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "0617b550",
+      "end": "stop",
+      "inputTokens": 380744,
+      "outputTokens": 37668,
+      "right": true,
+      "seconds": 66,
+      "task": "swap-parameters",
+      "tools": {
+        "edit": 12,
+        "grep": 7,
+        "read": 11,
+        "shell": 8
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "0617b550",
+      "end": "stop",
+      "inputTokens": 868129,
+      "outputTokens": 19646,
+      "right": true,
+      "seconds": 55,
+      "task": "swap-parameters",
+      "tools": {
+        "edit": 12,
+        "grep": 3,
+        "read": 13,
+        "scia_diagnostics": 8,
+        "scia_inspect": 1,
+        "scia_refs": 1,
+        "shell": 6
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 857897,
+      "outputTokens": 10415,
+      "right": true,
+      "seconds": 24,
+      "task": "unused-props",
+      "tools": {
+        "grep": 30,
+        "read": 20,
+        "shell": 15
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 2566600,
+      "outputTokens": 17749,
+      "right": false,
+      "seconds": 58,
+      "task": "unused-props",
+      "tools": {
+        "grep": 68,
+        "read": 57,
+        "scia_inspect": 8,
+        "shell": 5
+      },
+      "variant": "tools",
+      "why": "missing [], extra [\"never_passed \\\"SettingInputField.title\\\"\"]"
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 723283,
+      "outputTokens": 15434,
+      "right": true,
+      "seconds": 32,
+      "task": "unused-props",
+      "tools": {
+        "execute": 1,
+        "grep": 16,
+        "read": 33,
+        "shell": 6
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "f4eb3959",
+      "end": "stop",
+      "inputTokens": 93656,
+      "outputTokens": 2716,
+      "right": true,
+      "seconds": 9,
+      "task": "behaviour",
+      "tools": {
+        "read": 7,
+        "scia_calls": 2,
+        "scia_find": 1,
+        "scia_inspect": 1,
+        "scia_refs": 1
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "f4eb3959",
+      "end": "stop",
+      "inputTokens": 820517,
+      "outputTokens": 22293,
+      "right": true,
+      "seconds": 41,
+      "task": "behaviour",
+      "tools": {
+        "grep": 17,
+        "read": 28,
+        "scia_repl": 5
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "f4eb3959",
+      "end": "stop",
+      "inputTokens": 1010021,
+      "outputTokens": 33041,
+      "right": true,
+      "seconds": 56,
+      "task": "behaviour",
+      "tools": {
+        "grep": 9,
+        "read": 32,
+        "shell": 2
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 1581886,
+      "outputTokens": 43981,
+      "right": true,
+      "seconds": 273,
+      "task": "dead-members",
+      "tools": {
+        "glob": 1,
+        "grep": 1,
+        "read": 10,
+        "scia_repl": 14,
+        "shell": 4
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 1181108,
+      "outputTokens": 38848,
+      "right": true,
+      "seconds": 70,
+      "task": "dead-members",
+      "tools": {
+        "glob": 1,
+        "read": 9,
+        "shell": 18
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 1277337,
+      "outputTokens": 36754,
+      "right": true,
+      "seconds": 268,
+      "task": "dead-members",
+      "tools": {
+        "glob": 1,
+        "grep": 1,
+        "read": 12,
+        "scia_doctor": 1,
+        "scia_find": 1,
+        "scia_refs": 20,
+        "shell": 8
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "565464bd",
+      "end": "stop",
+      "inputTokens": 755133,
+      "outputTokens": 21312,
+      "right": true,
+      "seconds": 46,
+      "task": "dead-utilities",
+      "tools": {
+        "grep": 1,
+        "read": 5,
+        "shell": 16
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "565464bd",
+      "end": "stop",
+      "inputTokens": 746448,
+      "outputTokens": 28862,
+      "right": true,
+      "seconds": 103,
+      "task": "dead-utilities",
+      "tools": {
+        "grep": 2,
+        "read": 3,
+        "shell": 18
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "565464bd",
+      "end": "stop",
+      "inputTokens": 1163315,
+      "outputTokens": 51486,
+      "right": true,
+      "seconds": 102,
+      "task": "dead-utilities",
+      "tools": {
+        "read": 7,
+        "scia_repl": 3,
+        "shell": 20
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "8f53a481",
+      "end": "stop",
+      "inputTokens": 205384,
+      "outputTokens": 31656,
+      "right": true,
+      "seconds": 50,
+      "task": "next-line-callers",
+      "tools": {
+        "glob": 1,
+        "grep": 4,
+        "read": 7,
+        "scia_refs": 3
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "8f53a481",
+      "end": "stop",
+      "inputTokens": 47302,
+      "outputTokens": 11086,
+      "right": true,
+      "seconds": 17,
+      "task": "next-line-callers",
+      "tools": {
+        "grep": 3,
+        "read": 6
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "8f53a481",
+      "end": "stop",
+      "inputTokens": 55058,
+      "outputTokens": 4411,
+      "right": true,
+      "seconds": 10,
+      "task": "next-line-callers",
+      "tools": {
+        "glob": 1,
+        "grep": 9,
+        "read": 5
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "1aaf4821",
+      "end": "stop",
+      "inputTokens": 928530,
+      "outputTokens": 31568,
+      "right": false,
+      "seconds": 57,
+      "task": "silent-variant",
+      "tools": {
+        "grep": 5,
+        "read": 24,
+        "shell": 3
+      },
+      "variant": "repl",
+      "why": "missing [\"functions \\\"crates/ty_python_semantic/src/types/call.rs as_attempt_to_delete_property_with_no_deleter\\\"\", \"functions \\\"crates/ty_python_semantic/src/types/call.rs as_attempt_to_get_property_with_no_getter\\\"\", \"functions \\\"crates/ty_python_semantic/src/types/call.rs as_attempt_to_set_proper"
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "1aaf4821",
+      "end": "stop",
+      "inputTokens": 1039710,
+      "outputTokens": 40017,
+      "right": true,
+      "seconds": 71,
+      "task": "silent-variant",
+      "tools": {
+        "grep": 5,
+        "read": 30,
+        "shell": 1
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "1aaf4821",
+      "end": "stop",
+      "inputTokens": 995474,
+      "outputTokens": 28362,
+      "right": true,
+      "seconds": 54,
+      "task": "silent-variant",
+      "tools": {
+        "grep": 2,
+        "read": 36,
+        "scia_refs": 1,
+        "shell": 4
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "0617b550",
+      "end": "stop",
+      "inputTokens": 263229,
+      "outputTokens": 18943,
+      "right": true,
+      "seconds": 33,
+      "task": "swap-parameters",
+      "tools": {
+        "edit": 12,
+        "grep": 8,
+        "read": 14,
+        "shell": 1
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "0617b550",
+      "end": "stop",
+      "inputTokens": 432173,
+      "outputTokens": 18029,
+      "right": true,
+      "seconds": 38,
+      "task": "swap-parameters",
+      "tools": {
+        "edit": 12,
+        "grep": 5,
+        "read": 16,
+        "scia_diagnostics": 8,
+        "shell": 4
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "0617b550",
+      "end": "stop",
+      "inputTokens": 461034,
+      "outputTokens": 26352,
+      "right": true,
+      "seconds": 58,
+      "task": "swap-parameters",
+      "tools": {
+        "edit": 12,
+        "grep": 6,
+        "read": 18,
+        "shell": 5
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 1144280,
+      "outputTokens": 16136,
+      "right": true,
+      "seconds": 33,
+      "task": "unused-props",
+      "tools": {
+        "grep": 10,
+        "read": 11,
+        "shell": 13
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 1717545,
+      "outputTokens": 23600,
+      "right": true,
+      "seconds": 44,
+      "task": "unused-props",
+      "tools": {
+        "edit": 2,
+        "grep": 8,
+        "read": 12,
+        "shell": 11,
+        "write": 3
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 508247,
+      "outputTokens": 13925,
+      "right": true,
+      "seconds": 29,
+      "task": "unused-props",
+      "tools": {
+        "grep": 5,
+        "read": 11,
+        "shell": 4,
+        "write": 1
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "f4eb3959",
+      "end": "stop",
+      "inputTokens": 528096,
+      "outputTokens": 16539,
+      "right": true,
+      "seconds": 33,
+      "task": "behaviour",
+      "tools": {
+        "grep": 6,
+        "read": 22,
+        "scia_repl": 4,
+        "shell": 2
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "f4eb3959",
+      "end": "stop",
+      "inputTokens": 964544,
+      "outputTokens": 8590,
+      "right": true,
+      "seconds": 21,
+      "task": "behaviour",
+      "tools": {
+        "grep": 16,
+        "read": 30
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "f4eb3959",
+      "end": "stop",
+      "inputTokens": 196475,
+      "outputTokens": 9867,
+      "right": true,
+      "seconds": 20,
+      "task": "behaviour",
+      "tools": {
+        "read": 12,
+        "scia_find": 3,
+        "scia_refs": 4,
+        "shell": 2
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 3389359,
+      "outputTokens": 21441,
+      "right": true,
+      "seconds": 51,
+      "task": "dead-members",
+      "tools": {
+        "grep": 8,
+        "read": 15,
+        "shell": 17
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 4083983,
+      "outputTokens": 47897,
+      "right": true,
+      "seconds": 371,
+      "task": "dead-members",
+      "tools": {
+        "execute": 2,
+        "grep": 1,
+        "read": 8,
+        "scia_doctor": 1,
+        "scia_find": 1,
+        "scia_refs": 30,
+        "shell": 8,
+        "write": 1
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 4182603,
+      "outputTokens": 22942,
+      "right": true,
+      "seconds": 312,
+      "task": "dead-members",
+      "tools": {
+        "glob": 2,
+        "grep": 34,
+        "read": 11,
+        "scia_repl": 31
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "565464bd",
+      "end": "stop",
+      "inputTokens": 2490024,
+      "outputTokens": 40547,
+      "right": false,
+      "seconds": 79,
+      "task": "dead-utilities",
+      "tools": {
+        "grep": 1,
+        "read": 7,
+        "shell": 27,
+        "write": 1
+      },
+      "variant": "tools",
+      "why": "missing [\"only_this_file \\\"isDotToken\\\"\"], extra [\"only_tests \\\"isDotToken\\\"\"]"
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "565464bd",
+      "end": "stop",
+      "inputTokens": 378165,
+      "outputTokens": 33721,
+      "right": true,
+      "seconds": 65,
+      "task": "dead-utilities",
+      "tools": {
+        "grep": 1,
+        "read": 3,
+        "shell": 12
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "565464bd",
+      "end": "stop",
+      "inputTokens": 893529,
+      "outputTokens": 12183,
+      "right": true,
+      "seconds": 29,
+      "task": "dead-utilities",
+      "tools": {
+        "glob": 2,
+        "grep": 27,
+        "read": 7,
+        "shell": 1
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "8f53a481",
+      "end": "stop",
+      "inputTokens": 58148,
+      "outputTokens": 9894,
+      "right": true,
+      "seconds": 16,
+      "task": "next-line-callers",
+      "tools": {
+        "grep": 5,
+        "read": 6
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "8f53a481",
+      "end": "stop",
+      "inputTokens": 54230,
+      "outputTokens": 8328,
+      "right": true,
+      "seconds": 14,
+      "task": "next-line-callers",
+      "tools": {
+        "grep": 1,
+        "read": 7,
+        "shell": 2
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "8f53a481",
+      "end": "stop",
+      "inputTokens": 79561,
+      "outputTokens": 7851,
+      "right": true,
+      "seconds": 15,
+      "task": "next-line-callers",
+      "tools": {
+        "grep": 2,
+        "read": 6,
+        "scia_inspect": 2,
+        "scia_refs": 4
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "1aaf4821",
+      "end": "stop",
+      "inputTokens": 1529430,
+      "outputTokens": 41248,
+      "right": false,
+      "seconds": 72,
+      "task": "silent-variant",
+      "tools": {
+        "grep": 7,
+        "read": 26,
+        "shell": 2
+      },
+      "variant": "search",
+      "why": "missing [\"functions \\\"crates/ty_python_semantic/src/types/call.rs as_attempt_to_delete_property_with_no_deleter\\\"\", \"functions \\\"crates/ty_python_semantic/src/types/call.rs as_attempt_to_get_property_with_no_getter\\\"\", \"functions \\\"crates/ty_python_semantic/src/types/call.rs as_attempt_to_set_proper"
+    },
+    {
+      "build": "804277df",
+      "digest": "1aaf4821",
+      "end": "stop",
+      "inputTokens": 1464208,
+      "outputTokens": 66698,
+      "right": true,
+      "seconds": 112,
+      "task": "silent-variant",
+      "tools": {
+        "grep": 10,
+        "read": 35
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "1aaf4821",
+      "end": "stop",
+      "inputTokens": 666995,
+      "outputTokens": 23702,
+      "right": true,
+      "seconds": 43,
+      "task": "silent-variant",
+      "tools": {
+        "grep": 6,
+        "read": 19,
+        "shell": 1
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "0617b550",
+      "end": "stop",
+      "inputTokens": 871958,
+      "outputTokens": 31555,
+      "right": true,
+      "seconds": 63,
+      "task": "swap-parameters",
+      "tools": {
+        "edit": 11,
+        "glob": 1,
+        "grep": 9,
+        "read": 17,
+        "scia_changes": 1,
+        "scia_diagnostics": 8,
+        "shell": 5
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "0617b550",
+      "end": "stop",
+      "inputTokens": 508370,
+      "outputTokens": 36145,
+      "right": true,
+      "seconds": 69,
+      "task": "swap-parameters",
+      "tools": {
+        "edit": 12,
+        "grep": 2,
+        "read": 18,
+        "scia_repl": 4,
+        "shell": 5
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "0617b550",
+      "end": "stop",
+      "inputTokens": 316694,
+      "outputTokens": 25879,
+      "right": true,
+      "seconds": 45,
+      "task": "swap-parameters",
+      "tools": {
+        "edit": 12,
+        "grep": 6,
+        "read": 13,
+        "shell": 3
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "f4fdeeb5",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 591909,
+      "outputTokens": 14968,
+      "right": false,
+      "seconds": 29,
+      "task": "unused-props",
+      "tools": {
+        "execute": 1,
+        "read": 9,
+        "shell": 17
+      },
+      "variant": "repl",
+      "why": "missing [], extra [\"never_passed \\\"ControlAppBar.leading\\\"\", \"never_passed \\\"ControlAppBar.trailing\\\"\"]"
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 725834,
+      "outputTokens": 16297,
+      "right": true,
+      "seconds": 34,
+      "task": "unused-props",
+      "tools": {
+        "edit": 1,
+        "grep": 19,
+        "read": 10,
+        "shell": 4,
+        "write": 2
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "804277df",
+      "digest": "a3f89da4",
+      "end": "timeout",
+      "inputTokens": null,
+      "outputTokens": null,
+      "right": false,
+      "seconds": 600,
+      "task": "unused-props",
+      "tools": {
+        "grep": 73,
+        "read": 53,
+        "scia_refs": 8,
+        "shell": 1
+      },
+      "variant": "tools",
+      "why": "too slow"
+    }
+  ]
+}
