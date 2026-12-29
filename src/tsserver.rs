@@ -239,6 +239,17 @@ fn path(session: &Session, file: &str) -> String {
     format!("{}/{file}", session.workspace())
 }
 
+/// Ends the search for mistakes that typescript-language-server begins anew in all open files after each that it opens. The
+/// next question waits until the file at hand is done, which takes a second for a route of SvelteKit. Nothing is lost:
+/// `diagnostics` asks for them itself.
+pub fn stop_checking(backend: &lspctl::Backend) {
+    // A new search takes the place of the old one. tsserver has no answer to this request.
+    let target = json!({"executionTarget": SEMANTIC, "expectsResult": false});
+    let nothing = json!({"files": [], "delay": 0});
+    // It only saves time, so it does not matter whether the server takes it.
+    let _ = backend.execute_command(REQUEST, &[json!("geterr"), nothing, target]);
+}
+
 /// The body of tsserver's answer; `None` when the server passes on no such request, or refuses it.
 fn ask(
     session: &mut Session,

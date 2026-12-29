@@ -15,9 +15,12 @@ use crate::paths;
 use crate::projects::{self, COMPONENTS, Routes, has_extension};
 use crate::symbols::{Symbol, SymbolError, end_with_their_bracket, from_document_symbols};
 use crate::text::{Snapshot, SnapshotError};
+use crate::tsserver;
 
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const POLL: Duration = Duration::from_millis(50);
+/// A question that takes longer has probably waited for something else that the server does.
+const SLOW: Duration = Duration::from_millis(200);
 
 /// How many polls in a row have to show a server idle that does not itself say when it is done: one may pause between two
 /// stages of loading a workspace, and an answer given then lacks everything.
@@ -219,12 +222,17 @@ impl Session {
 
     /// Opens a file with the server. False when it does not take it.
     pub fn show(&mut self, backend: &lspctl::Backend, file: &str) -> bool {
-        // Any question does. The Svelte server answers one for symbols only after a second.
+        // Any question does. One for symbols needs no types, and tsserver works out those of the whole project anew for a
+        // file that it has just opened. The Svelte server answers one for symbols only after a second.
+        let symbols =
+            |session: &mut Self| session.call(&|_| backend.document_symbols(Path::new(file)));
         let start = SourcePosition { line: 0, column: 0 };
-        let shown = self.call(&|_| backend.hover(Path::new(file), start));
+        let hover = |session: &mut Self| session.call(&|_| backend.hover(Path::new(file), start));
+        let script = projects::has_extension(file, &projects::SCRIPTS);
+        let shown = if script { symbols(self) } else { hover(self) };
         match shown {
             Err(failure) if failure.code == "capability_unavailable" => {
-                let shown = self.call(&|_| backend.document_symbols(Path::new(file)));
+                let shown = if script { hover(self) } else { symbols(self) };
                 shown.is_ok()
             }
             shown => shown.is_ok(),
@@ -547,6 +555,9 @@ impl Session {
         let until = now + self.deadline.saturating_duration_since(now) / 2;
         let mut found = vec![None; places.len()];
         let mut waiting: Vec<usize> = (0..places.len()).rev().collect();
+        let routes = self.routes().ok();
+        let first = places.first().zip(routes);
+        let server = first.and_then(|((file, _), routes)| self.server_for(file, &routes));
         while !waiting.is_empty() && Instant::now() < until {
             let batch = waiting.split_off(waiting.len().saturating_sub(lspctl::MAX_PLACES));
             let asked = batch.iter().map(|index| {
@@ -557,6 +568,9 @@ impl Session {
             let asked: Vec<_> = asked.collect();
             let time = until.saturating_duration_since(Instant::now());
             let before = waiting.len();
+            if let Some(server) = &server {
+                self.stop_checking(server);
+            }
             match self.backend.definitions(&asked, time) {
                 Ok(answers) => {
                     for (index, answer) in batch.into_iter().zip(answers) {
@@ -701,6 +715,7 @@ impl Session {
         call: &impl Fn(&lspctl::Backend) -> Result<QueryResult, lspctl::Failure>,
     ) -> Result<QueryResult, Failure> {
         self.timings.backend_calls += 1;
+        let began = Instant::now();
         let mut answer = call(&self.backend);
         while is_transient(&answer) && Instant::now() + POLL < self.deadline {
             std::thread::sleep(POLL);
@@ -726,7 +741,21 @@ impl Session {
         })?;
         self.server = Some(answer.evidence.server.clone());
         self.generation = Some(answer.evidence.owner_generation.clone());
+        if began.elapsed() > SLOW {
+            self.stop_checking(&answer.evidence.server);
+        }
         Ok(answer)
+    }
+
+    /// Ends what a server for scripts does unasked, so that the next questions need not wait for it.
+    fn stop_checking(&mut self, server: &str) {
+        let routes = self.routes();
+        let scripts = routes.is_ok_and(|routes| routes.server_of("a.ts") == Some(server));
+        let backend = self.backend_of(server).ok().filter(|_| scripts);
+        if let Some(backend) = backend {
+            self.timings.backend_calls += 1;
+            tsserver::stop_checking(&backend);
+        }
     }
 
     /// A question that is none about a symbol, and does not depend on the index. It must change nothing.
