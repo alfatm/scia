@@ -222,8 +222,10 @@ impl Source<'_> {
             }
             let name = string(item, &at, "name")?;
             let ranges = self.ranges(name, item, &at);
-            if name.starts_with("$$") && matches!(ranges, Err(SymbolError::InvalidRange { .. })) {
-                // The Svelte server makes such names up, `$$ComponentProps`, and places them outside of the file.
+            let made_up = name.starts_with("$$") || name == "<unknown>";
+            if made_up && matches!(ranges, Err(SymbolError::InvalidRange { .. })) {
+                // The Svelte server makes such names up, `$$ComponentProps` and `<unknown>` for an `{@attach}`, and places
+                // them outside of the file.
                 continue;
             }
             let (range, selection) = ranges?;
@@ -963,9 +965,11 @@ mod tests {
                 {"name": "c", "kind": 12, "range": span(60, 70), "selectionRange": span(61, 62)},
             ]))
         };
-        let symbols = outside("$$ComponentProps").unwrap();
-        assert_eq!(symbols.len(), 1);
-        assert_eq!(symbols[0].name(), "c");
+        for name in ["$$ComponentProps", "<unknown>"] {
+            let symbols = outside(name).unwrap();
+            assert_eq!(symbols.len(), 1);
+            assert_eq!(symbols[0].name(), "c");
+        }
         assert!(matches!(
             outside("Props"),
             Err(SymbolError::InvalidRange { .. })
