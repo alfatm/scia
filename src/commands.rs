@@ -141,10 +141,7 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             all,
         } => {
             let selector = parse_selector(pattern)?;
-            let scope = scope
-                .as_deref()
-                .map(|scope| session.argument(scope))
-                .transpose()?;
+            let scope = place(session, scope.as_deref())?;
             let find = Find {
                 pattern,
                 selector,
@@ -171,10 +168,10 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
             include_declaration,
             among,
         } => {
-            let within = within.as_deref().map(|path| session.argument(path));
+            let within = place(session, within.as_deref())?;
             let options = Refs {
                 page: page.page(),
-                within: within.transpose()?,
+                within,
                 count: *count,
                 group: group_by.is_some(),
                 // Who reads the places reads their lines next, one step later.
@@ -256,6 +253,22 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
         | Command::Receipt { .. }
         | Command::Recovery { .. } => edit::run(session, command),
     }
+}
+
+/// The file or directory to which the answer is limited. Agents write `workspace` for the scope that is all of it.
+fn place(session: &mut Session, asked: Option<&str>) -> Result<Option<String>, Failure> {
+    let Some(asked) = asked else {
+        return Ok(None);
+    };
+    let found = session.argument(asked);
+    let missing = |failure: &Failure| failure.code == "file_not_found";
+    let everywhere = ["all", "project", "repository", "workspace"].contains(&asked);
+    if everywhere && found.as_ref().is_err_and(missing) {
+        let message = format!("{asked:?} is no path here, so this is about the whole workspace");
+        session.warn("whole_workspace", message);
+        return Ok(None);
+    }
+    found.map(Some)
 }
 
 /// How many uses `inspect` lists, if it is to ask for them at all: a count needs none in the list.

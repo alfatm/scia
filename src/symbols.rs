@@ -131,11 +131,33 @@ impl Symbol {
         impl_header(self.name()).is_some_and(|header| split_at_word(header, "for").is_some())
     }
 
+    /// Whether it stands in a symbol of one of these kinds. `among` are the symbols of its file.
+    pub fn is_in(&self, kinds: &[SymbolKind], among: &[Symbol]) -> bool {
+        among.iter().any(|one| {
+            let (outer, inner) = (&one.range, &self.range);
+            kinds.contains(&one.kind) && outer.start < inner.start && inner.end <= outer.end
+        })
+    }
+
     /// The path joined with `/`.
     pub fn qualified(&self) -> String {
         self.path.join("/")
     }
 }
+
+pub const FUNCTIONS: [SymbolKind; 3] = [
+    SymbolKind::Function,
+    SymbolKind::Method,
+    SymbolKind::Constructor,
+];
+
+/// Values, which the server of TypeScript takes for the kind of an arrow function too.
+pub const VALUES: [SymbolKind; 4] = [
+    SymbolKind::Constant,
+    SymbolKind::Variable,
+    SymbolKind::Property,
+    SymbolKind::Field,
+];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SymbolError {

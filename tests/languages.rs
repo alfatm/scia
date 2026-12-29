@@ -698,6 +698,25 @@ fn a_name_defined_in_two_projects_is_found_in_both() {
 
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]
+fn the_field_of_a_type_comes_before_what_functions_and_values_hold() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let file = "packages/api/src/gadget.ts";
+        let text = "export const made = () => {\n  const gear = 1;\n  return { gear };\n};\nexport const plain = { gear: 2 };\nexport interface Gadget {\n  gear: number;\n}\n";
+        fixture.write(file, text);
+        let refused = fixture.run(&["read", "gear"]);
+        let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        let error = &refused["error"];
+        assert_eq!(error["code"], "ambiguous_symbol", "{refused}");
+        let first = &error["data"]["candidates"][0];
+        assert_eq!(first["path"], "Gadget/gear", "{refused}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("only Gadget/gear in"), "{message}");
+    }
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
 fn a_definition_among_many_uses_is_found_and_among_many_others_is_not_guessed() {
     let fixture = Fixture::new(TypeScript::Six { plugin: true });
     let file = |index| format!("packages/api/e2e/a{index:02}.ts");

@@ -11,6 +11,10 @@
   is written only after its preview was shown. `scia setup --repl` connects it. The Python is a part of scia
   ([Monty](https://github.com/pydantic/monty)): it needs no other, and its code sees no files, network or programs.
 - **scia takes Rust 1.98 to build**, where it was 1.89, and its binary is 34 MB instead of 15, both because of that Python.
+- **An ambiguous name lists first what an agent mostly means**: the field of a type or what stands at the top level, and last what is
+  inside of functions and values. When only one stands in none, the refusal names it.
+- **`scia mcp` tells the agent at the start which files of the project it serves**, where before the agent had to try.
+- `--scope workspace`, and `--in` with it, is the whole workspace, with a warning; also `project`, `repository` and `all`.
 - `--kind Method` is taken as `method`.
 - `refs --count` and `refs` of several symbols list the uses in files that git leaves out when there are only a few, not their number.
 - The diff of a preview has its files in the order of their names. A server gives them in another order each time.

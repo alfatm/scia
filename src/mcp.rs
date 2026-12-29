@@ -507,11 +507,13 @@ fn answer(
                 .as_str()
                 .unwrap_or_default();
             let version = VERSIONS.iter().find(|version| **version <= asked);
+            let instructions = repl.map_or(INSTRUCTIONS, |_| repl::INSTRUCTIONS);
+            let served = served(tools, run).unwrap_or_default();
             json!({
                 "protocolVersion": version.unwrap_or(&VERSIONS[0]),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "scia", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": repl.map_or(INSTRUCTIONS, |_| repl::INSTRUCTIONS),
+                "instructions": served + instructions,
             })
         }
         "ping" => json!({}),
@@ -545,6 +547,29 @@ fn answer(
         }
     };
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+/// What scia serves where the client has started it. An agent that does not know falls back on text search. `None` when it
+/// is not sure, as the client may start the server elsewhere.
+fn served(tools: &[Tool], run: impl Fn(&Line) -> Result<Option<Output>, String>) -> Option<String> {
+    let doctor = tools.iter().find(|tool| tool.command == "doctor")?;
+    let given = json!({"timeout": "2s"});
+    let told = data(doctor, given.as_object()?, run).ok()?;
+    let result = &told["result"];
+    if result["ready"] != true {
+        return None;
+    }
+    let servers = result["servers"].as_array()?.iter();
+    let usable = servers.filter(|server| server["refusal"].is_null());
+    let extensions = usable.filter_map(|server| server["extensions"].as_array());
+    let extensions: Vec<String> = extensions
+        .flatten()
+        .filter_map(|extension| Some(format!("`{}`", extension.as_str()?)))
+        .collect();
+    let (files, workspace) = (extensions.join(", "), told["workspace"].as_str()?);
+    Some(format!(
+        "**scia serves {workspace}**: {files}. The first question starts the language server.\n\n"
+    ))
 }
 
 fn refusal(id: &Value, code: i32, message: &str) -> Value {
@@ -919,7 +944,9 @@ mod tests {
         let agreed = |asked_for: &str| {
             let params = json!({"protocolVersion": asked_for});
             let request = json!({"id": 1, "method": "initialize", "params": params});
-            asked(&request).unwrap()["result"]["protocolVersion"].take()
+            let answer = answer(&request, &Tool::all(), None, |_| Err(String::new())).unwrap();
+            assert_eq!(answer["result"]["instructions"], INSTRUCTIONS);
+            answer["result"]["protocolVersion"].clone()
         };
         assert_eq!(agreed("2025-06-18"), "2025-06-18");
         assert_eq!(agreed("2025-03-26"), "2024-11-05");

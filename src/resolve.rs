@@ -19,7 +19,7 @@ use crate::projects::{
 };
 use crate::rust_text;
 use crate::symbols::{
-    Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
+    FUNCTIONS, Resolution, Selector, SourceLocator, Symbol, SymbolKind, VALUES, WorkspaceCandidate,
     from_workspace_symbols, impl_of_trait, impl_target, last_part, resolve,
 };
 use crate::text::{LspRange, PositionEncoding};
@@ -1032,7 +1032,12 @@ fn twins(matches: &[(Rc<SourceFile>, Symbol)]) -> Option<&str> {
         .map(|(file, _)| file.file.as_str())
 }
 
+/// Who names a symbol without its type seldom means what stands in a function or in a value, so that comes last.
 fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], cut: Option<&Cut>) -> Failure {
+    let (inner, outer): (Vec<_>, Vec<_>) = matches.iter().partition(|(file, symbol)| {
+        let among = &file.symbols;
+        symbol.is_in(&FUNCTIONS, among) || symbol.is_in(&VALUES, among)
+    });
     let candidate = |(file, symbol): &(Rc<SourceFile>, Symbol)| -> Value {
         let lines = file.snapshot.display_lines(&symbol.range);
         json!({
@@ -1042,7 +1047,13 @@ fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], cut: Option<&
             "startLine": lines.map(|(first, _)| first),
         })
     };
-    let candidates: Vec<Value> = matches.iter().take(MAX_CANDIDATES).map(candidate).collect();
+    let candidates: Vec<Value> = outer
+        .iter()
+        .chain(&inner)
+        .copied()
+        .take(MAX_CANDIDATES)
+        .map(candidate)
+        .collect();
     let mut data = json!({
         "candidates": candidates,
         "candidatesTruncated": matches.len() > MAX_CANDIDATES,
@@ -1055,6 +1066,13 @@ fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], cut: Option<&
     message.push_str(
         "; narrow it with --file FILE, --kind KIND, Type/method, the full `impl …/method`, or /name for the top level",
     );
+    if let ([(file, symbol)], None) = (&outer[..], cut) {
+        message.push_str(&format!(
+            "; only {} in {} stands in no function and in no value",
+            quoted(&symbol.qualified()),
+            file.file
+        ));
+    }
     if let Some(file) = twins(matches) {
         message.push_str(&format!(
             "; some in {file} have the same path, and only --locator tells them apart: pass the locator that `scia find {} --file {}` gives for the one you mean",

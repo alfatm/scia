@@ -12,7 +12,7 @@ use crate::mentions::{Mentions, is_word, words};
 use crate::navigation::{MAX_LINE_CHARACTERS, Spot};
 use crate::output::{Exit, Failure};
 use crate::projects::{files_with_text, has_extension, is_rust};
-use crate::symbols::{Symbol, SymbolKind, impl_target};
+use crate::symbols::{FUNCTIONS, Symbol, SymbolKind, impl_target};
 use crate::text::{PositionEncoding, Snapshot};
 use crate::unresolved::Line;
 
@@ -92,18 +92,9 @@ impl Renamed<'_> {
     /// A variable of a function that only its own file uses: nobody speaks of it elsewhere. Whatever else stands in a
     /// function may be a part of what that returns.
     pub fn is_local(&self, among: &[Symbol]) -> bool {
-        let function = |one: &Symbol| {
-            let kinds = [
-                SymbolKind::Function,
-                SymbolKind::Method,
-                SymbolKind::Constructor,
-            ];
-            let (outer, inner) = (&one.range, &self.symbol.range);
-            kinds.contains(&one.kind) && outer.start < inner.start && inner.end <= outer.end
-        };
         let variable = [SymbolKind::Variable, SymbolKind::Constant].contains(&self.symbol.kind);
         variable
-            && among.iter().any(function)
+            && self.symbol.is_in(&FUNCTIONS, among)
             && self.uses.iter().all(|spot| spot.file == self.file)
     }
 

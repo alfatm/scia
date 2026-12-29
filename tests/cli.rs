@@ -546,6 +546,45 @@ fn an_ambiguous_name_is_refused_with_its_candidates() {
 }
 
 #[test]
+fn what_stands_in_a_function_is_the_last_candidate() {
+    let fixture = Fixture::cold_with(|workspace| {
+        let text = "pub fn fill() {\n    fn shelf() {}\n    shelf();\n}\npub fn empty() {\n    fn shelf() {}\n    shelf();\n}\npub struct Shop {\n    pub shelf: u8,\n}\n";
+        std::fs::write(workspace.join("src/crlf.rs"), text).unwrap();
+    });
+    let error = fixture
+        .scia(&["read", "shelf"])
+        .refused(3, "ambiguous_symbol");
+    let candidates = error["data"]["candidates"].as_array().unwrap();
+    let paths = candidates.iter().map(|one| one["path"].as_str().unwrap());
+    let paths: Vec<&str> = paths.collect();
+    assert_eq!(paths, ["Shop/shelf", "fill/shelf", "empty/shelf"]);
+    let message = error["message"].as_str().unwrap();
+    let only = "only Shop/shelf in src/crlf.rs stands in no function";
+    assert!(message.contains(only), "{message}");
+    fixture.scia(&["read", "Shop/shelf"]).ok();
+}
+
+#[test]
+fn a_scope_called_workspace_is_all_of_it() {
+    let fixture = Fixture::shared();
+    let find = fixture.scia(&["find", "create", "--scope", "workspace"]);
+    let refs = fixture.scia(&["refs", "UserService/create", "--in", "all"]);
+    let whole = fixture.scia(&["refs", "UserService/create"]).ok();
+    let (find, refs) = (find.ok(), refs.ok());
+    assert_eq!(places(&find["result"]["items"]), BOTH_CREATE);
+    assert_eq!(refs["result"]["items"], whole["result"]["items"]);
+    for answer in [find, refs] {
+        let mut warnings = answer["meta"]["warnings"].as_array().unwrap().iter();
+        assert!(
+            warnings.any(|one| one["code"] == "whole_workspace"),
+            "{answer}"
+        );
+    }
+    let missing = fixture.scia(&["find", "create", "--scope", "workspaces"]);
+    missing.refused(2, "file_not_found");
+}
+
+#[test]
 fn a_question_takes_the_types_own_method_and_an_edit_takes_none() {
     let fixture = Fixture::cold_with(|workspace| {
         let text = "pub struct Two;\npub trait Sized2 {\n    fn size(&self) -> u8;\n}\npub trait Wide {\n    fn size(&self) -> u8;\n    fn width(&self) -> u8;\n}\npub trait Broad {\n    fn width(&self) -> u8;\n}\nimpl Sized2 for Two {\n    fn size(&self) -> u8 {\n        1\n    }\n}\nimpl Two {\n    pub fn size(&self) -> u8 {\n        2\n    }\n}\nimpl Wide for Two {\n    fn size(&self) -> u8 {\n        3\n    }\n    fn width(&self) -> u8 {\n        3\n    }\n}\nimpl Broad for Two {\n    fn width(&self) -> u8 {\n        4\n    }\n}\nimpl Two {\n    pub fn default() -> Two {\n        Two\n    }\n}\npub struct Other;\nimpl Default for Other {\n    fn default() -> Other {\n        Other\n    }\n}\n";
@@ -4764,6 +4803,12 @@ fn an_mcp_client_reads_renames_and_writes() {
     };
     let started = ask("initialize", json!({"protocolVersion": "2025-06-18"}));
     assert_eq!(started["serverInfo"]["name"], "scia");
+    let told = started["instructions"].as_str().unwrap();
+    let first = told.lines().next().unwrap();
+    assert!(
+        first.starts_with("**scia serves /") && first.contains("`.rs`"),
+        "{first}"
+    );
     let tools = ask("tools/list", json!({}));
     assert!(
         tools["tools"]
