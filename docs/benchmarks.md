@@ -589,6 +589,35 @@ tests use, and `r1`, a rename. Sums of the medians of the tasks.
 of 7 runs, and in 6 of 7 with the old one, for 4% more input tokens and in 106 seconds instead of 152. In two of its runs the old
 one was not called at all, so the time says little.
 
+### Twelve changes that real projects have made
+
+Each task is a commit of nushell, ruff, immich or excalidraw: the agent gets the version before it and a description of the
+change, and is judged by the compiler, the tests of the project, those of the authors included, and a search for what must be gone.
+[edit-tasks.json](benchmarks/edit-tasks.json) has all twelve; `--prove` has shown of each that the solution passes and no change
+does not. Qwen 4, one run of each variant in each task, sums of the twelve.
+
+| | Without scia | Tools | REPL |
+|---|---|---|---|
+| right, says the judge | 12 | 12 | 12 |
+| right, by reading each diff without knowing the variant | 12 | 11 | 11 |
+| seconds | 949 | 969 | 1,051 |
+| input tokens | 22,228,000 | 23,811,000 | 21,625,000 |
+| runs in which scia answered something | – | 2 | 1 |
+
+- **scia has brought nothing here, and has cost nothing that can be seen.** The agent hardly asked it: in 21 of the 24 runs that had
+  scia it worked with text search alone. So the table compares the agent with itself, and its differences are chance.
+- **Text search is enough where the name is the only one of its kind**, as `CantFindColumn` or `static_class_literal` is, and the
+  compiler then lists what was forgotten. The one task in which both variants worked with scia has names that many types share,
+  `instance_member` and `is_subclass_of`. All three were right there, scia with 2,250,000 and 2,058,000 tokens against
+  2,958,000: one run each, so no proof.
+- **Both mistakes that the tests let through were made without a call of scia.** One pasted elements into the frame at their corner
+  and not into the one under the pointer. The other took ids from `crypto.randomUUID`, which a browser has only over https,
+  while immich is often used without. All tests were green, so a judge that only runs them is too kind.
+- **In `bound-element` the agents did better than the authors**, who left one use of the removed field in `App.tsx`, where the compiler
+  does not object, and with it the field in the state. The solution of this task is therefore a corrected one.
+- **Three first calls failed, and the agent did not ask again**: they are E42 to E44 of the
+  [list of errors](scia-agent-errors-todo.md#в-правках-настоящих-проектов).
+
 ### What `scia gain` counts, against what the runs saved
 
 `scia gain` takes the size of a text search for the name as what an agent would have read. The runs with and without scia of
@@ -624,6 +653,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-29 | `92b74d6`: changes of real projects | twelve commits of four projects, without scia, through MCP and in the REPL, Qwen 4 35B in OpenCode, free | 36 | not taken | [edits](benchmarks/2026-12-29-edits.json) |
 | 2026-12-29 | `11872ba` and the REPL in Monty | four tasks in helix in the REPL, Qwen 4 35B in OpenCode, free | 14 | 5 to 14 | [monty](benchmarks/2026-12-29-monty.json) |
 | 2026-12-28 | 1.4.0, `0f42c61`, `8ed700f` and `36b6ce5`: before the next release | four tasks in helix, without scia, through MCP and in the REPL, Qwen 4 35B in OpenCode, free, and Haiku 5.5, $0.29 | 66 and 40 | not taken | [agents](benchmarks/2026-12-28-agents.json) |
 | 2026-12-28 | `dfeb2f0` and `b7ffe1b`: the REPL against the tools | four questions in helix through MCP, Qwen 4 35B in OpenCode, free | 40 | 2 to 202 | [repl](benchmarks/2026-12-28-repl.json) |
@@ -667,4 +697,8 @@ cargo run --release --locked --example measure -- --lspctl PATH --clone REPOSITO
 just bench-agents claude-haiku-5-5
 # or variants of scia against each other
 just bench-agents MODEL "tools=target/release/scia mcp" "repl=target/release/scia mcp --repl"
+# the twelve changes, a run of up to ten minutes; needs about 150 GB of disk, most of it shared, and pnpm and node 24 through mise
+just bench-agents MODEL --tasks edit-tasks.json --rounds 1
+# whether the judge tells right from wrong, without a model
+just bench-agents --prove --tasks edit-tasks.json
 ```

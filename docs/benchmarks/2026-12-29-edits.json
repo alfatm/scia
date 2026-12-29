@@ -1,0 +1,721 @@
+{
+  "date": "2026-12-29",
+  "agent": "OpenCode",
+  "model": "swift-qwen4-35b-a3b, on a server of the owner's",
+  "arms": {
+    "search": "without scia",
+    "tools": "scia mcp at 92b74d6",
+    "repl": "scia mcp --repl at 92b74d6"
+  },
+  "note": "just bench-agents --tasks edit-tasks.json --rounds 1, one run at a time. `right` is what the judge said; `read` is what stands in the diff, read without knowing the variant, where that is something else",
+  "runs": [
+    {
+      "build": "e3b0c442",
+      "digest": "1ff18761",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 306746,
+      "outputTokens": 6817,
+      "right": true,
+      "seconds": 29,
+      "task": "bound-element",
+      "tools": {
+        "edit": 11,
+        "read": 4,
+        "shell": 14
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "1ff18761",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 452417,
+      "outputTokens": 4860,
+      "right": true,
+      "seconds": 18,
+      "task": "bound-element",
+      "tools": {
+        "edit": 11,
+        "execute scia_": 1,
+        "grep": 3,
+        "read": 11,
+        "shell": 7
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "1ff18761",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 274237,
+      "outputTokens": 6184,
+      "right": true,
+      "seconds": 21,
+      "task": "bound-element",
+      "tools": {
+        "edit": 10,
+        "grep": 1,
+        "read": 13,
+        "shell": 7
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "3465aa0c",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 3475084,
+      "outputTokens": 47580,
+      "right": true,
+      "seconds": 161,
+      "task": "class-literal",
+      "tools": {
+        "edit": 97,
+        "grep": 2,
+        "read": 1,
+        "shell": 41
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "3465aa0c",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 4947727,
+      "outputTokens": 40439,
+      "right": true,
+      "seconds": 132,
+      "task": "class-literal",
+      "tools": {
+        "edit": 99,
+        "grep": 1,
+        "read": 4,
+        "scia_repl": 1,
+        "shell": 30
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "3465aa0c",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 5333102,
+      "outputTokens": 27948,
+      "right": true,
+      "seconds": 110,
+      "task": "class-literal",
+      "tools": {
+        "edit": 106,
+        "execute": 1,
+        "grep": 14,
+        "read": 34,
+        "shell": 23
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "f5c7c684",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 2217540,
+      "outputTokens": 58180,
+      "right": true,
+      "seconds": 208,
+      "task": "column-span",
+      "tools": {
+        "edit": 31,
+        "execute scia_": 1,
+        "grep": 2,
+        "read": 7,
+        "shell": 32
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "f5c7c684",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1735737,
+      "outputTokens": 40420,
+      "right": true,
+      "seconds": 122,
+      "task": "column-span",
+      "tools": {
+        "edit": 19,
+        "grep": 9,
+        "read": 22,
+        "shell": 15
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "f5c7c684",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1691895,
+      "outputTokens": 35127,
+      "right": true,
+      "seconds": 85,
+      "task": "column-span",
+      "tools": {
+        "edit": 19,
+        "grep": 3,
+        "read": 27,
+        "shell": 15
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "98171664",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 3496366,
+      "outputTokens": 46038,
+      "right": true,
+      "seconds": 103,
+      "task": "duplicate",
+      "tools": {
+        "edit": 13,
+        "glob": 1,
+        "grep": 23,
+        "read": 28,
+        "shell": 19,
+        "write": 1
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "98171664",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 6573562,
+      "outputTokens": 59717,
+      "right": true,
+      "seconds": 144,
+      "task": "duplicate",
+      "tools": {
+        "edit": 20,
+        "glob": 1,
+        "grep": 27,
+        "read": 34,
+        "shell": 19,
+        "write": 1
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "98171664",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 3919586,
+      "outputTokens": 43030,
+      "right": true,
+      "seconds": 106,
+      "task": "duplicate",
+      "tools": {
+        "edit": 14,
+        "glob": 2,
+        "grep": 30,
+        "read": 26,
+        "shell": 9,
+        "write": 1
+      },
+      "variant": "repl",
+      "why": "",
+      "read": "wrong: the frame is looked up at the corner of the pasted elements, not under the pointer"
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "3d7681ae",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1947877,
+      "outputTokens": 31050,
+      "right": true,
+      "seconds": 77,
+      "task": "escape",
+      "tools": {
+        "edit": 26,
+        "grep": 7,
+        "read": 19,
+        "shell": 11
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "3d7681ae",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1439197,
+      "outputTokens": 17677,
+      "right": true,
+      "seconds": 46,
+      "task": "escape",
+      "tools": {
+        "edit": 25,
+        "grep": 9,
+        "read": 17,
+        "shell": 3
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "3d7681ae",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 2754093,
+      "outputTokens": 23982,
+      "right": true,
+      "seconds": 62,
+      "task": "escape",
+      "tools": {
+        "edit": 24,
+        "glob": 2,
+        "grep": 9,
+        "read": 26,
+        "shell": 19
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "177eb7be",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 521530,
+      "outputTokens": 24651,
+      "right": true,
+      "seconds": 52,
+      "task": "find-or-fail",
+      "tools": {
+        "edit": 23,
+        "grep": 3,
+        "read": 9,
+        "shell": 8
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "177eb7be",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 506229,
+      "outputTokens": 18894,
+      "right": true,
+      "seconds": 42,
+      "task": "find-or-fail",
+      "tools": {
+        "edit": 19,
+        "grep": 4,
+        "read": 10,
+        "shell": 11
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "177eb7be",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 668352,
+      "outputTokens": 14348,
+      "right": true,
+      "seconds": 36,
+      "task": "find-or-fail",
+      "tools": {
+        "edit": 19,
+        "grep": 10,
+        "read": 11,
+        "shell": 8
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "154b2f71",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 207425,
+      "outputTokens": 6698,
+      "right": true,
+      "seconds": 21,
+      "task": "job-name",
+      "tools": {
+        "edit": 9,
+        "grep": 3,
+        "read": 6,
+        "shell": 10
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "154b2f71",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 262843,
+      "outputTokens": 7037,
+      "right": true,
+      "seconds": 19,
+      "task": "job-name",
+      "tools": {
+        "edit": 9,
+        "grep": 7,
+        "read": 8,
+        "shell": 5
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "154b2f71",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 177128,
+      "outputTokens": 6254,
+      "right": true,
+      "seconds": 18,
+      "task": "job-name",
+      "tools": {
+        "edit": 9,
+        "grep": 6,
+        "read": 8,
+        "shell": 4
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "2b2af12c",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1152527,
+      "outputTokens": 34962,
+      "right": true,
+      "seconds": 101,
+      "task": "locale",
+      "tools": {
+        "edit": 8,
+        "glob": 1,
+        "grep": 6,
+        "read": 9,
+        "shell": 12
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "2b2af12c",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1810864,
+      "outputTokens": 40642,
+      "right": true,
+      "seconds": 146,
+      "task": "locale",
+      "tools": {
+        "edit": 9,
+        "grep": 8,
+        "read": 10,
+        "shell": 19
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "2b2af12c",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1122294,
+      "outputTokens": 32000,
+      "right": true,
+      "seconds": 113,
+      "task": "locale",
+      "tools": {
+        "edit": 11,
+        "glob": 1,
+        "grep": 5,
+        "read": 10,
+        "shell": 14
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "933a5c1b",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1594350,
+      "outputTokens": 23771,
+      "right": true,
+      "seconds": 56,
+      "task": "props-id",
+      "tools": {
+        "edit": 23,
+        "grep": 8,
+        "read": 17,
+        "shell": 26
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "933a5c1b",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1270355,
+      "outputTokens": 20475,
+      "right": true,
+      "seconds": 56,
+      "task": "props-id",
+      "tools": {
+        "glob": 1,
+        "grep": 5,
+        "read": 14,
+        "shell": 19
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "933a5c1b",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1619720,
+      "outputTokens": 11702,
+      "right": true,
+      "seconds": 49,
+      "task": "props-id",
+      "tools": {
+        "edit": 23,
+        "glob": 4,
+        "grep": 26,
+        "read": 18,
+        "scia_refs": 1,
+        "shell": 16
+      },
+      "variant": "tools",
+      "why": "",
+      "read": "wrong: the ids of the steps come from crypto.randomUUID, which a browser has only over https or on localhost"
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "18d0decb",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 887261,
+      "outputTokens": 18303,
+      "right": true,
+      "seconds": 86,
+      "task": "rule-status",
+      "tools": {
+        "edit": 33,
+        "grep": 11,
+        "read": 11,
+        "shell": 7
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "18d0decb",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1697742,
+      "outputTokens": 19806,
+      "right": true,
+      "seconds": 97,
+      "task": "rule-status",
+      "tools": {
+        "edit": 30,
+        "grep": 12,
+        "read": 10,
+        "shell": 5
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "18d0decb",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 735024,
+      "outputTokens": 12891,
+      "right": true,
+      "seconds": 46,
+      "task": "rule-status",
+      "tools": {
+        "edit": 25,
+        "grep": 12,
+        "read": 9,
+        "shell": 5
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "a4d60d0d",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 2250420,
+      "outputTokens": 18459,
+      "right": true,
+      "seconds": 124,
+      "task": "specialization",
+      "tools": {
+        "edit": 8,
+        "grep": 1,
+        "read": 18,
+        "scia_apply": 4,
+        "scia_changes": 2,
+        "scia_definition": 1,
+        "scia_find": 7,
+        "scia_inspect": 13,
+        "scia_refs": 3,
+        "scia_replace": 13,
+        "shell": 13
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "a4d60d0d",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 2058061,
+      "outputTokens": 38682,
+      "right": true,
+      "seconds": 143,
+      "task": "specialization",
+      "tools": {
+        "edit": 9,
+        "execute": 1,
+        "grep": 1,
+        "read": 19,
+        "scia_repl": 5,
+        "shell": 21
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "a4d60d0d",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 2958120,
+      "outputTokens": 51851,
+      "right": true,
+      "seconds": 129,
+      "task": "specialization",
+      "tools": {
+        "edit": 10,
+        "grep": 22,
+        "read": 29,
+        "shell": 8
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "f2b40cf9",
+      "digest": "4b6b6133",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1929869,
+      "outputTokens": 33346,
+      "right": true,
+      "seconds": 77,
+      "task": "unexport",
+      "tools": {
+        "edit": 3,
+        "read": 2,
+        "shell": 28,
+        "write": 1
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e3b0c442",
+      "digest": "4b6b6133",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 1650178,
+      "outputTokens": 36632,
+      "right": true,
+      "seconds": 76,
+      "task": "unexport",
+      "tools": {
+        "edit": 60,
+        "read": 2,
+        "shell": 24,
+        "write": 1
+      },
+      "variant": "search",
+      "why": ""
+    },
+    {
+      "build": "4e8cb466",
+      "digest": "4b6b6133",
+      "dollars": 0.0,
+      "end": "stop",
+      "inputTokens": 2018958,
+      "outputTokens": 25978,
+      "right": true,
+      "seconds": 58,
+      "task": "unexport",
+      "tools": {
+        "edit": 41,
+        "read": 26,
+        "shell": 16
+      },
+      "variant": "tools",
+      "why": ""
+    }
+  ]
+}
