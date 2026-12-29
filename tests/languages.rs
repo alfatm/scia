@@ -2066,6 +2066,7 @@ fn a_component_is_known_by_the_name_of_its_file() {
             &["refs", "Button"][..],
             &["refs", "Button", "--file", &button],
             &["refs", "Button", "--kind", "file"],
+            &["refs", "Button", "--kind", "component"],
             &["refs", "Button", "--file", &button, "--position", "1:1"],
         ] {
             assert_eq!(fixture.places(named), uses, "{named:?}");
