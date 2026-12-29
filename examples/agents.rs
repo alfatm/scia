@@ -484,6 +484,8 @@ mod linux {
             ("MISE_STATE_DIR", format!("{home}/.local/state/mise")),
             ("MISE_CACHE_DIR", format!("{home}/.cache/mise")),
             ("MISE_TRUSTED_CONFIG_PATHS", kept().display().to_string()),
+            // Not the tools that only the developers of the project need, as those of immich, without which its cargo fails.
+            ("MISE_ENV", String::new()),
         ])
     }
 
