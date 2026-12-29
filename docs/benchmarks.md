@@ -648,9 +648,24 @@ some of 21,974 tests of prettier fail for each file that is put back alone. Qwen
   and refused all 16 questions about one, after which the agent went on by hand and got one prop wrong, or was not done in ten
   minutes.
 - **In Svelte scia is slow where the name is common.** In `dead-members` nearly all of the time is its own: about 40 seconds for the
-  uses of `TimelineMonth/height`, for the word stands in many components, and the server reads one a second. The one wrong answer
-  without scia called a getter unused that a page reads.
+  uses of `TimelineMonth/height`, for the word stands in many files, and the TypeScript server works out types anew for each route.
+  The one wrong answer without scia called a getter unused that a page reads.
 - Both are in the [list of errors](scia-agent-errors-todo.md#где-компилятор-забытых-мест-не-показывает), as E51 and E52.
+
+**Both were then changed, and the two tasks in Svelte run again** ([runs](benchmarks/2026-12-29-svelte.json)):
+
+| Right, median seconds, median tokens | Tools, before | Tools, after | REPL, before | REPL, after |
+|---|---|---|---|---|
+| `unused-props` | 1 of 3, 58 s, 1,855k | 3 of 3, 42 s, 1,299k | 2 of 3, 32 s, 1,220k | 3 of 3, 42 s, 1,352k |
+| `dead-members` | 3 of 3, 268 s, 1,749k | 2 of 2, 113 s, 2,620k | 3 of 3, 304 s, 3,300k | 2 of 2, 358 s, 1,818k |
+
+- **With the tools the agent now gets its answers about components**: all that name one and its file, but for eight calls with
+  `kind: "component"`, which was refused and is taken since.
+- **The three right answers of the REPL in `unused-props` say nothing of scia**, for none of them called it. Of the two runs with the tools in
+  `dead-members` one did not either, in 81 seconds; the other took 145, of which 106 were spent waiting for scia.
+- **In the REPL the wait is as long as before**: 271 of 302 seconds and 383 of 415. The questions themselves are faster, 52 seconds instead
+  of 166 for six of them on servers that have just started. But the REPL also asks which function each use stands in, and
+  the Svelte server waits a second before it answers that for a file. It is E53 of the list.
 
 The runs of Qwen through `just bench-agents` of 2026-12-28 and of the REPL in Monty had a flaw that these do not: they worked below
 the directory of scia, and OpenCode gave the agent scia's own AGENTS.md, in every variant alike. The variants can still be compared
@@ -691,6 +706,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-29 | `109bf63`: components by their name, common names faster | the two tasks in Svelte of the seven, through MCP and in the REPL, Qwen 4 35B in OpenCode, free | 10 | not taken | [svelte](benchmarks/2026-12-29-svelte.json) |
 | 2026-12-29 | `08cd1d9`: where no compiler helps | seven tasks in ruff, prettier, eslint and immich, without scia, through MCP and in the REPL, and seven of the fifteen changes again, Qwen 4 35B in OpenCode, free | 63 and 7 | 4 to 80 | [silent](benchmarks/2026-12-29-silent.json) |
 | 2026-12-29 | `92b74d6` and `1c68ca8`: changes of real projects | fifteen commits of five projects, without scia, through MCP and in the REPL, before and after the changes to the first call, Qwen 4 35B in OpenCode, free | 75 | not taken | [edits](benchmarks/2026-12-29-edits.json) |
 | 2026-12-29 | `11872ba` and the REPL in Monty | four tasks in helix in the REPL, Qwen 4 35B in OpenCode, free | 14 | 5 to 14 | [monty](benchmarks/2026-12-29-monty.json) |

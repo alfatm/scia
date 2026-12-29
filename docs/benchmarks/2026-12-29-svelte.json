@@ -1,0 +1,189 @@
+{
+  "date": "2026-12-29",
+  "agent": "OpenCode",
+  "model": "swift-qwen4-35b-a3b, on a server of the owner's",
+  "arms": {
+    "tools": "scia mcp at 109bf63",
+    "repl": "scia mcp --repl at 109bf63"
+  },
+  "note": "just bench-agents --tasks silent-tasks.json, the two tasks in Svelte again after a component got a name and the uses of common names came faster, one run at a time: 10 runs. The time of a portion ended before the third round of dead-members.",
+  "runs": [
+    {
+      "build": "8c7f3626",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 989371,
+      "outputTokens": 10367,
+      "right": true,
+      "seconds": 34,
+      "task": "unused-props",
+      "tools": {
+        "grep": 44,
+        "read": 43,
+        "scia_refs": 8
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e104ae06",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 1400859,
+      "outputTokens": 30899,
+      "right": true,
+      "seconds": 58,
+      "task": "unused-props",
+      "tools": {
+        "edit": 1,
+        "grep": 13,
+        "read": 9,
+        "shell": 12,
+        "write": 2
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e104ae06",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 1352300,
+      "outputTokens": 20141,
+      "right": true,
+      "seconds": 41,
+      "task": "unused-props",
+      "tools": {
+        "grep": 19,
+        "read": 13,
+        "shell": 9
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "8c7f3626",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 1298724,
+      "outputTokens": 11935,
+      "right": true,
+      "seconds": 48,
+      "task": "unused-props",
+      "tools": {
+        "grep": 29,
+        "read": 28,
+        "scia_refs": 24,
+        "shell": 5
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "8c7f3626",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 1780056,
+      "outputTokens": 13907,
+      "right": true,
+      "seconds": 42,
+      "task": "unused-props",
+      "tools": {
+        "grep": 26,
+        "read": 12,
+        "scia_refs": 8,
+        "shell": 15
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e104ae06",
+      "digest": "a3f89da4",
+      "end": "stop",
+      "inputTokens": 1111035,
+      "outputTokens": 21211,
+      "right": true,
+      "seconds": 42,
+      "task": "unused-props",
+      "tools": {
+        "grep": 16,
+        "read": 13,
+        "shell": 7
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "8c7f3626",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 2927213,
+      "outputTokens": 31813,
+      "right": true,
+      "seconds": 145,
+      "task": "dead-members",
+      "tools": {
+        "glob": 1,
+        "grep": 22,
+        "read": 12,
+        "scia_doctor": 1,
+        "scia_find": 1,
+        "scia_refs": 22
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "e104ae06",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 2207063,
+      "outputTokens": 14054,
+      "right": true,
+      "seconds": 302,
+      "task": "dead-members",
+      "tools": {
+        "glob": 1,
+        "grep": 8,
+        "read": 9,
+        "scia_repl": 18
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "e104ae06",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 1428985,
+      "outputTokens": 18871,
+      "right": true,
+      "seconds": 415,
+      "task": "dead-members",
+      "tools": {
+        "read": 7,
+        "scia_repl": 16
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "8c7f3626",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 2312149,
+      "outputTokens": 35880,
+      "right": true,
+      "seconds": 81,
+      "task": "dead-members",
+      "tools": {
+        "glob": 1,
+        "read": 23,
+        "shell": 14
+      },
+      "variant": "tools",
+      "why": ""
+    }
+  ]
+}
