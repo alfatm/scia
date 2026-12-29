@@ -1,0 +1,174 @@
+{
+  "seconds": 600,
+  "tasks": {
+    "silent-variant": {
+      "repository": {
+        "url": "https://github.com/astral-sh/ruff",
+        "commit": "ff0fa0de997ad450fb46dc2211d155bb4203f3c3"
+      },
+      "prompt": "I want to add a fourth variant to the enum `CallErrorKind` of crates/ty_python_semantic/src/types/call.rs. The compiler will name each `match` that has an arm for all three variants and no other. It says nothing where code names one or two of them, with `==`, `!=`, `matches!` or a pattern, and what is left goes another way, such as an `else`, a `_` or a wider pattern: there the new variant would silently be taken for one of the old ones. In which functions of the workspace does that happen? A check inside of an arm that the new variant cannot reach does not count, nor does code that only makes a value of the enum.\n\nRead only: change no file. End your answer with one fenced JSON block, and no other fenced block after it:\n```json\n{\"functions\": [\"crates/path/of/file.rs name_of_function\"]}\n```\n",
+      "expected": {
+        "functions": [
+          "crates/ty_python_semantic/src/types/call.rs as_attempt_to_delete_property_with_no_deleter",
+          "crates/ty_python_semantic/src/types/call.rs as_attempt_to_get_property_with_no_getter",
+          "crates/ty_python_semantic/src/types/call.rs as_attempt_to_set_property_with_no_setter",
+          "crates/ty_python_semantic/src/types/call.rs return_type",
+          "crates/ty_python_semantic/src/types/call/bind.rs as_result",
+          "crates/ty_python_semantic/src/types/context_manager.rs enter_type",
+          "crates/ty_python_semantic/src/types/infer/builder.rs validate_attribute_deletion",
+          "crates/ty_python_semantic/src/types/iteration.rs element_type"
+        ]
+      }
+    },
+    "behaviour": {
+      "repository": {
+        "url": "https://github.com/astral-sh/ruff",
+        "commit": "ff0fa0de997ad450fb46dc2211d155bb4203f3c3"
+      },
+      "prompt": "I want `CallDunderError::return_type` of crates/ty_python_semantic/src/types/call.rs to return `None` for a `BindingError` too. Its signature stays, so the compiler will name nobody who relies on what it returns now. Which functions of the workspace call it, or call the method `fallback_return_type` of the same type, which passes on what it returns? Methods called `return_type` of other types do not count. A call in a closure belongs to the named function around it.\n\nRead only: change no file. End your answer with one fenced JSON block, and no other fenced block after it:\n```json\n{\"functions\": [\"crates/path/of/file.rs name_of_function\"]}\n```\n",
+      "expected": {
+        "functions": [
+          "crates/ty_python_semantic/src/types/attribute_write.rs instance_attribute_write_is_blocked",
+          "crates/ty_python_semantic/src/types/call.rs fallback_return_type",
+          "crates/ty_python_semantic/src/types/infer/builder.rs infer_unary_expression_type",
+          "crates/ty_python_semantic/src/types/infer/builder.rs infer_yield_from_expression",
+          "crates/ty_python_semantic/src/types/infer/builder.rs validate_attribute_deletion",
+          "crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs evaluate_class",
+          "crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs evaluate_descriptor_write",
+          "crates/ty_python_semantic/src/types/iteration.rs element_type"
+        ]
+      }
+    },
+    "next-line-callers": {
+      "repository": {
+        "url": "https://github.com/prettier/prettier",
+        "commit": "3a60c0aeb7a8cf76982be21a80daa94b735fccc7",
+        "build": "node .yarn/releases/yarn-4.19.0.cjs install --immutable"
+      },
+      "prompt": "The function that src/utilities/is-next-line-empty.js exports is about to treat comments in another way, and I need to know what that changes. Which files under src/ call it themselves? And which files under src/ call another function that is named `isNextLineEmpty` and that calls it? A file can be in both lists. To import or export it alone is no call.\n\nRead only: change no file. End your answer with one fenced JSON block, and no other fenced block after it:\n```json\n{\"direct\": [\"src/path/of/file.js\"], \"through_another\": [\"src/path/of/file.js\"]}\n```\n",
+      "expected": {
+        "direct": [
+          "src/language-css/print/sequence.js",
+          "src/language-css/print/value/parenthesized-value-group.js",
+          "src/language-graphql/utilities/is-next-line-empty.js",
+          "src/language-js/print/array.js",
+          "src/language-js/print/member-chain.js",
+          "src/language-js/utilities/is-next-line-empty.js",
+          "src/utilities/public.js"
+        ],
+        "through_another": [
+          "src/language-graphql/print/sequence.js",
+          "src/language-js/print/block.js",
+          "src/language-js/print/call-arguments.js",
+          "src/language-js/print/class-body.js",
+          "src/language-js/print/function-parameters.js",
+          "src/language-js/print/jsx.js",
+          "src/language-js/print/member-chain.js",
+          "src/language-js/print/object.js",
+          "src/language-js/print/statement-sequence.js",
+          "src/language-js/print/switch-statement.js"
+        ]
+      }
+    },
+    "swap-parameters": {
+      "repository": {
+        "url": "https://github.com/prettier/prettier",
+        "commit": "3a60c0aeb7a8cf76982be21a80daa94b735fccc7",
+        "build": "node .yarn/releases/yarn-4.19.0.cjs install --immutable"
+      },
+      "prompt": "The function that src/utilities/is-next-line-empty.js exports takes the text first and then the index, and those that languages have for their own nodes take the text last. Swap its parameters: `isNextLineEmpty(startIndex, text)`. Change all that call it. The other functions called `isNextLineEmpty` keep their parameters, and so does all that `prettier.util` hands out to plugins.",
+      "patch": "agents/next-line-empty.patch",
+      "check": [
+        "grep -q 'function isNextLineEmpty(startIndex, text)' src/utilities/is-next-line-empty.js",
+        "node node_modules/jest/bin/jest.js tests/integration/__tests__/public-utilities.js tests/format/css tests/format/graphql tests/format/js"
+      ]
+    },
+    "dead-utilities": {
+      "repository": {
+        "url": "https://github.com/eslint/eslint",
+        "commit": "42e4161cddb3195520102ca73fa2932160fa13d9",
+        "build": "true"
+      },
+      "prompt": "I want to clean up lib/rules/utils/ast-utils.js. Of what it exports (`module.exports`): what is used by no other file under lib/? Sort it into three lists: what only this file itself uses (a call or a reference besides its definition and its export), what only tests use, and what nothing in the repository uses. What this file itself uses belongs to the first list, whether tests use it or not. Another function of the same name in another file is no use.\n\nRead only: change no file. End your answer with one fenced JSON block, and no other fenced block after it:\n```json\n{\"only_this_file\": [\"name\"], \"only_tests\": [\"name\"], \"nowhere\": [\"name\"]}\n```\n",
+      "expected": {
+        "only_this_file": [
+          "equalLiteralValue",
+          "isDotToken",
+          "isEmptyBlock"
+        ],
+        "only_tests": [
+          "isNotClosingBraceToken",
+          "isNotClosingBracketToken",
+          "isNotColonToken",
+          "isNotDotToken",
+          "isNotOpeningBraceToken",
+          "isNotOpeningBracketToken"
+        ],
+        "nowhere": [
+          "SHEBANG_MATCHER",
+          "getTrailingStatement"
+        ]
+      }
+    },
+    "dead-members": {
+      "repository": {
+        "url": "https://github.com/immich-app/immich",
+        "commit": "fbb407baefac4288599d42283ebd211395bcaf3b",
+        "build": "pnpm install --frozen-lockfile --ignore-scripts --filter 'immich-web...' && pnpm --filter @immich/sdk build && cd web && npx svelte-kit sync"
+      },
+      "prompt": "I want to remove what nobody needs from five classes of web/src/lib/managers: `TimelineManager` (timeline-manager/timeline-manager.svelte.ts), `TimelineMonth` (timeline-manager/timeline-month.svelte.ts), `AssetMultiSelectManager` (asset-multi-select-manager.svelte.ts), `AssetViewerManager` (asset-viewer-manager.svelte.ts) and `TransformManager` (edit/transform-manager.svelte.ts). Which of their fields, getters, setters and methods are used only by tests (`*.spec.ts`), and which are used nowhere in web/? A use in the class itself is a use, one in the markup of a component too, and so is what its base class calls or reads. A member of the same name of another class is no use. Members whose name begins with `#` and constructors do not count.\n\nRead only: change no file. End your answer with one fenced JSON block, and no other fenced block after it:\n```json\n{\"only_tests\": [\"Class.member\"], \"nowhere\": [\"Class.member\"]}\n```\n",
+      "expected": {
+        "only_tests": [
+          "AssetMultiSelectManager.isAllTrashed",
+          "TimelineManager.getFirstAsset",
+          "TimelineManager.setShowAssetOwners",
+          "TimelineManager.updateViewport",
+          "TimelineMonth.getAssets"
+        ],
+        "nowhere": [
+          "AssetMultiSelectManager.destroy",
+          "AssetMultiSelectManager.getOwnedAssets",
+          "TimelineMonth.lastTimelineDay",
+          "TimelineMonth.percent",
+          "TransformManager.resetCrop",
+          "TransformManager.rotateAspectRatio"
+        ]
+      }
+    },
+    "unused-props": {
+      "repository": {
+        "url": "https://github.com/immich-app/immich",
+        "commit": "fbb407baefac4288599d42283ebd211395bcaf3b",
+        "build": "pnpm install --frozen-lockfile --ignore-scripts --filter 'immich-web...' && pnpm --filter @immich/sdk build && cd web && npx svelte-kit sync"
+      },
+      "prompt": "Some optional props of these Svelte components may be left over from uses that are gone:\n- web/src/lib/elements/Dropdown.svelte\n- web/src/lib/components/shared-components/context-menu/ButtonContextMenu.svelte\n- web/src/lib/components/shared-components/context-menu/ContextMenu.svelte\n- web/src/lib/components/shared-components/context-menu/MenuOption.svelte\n- web/src/lib/components/shared-components/ControlAppBar.svelte\n- web/src/lib/components/shared-components/NumberRangeInput.svelte\n- web/src/lib/components/shared-components/settings/SettingInputField.svelte\n- web/src/lib/components/timeline/Timeline.svelte\nWhich of the optional props that they declare in their type `Props` does no place in web/ pass? An attribute, a shorthand, `bind:`, a spread that holds it and a `{#snippet}` or content inside of the component pass one. What the component does with it itself is no matter.\n\nRead only: change no file. End your answer with one fenced JSON block, and no other fenced block after it:\n```json\n{\"never_passed\": [\"Component.prop\"]}\n```\n",
+      "expected": {
+        "never_passed": [
+          "ButtonContextMenu.buttonClass",
+          "ButtonContextMenu.hideContent",
+          "ButtonContextMenu.variant",
+          "ContextMenu.ariaLabel",
+          "ContextMenu.menuScrollView",
+          "ContextMenu.onClose",
+          "ControlAppBar.class",
+          "ControlAppBar.title",
+          "Dropdown.class",
+          "Dropdown.controlable",
+          "Dropdown.hideTextOnSmallScreen",
+          "Dropdown.onClickOutside",
+          "Dropdown.position",
+          "Dropdown.showMenu",
+          "MenuOption.activeColor",
+          "MenuOption.shortcut",
+          "MenuOption.shortcutLabel",
+          "MenuOption.subtitle",
+          "MenuOption.textColor",
+          "NumberRangeInput.required",
+          "NumberRangeInput.step",
+          "SettingInputField.autofocus",
+          "SettingInputField.passwordAutocomplete"
+        ]
+      }
+    }
+  }
+}
