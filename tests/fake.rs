@@ -903,11 +903,13 @@ fn the_symbols_of_a_component_are_asked_once_for_all_that_is_asked_until_it_chan
 fn a_component_that_is_never_answered_holds_up_no_other_symbol() {
     const SLOW: &str = "src/Slow.vue";
     const QUICK: &str = "src/Quick.svelte";
+    const LATE: &str = "src/Late.svelte";
     let users = ["src/A.vue", "src/B.vue", "src/User.svelte"];
-    let slow = "<script>\nexport function slow() {}\nexport function unused() {}\n</script>\n";
+    let slow = "<script>\nexport function slow() {}\n</script>\n";
     let quick = "<script>\nexport function quick() {}\n</script>\n";
+    let late = "<script>\nexport function late() {}\n</script>\n";
     let user = "<script>\nfunction user() {\n    target();\n}\n</script>\n";
-    let mut files = vec![(SLOW, slow), (QUICK, quick)];
+    let mut files = vec![(SLOW, slow), (QUICK, quick), (LATE, late)];
     files.extend(users.map(|file| (file, user)));
     let mut fake = Fake::new(&files);
     fake.serves("svelte", ".svelte");
@@ -920,39 +922,36 @@ fn a_component_that_is_never_answered_holds_up_no_other_symbol() {
     std::fs::write(config, format!("{text}[servers.vue]{server}")).unwrap();
     fake.capabilities["hoverProvider"] = json!(true);
     let of = |text, name, definition: &str| symbol(text, name, FUNCTION, definition, json!([]));
-    let slow_ones = [
-        of(slow, "slow", "export function slow() {}"),
-        of(slow, "unused", "export function unused() {}"),
-    ];
+    let slow = of(slow, "slow", "export function slow() {}");
     let quick = of(quick, "quick", "export function quick() {}");
+    let late = of(late, "late", "export function late() {}");
     let function = "function user() {\n    target();\n}";
     let found = |file: &str, symbol: &Value| {
         let location = json!({"uri": fake.uri(file), "range": symbol["selectionRange"]});
         json!({"name": symbol["name"], "kind": FUNCTION, "location": location})
     };
-    let names = [
-        found(SLOW, &slow_ones[0]),
-        found(SLOW, &slow_ones[1]),
-        found(QUICK, &quick),
-    ];
+    let names = [found(SLOW, &slow), found(QUICK, &quick), found(LATE, &late)];
     let uses = |files: &[&str]| -> Value {
         let one = |file: &&str| json!({"uri": fake.uri(file), "range": range(user, "target")});
         files.iter().map(one).collect()
     };
     fake.answers(&json!({
         WORKSPACE_SYMBOLS: {"result": names},
-        fake.symbols_of(SLOW): {"result": slow_ones},
+        fake.symbols_of(SLOW): {"result": [slow]},
         fake.symbols_of(QUICK): {"result": [quick]},
+        fake.symbols_of(LATE): {"result": [late]},
         fake.symbols_of(users[0]): {"silent": "until_cancelled"},
-        fake.symbols_of(users[1]): {"silent": "until_cancelled"},
+        fake.symbols_of(users[1]): {"result": [of(user, "user", function)]},
         fake.symbols_of(users[2]): {"result": [of(user, "user", function)]},
         format!("{REFERENCES} {}", fake.uri(SLOW)): {"result": uses(&users[..2])},
         format!("{REFERENCES} {}", fake.uri(QUICK)): {"result": uses(&users[2..]), "logged": users[0]},
+        // It gets this one in the last moment, from the question that waits for the first too.
+        format!("{REFERENCES} {}", fake.uri(LATE)): {"result": uses(&users[1..2])},
     }));
 
     let refs = [
         "refs",
-        "slow|quick",
+        "slow|quick|late",
         "--group-by",
         "symbol",
         "--timeout",
@@ -971,9 +970,10 @@ fn a_component_that_is_never_answered_holds_up_no_other_symbol() {
         "vue",
     ];
     assert!(fake.scia(&stop).output.status.success());
-    let quick = &answer["result"]["symbols"][1];
-    assert_eq!(quick["status"], "ok", "{answer}");
-    assert_eq!(quick["refs"]["items"][0]["symbol"], "user", "{answer}");
+    for other in &answer["result"]["symbols"].as_array().unwrap()[1..] {
+        assert_eq!(other["status"], "ok", "{answer}");
+        assert_eq!(other["refs"]["items"][0]["symbol"], "user", "{answer}");
+    }
 }
 
 /// Only a server that is still loading would have more to say, and that of components waits a second each time.

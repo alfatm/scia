@@ -584,7 +584,9 @@ impl Session {
             return Err(Failure::new("not_a_file", Exit::Input, message));
         }
         let _claim = if has_extension(&file, &COMPONENTS) {
-            let claim = self.shared.claim_when_free(&file, self.time_left());
+            // Not only for `time_left`: that is when the others get their answers at the latest.
+            let time = self.deadline.saturating_duration_since(Instant::now());
+            let claim = self.shared.claim_when_free(&file, time);
             Some(claim.ok_or_else(too_slow)?)
         } else {
             None
