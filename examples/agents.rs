@@ -803,7 +803,9 @@ mod linux {
     fn measure(given: &Given, variant: &Variant, task: &Task, ran: &Ran) -> Fallible<Value> {
         let workspace = variant.workspace(&task.repository);
         let (log, seconds) = (&ran.log, ran.seconds);
-        let cut = matches!(ran.status.code(), Some(124 | 137));
+        // Without a code `timeout` has fallen to its own second signal.
+        let stopped = matches!(ran.status.code(), None | Some(124 | 137));
+        let cut = stopped && seconds >= task.seconds;
         let left = difference(&workspace, &task.repository.commit)?;
         fs::write(log.with_extension("patch"), left)?;
         let judged = judge(&workspace, task);
