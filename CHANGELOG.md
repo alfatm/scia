@@ -7,20 +7,10 @@
   under wine, not on Windows, and on macOS not at all ([what was tried](docs/compatibility.md#platforms)). `--repl` does not
   work on Windows.
 - `scia --version` prints the version.
-- When an older scia has left its background server running, the refusal now holds the command that stops it.
 - **`scia mcp --repl` is one tool that runs Python**, with the commands as functions: `s.refs("Type/method")`. An agent can loop,
   filter and join in one call, and only what it prints comes back. What a list lacks is told whatever the code keeps, and an edit
   is written only after its preview was shown. `scia setup --repl` connects it. The code is not confined, so it is not the default.
-- **A symbol is found while a build runs.** A build script that replaces Rust files, as helix's does with the grammars it fetches,
-  took one away between the listing and the reading; the search ended there, and `refs "Type/new"` could say `symbol_not_found`
-  to the first question after the start of the server. Now all is read again.
-- **`find` no longer loses Rust symbols in a project with many names.** rust-analyzer stops at 128 names that have the letters in
-  this order, and those that hold the word itself were often not among them: `find set` gave 1 function of 12 in scia's own
-  code. What the files define is now added. Such a list still says `NOT COMPLETE`, because a macro may write more.
-- `symbol_not_found` says when the server's list was cut: a name that a macro writes may then be missing.
-- `find 'a|b'` is refused instead of answered with an empty list: ask for each name by itself.
 - `--kind Method` is taken as `method`.
-- `act` no longer says that rust-analyzer asks for a look at every edit: only when a part of it is one to confirm.
 - `refs --count` and `refs` of several symbols list the uses in files that git leaves out when there are only a few, not their number.
 - The diff of a preview has its files in the order of their names. A server gives them in another order each time.
 - **`rename` lists the lines that keep the old name in comments, strings, documentation and code of another language** (`old_name_in_text`), where before it told you to
@@ -34,14 +24,6 @@
   uses through a value of type `any`, in strings, by an object of the same shape, and lines that take all that a file exports,
   such as `import * as all`. It refuses what may be used from outside, for example what a file exports that nothing but a test
   imports, as SvelteKit's `+page.ts`, and what has an effect when the file is loaded.
-- **A use of what another package was built from is shown** by `refs`, `rename` and `delete`. In a repository of several packages one
-  may read the declarations in `dist` of another, and the server takes the function there for a different one.
-- **Diagnostics of TypeScript are up to date with the server that `scia setup` installs.** It only publishes them, some time later,
-  so `scia diagnostics` called them `unknown` and `apply --diagnostics` had nothing to compare.
-- **`replace` of an interface in a Svelte component no longer leaves a `}` behind.** The server ends such an interface before its
-  last bracket.
-- **A workspace that the repository around it ignores is searched like any other**, and so are submodules when the workspace is a
-  directory below the top of the repository. Before, the uses there in projects that the server had not loaded were not found.
 - **An answer about several symbols is no longer full of downloaded sources.** `refs 'a|b|…' --all` listed each line with the name in
   files that git leaves out: 140,000 of the 150,000 bytes for 20 methods in helix, which now take 15,000. For several symbols, and
   with `--count`, such lines are only counted; those of your own files are shown as before.
@@ -49,6 +31,29 @@
   the type's own methods beside the `impl` and took them for missing.
 - **A symbol may stand beside `--position`**, where it was refused. When it is not certain that it stands there, the
   answer is `position_mismatch`.
+
+## 1.4.1
+
+Only corrections of answers.
+
+- **`find` no longer loses Rust symbols in a project with many names.** rust-analyzer stops at 128 names that have the letters in
+  this order, and those that hold the word itself were often not among them: `find set` gave 1 function of 12 in scia's own
+  code. What the files define is now added. Such a list still says `NOT COMPLETE`, because a macro may write more.
+- `symbol_not_found` says when the server's list was cut: a name that a macro writes may then be missing.
+- `find 'a|b'` is refused instead of answered with an empty list: ask for each name by itself.
+- **A symbol is found while a build runs.** A build script that replaces Rust files took one away between the listing and the
+  reading; the search ended there, and `refs "Type/new"` could say `symbol_not_found`. Now all is read again. `delete` was refused
+  with `search_incomplete` for the same reason.
+- **Uses are found in a workspace that the repository around it ignores**, and in submodules when the workspace is a directory below
+  the top of the repository. Those in projects of TypeScript and Svelte that the server had not loaded were left out.
+- **A use of what another package was built from is shown** by `refs`, `rename` and `changes`. In a repository of several packages one may
+  read the declarations in `dist` of another, and the server takes the function there for a different one.
+- **`replace` of an interface in a Svelte component no longer leaves a `}` behind.** The server ends such an interface before its
+  last bracket.
+- **Diagnostics of TypeScript are up to date with the server that `scia setup` installs.** It only publishes them, some time later,
+  so `scia diagnostics` called them `unknown` and `apply --diagnostics` had nothing to compare.
+- `act` no longer says that rust-analyzer asks for a look at every edit: only when a part of it is one to confirm.
+- When another build of scia has left its background server running, the refusal holds the command that stops it.
 
 ## 1.4.0
 
