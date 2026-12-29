@@ -1,6 +1,25 @@
 {
   "seconds": 600,
   "tasks": {
+    "album-assets": {
+      "repository": {
+        "url": "https://github.com/immich-app/immich",
+        "commit": "bb024c862609c9e2baffc08fef795cfa3418df16",
+        "build": "pnpm install --frozen-lockfile --ignore-scripts --filter immich... && pnpm --filter @immich/sdk build && pnpm --filter @immich/plugin-sdk build"
+      },
+      "prompt": "`getById` and `create` of `AlbumRepository` (server/src/repositories/album.repository.ts) can load every asset of an album, of which `AlbumService` needs only the count and the dates. Let neither load assets any more: `getById(id, authUserId)` loses its option `withAssets`. Every answer of `AlbumService` that is one album takes the count and the dates from `getMetadataForIds`, all of them as `get` does now. Remove what has no use then. server/src/queries/album.repository.sql is generated from the repository and cannot be generated here: change it by hand. Change the tests of the service too. In server/ `npx tsc --noEmit` must stay without errors.",
+      "solved": "2a4e876ec990a4a8d5fdca00291cbeebd3d1bccf",
+      "tests": [
+        "server/src/services/album.service.spec.ts"
+      ],
+      "check": [
+        "cd server && npx tsc --noEmit",
+        "! git grep -nwE 'withAssets|AlbumInfoOptions' -- server/src/repositories/album.repository.ts server/src/services",
+        "! git grep -nwE 'AssetExifTable|NotNull' -- server/src/repositories/album.repository.ts",
+        "! git grep -n 'json_agg(.asset.)' -- server/src/queries/album.repository.sql",
+        "cd server && npx vitest run --config test/vitest.config.mjs src/services/album.service.spec.ts src/services/notification.service.spec.ts src/services/asset-media.service.spec.ts"
+      ]
+    },
     "bound-element": {
       "repository": {
         "url": "https://github.com/excalidraw/excalidraw",
@@ -15,6 +34,20 @@
         "! git grep -nw startBoundElement -- packages/excalidraw excalidraw-app ':!*.snap'",
         "mise x node@24.21.0 -- node node_modules/vitest/vitest.mjs run --update",
         "! git diff HEAD -U0 -- '*.snap' | grep -E '^[-+] ' | grep -v '\"startBoundElement\": null,'"
+      ]
+    },
+    "callable-params": {
+      "repository": {
+        "url": "https://github.com/rust-lang/rust-analyzer",
+        "commit": "470328567d3f442e59200a6da3c47a761aeaa9be"
+      },
+      "prompt": "`Callable::params` in crates/hir/src/lib.rs is going to need the database. Give it the parameter now, `params(&self, _db: &'db dyn HirDatabase)`, and change every caller in the workspace. The behaviour stays the same. `cargo check --workspace --tests` must pass without new warnings.",
+      "solved": "18914cd9f14efba9b6a4a9f2e2e72d712ed9b71e",
+      "check": [
+        "git grep -qE 'pub fn params\\(&self, _?db: &.db dyn HirDatabase\\) -> Vec<Param<' -- crates/hir/src/lib.rs",
+        "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 0",
+        "cargo test --quiet -p ide --lib -- signature_help param_name"
       ]
     },
     "class-literal": {
@@ -48,6 +81,20 @@
         "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 28",
         "cargo test --quiet -p nu-protocol --lib",
         "cargo test --quiet -p nu-command --test tests -- commands::url"
+      ]
+    },
+    "document-snapshot": {
+      "repository": {
+        "url": "https://github.com/astral-sh/ruff",
+        "commit": "9327d5d3622a35b41cbdf5b500faaa2fa3bae39d"
+      },
+      "prompt": "`DocumentSnapshot` in crates/ty_server/src/session.rs has three methods that only hand on what its document answers: `uri`, `to_notebook_or_file` and `notebook_or_file_path`. Remove them; their callers ask `snapshot.document()`. The behaviour stays the same. `cargo check -p ty_server --tests` must pass without new warnings.",
+      "solved": "3807f5ffb27872e3549b6f6e1887eb554dac52f4",
+      "check": [
+        "test \"$(git grep -hE 'fn (uri|to_notebook_or_file|notebook_or_file_path)\\(' -- crates/ty_server/src/session.rs | wc -l)\" = 6",
+        "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 110",
+        "cargo test --quiet -p ty_server --lib"
       ]
     },
     "duplicate": {
