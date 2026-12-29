@@ -14,12 +14,12 @@ use crate::mentions::is_word;
 use crate::modules::Module;
 use crate::output::{Exit, Failure, Warning};
 use crate::projects::{
-    COMPONENTS, PROJECTS_NOT_SEARCHED, Places, SCRIPTS, Servers, has_extension, is_imported,
-    is_rust, places_to_look_in, servers_for,
+    COMPONENTS, PROJECTS_NOT_SEARCHED, Places, SCRIPTS, Servers, component_name, components_named,
+    has_extension, is_imported, is_rust, places_to_look_in, servers_for,
 };
 use crate::rust_text;
 use crate::symbols::{
-    Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
+    Precision, Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     from_workspace_symbols, impl_of_trait, impl_target, last_part, resolve,
 };
 use crate::text::{LspRange, PositionEncoding};
@@ -596,12 +596,9 @@ fn resolve_by(
         left_out.items |= search.left_out.items;
         left_out.members |= search.left_out.members;
         let too_many = names.len() > MAX_FILES;
-        cut = search.cut.or_else(|| {
-            too_many.then(|| Cut {
-                reason: "file_limit",
-                message: format!("only {MAX_FILES} of {} files are read", names.len()),
-            })
-        });
+        cut = search
+            .cut
+            .or_else(|| too_many.then(|| file_limit(names.len())));
         gap = search.gap;
     }
     let Matches {
@@ -671,6 +668,17 @@ fn resolve_by(
             ..target(session, file, symbol)
         });
     }
+    if own_first && kind.is_none_or(|kind| kind == SymbolKind::File) {
+        let file = names.first().filter(|_| file.is_some());
+        let mut files = components(session, &parsed, file.map(String::as_str))?;
+        // Within its file what is defined there comes first.
+        files.retain(|_| file.is_none() || matches.is_empty());
+        let too_many = files.len() > MAX_FILES;
+        cut = cut.or_else(|| too_many.then(|| file_limit(files.len())));
+        for file in files.into_iter().take(MAX_FILES) {
+            matches.push(component(session, &file, parsed.name())?);
+        }
+    }
     match matches.len() {
         0 => {
             if let Some(gap) = gap {
@@ -706,6 +714,45 @@ fn resolve_by(
         }
         _ => Err(ambiguous(selector, &matches, cut.as_ref(), gap.as_ref())),
     }
+}
+
+fn file_limit(files: usize) -> Cut {
+    Cut {
+        reason: "file_limit",
+        message: format!("only {MAX_FILES} of {files} files are read"),
+    }
+}
+
+/// The files of the Svelte components of the name, or `file` when it is one.
+fn components(
+    session: &mut Session,
+    selector: &Selector,
+    file: Option<&str>,
+) -> Result<BTreeSet<String>, Failure> {
+    let name = selector.name();
+    match file {
+        _ if selector.is_path() => Ok(BTreeSet::new()),
+        None => components_named(session, name),
+        Some(file) => {
+            let own = Some(file).filter(|file| component_name(file) == Some(name));
+            Ok(own.into_iter().map(str::to_owned).collect())
+        }
+    }
+}
+
+/// No server lists a component among the symbols: its file is its definition, and the name stands only where it is used.
+fn component(session: &mut Session, file: &str, name: &str) -> Result<Defined, Failure> {
+    let file = session.file(file)?;
+    let symbol = Symbol {
+        path: vec![name.to_owned()],
+        kind: SymbolKind::File,
+        detail: None,
+        range: 0..file.snapshot.text().len(),
+        // A question about the first character is one about the component.
+        selection: 0..0,
+        precision: Precision::Definition,
+    };
+    Ok((file, symbol))
 }
 
 /// Tells what else the path may lead to, when the symbol that stands in its module is taken.
@@ -1016,7 +1063,10 @@ pub fn resolve_locator(session: &mut Session, locator: &SourceLocator) -> Result
 }
 
 fn target(session: &Session, file: Rc<SourceFile>, symbol: Symbol) -> Target {
-    let locator = SourceLocator::new(session.workspace(), &file.file, &symbol, &file.snapshot);
+    // One is found again among the symbols of its file.
+    let listed = file.symbols.contains(&symbol);
+    let locator = || SourceLocator::new(session.workspace(), &file.file, &symbol, &file.snapshot);
+    let locator = listed.then(locator).flatten();
     Target {
         file,
         symbol,

@@ -240,8 +240,22 @@ fn may_load(text: &str, call: &str, user: &str, module: &str) -> bool {
             return false;
         }
         let is_path = plain.starts_with(['.', '/']) || pattern.contains('/');
-        is_path && !pattern.starts_with('!') && may_be_below(plain, user, module)
+        is_path
+            && !is_for_other_files(pattern, module)
+            && !pattern.starts_with('!')
+            && may_be_below(plain, user, module)
     })
+}
+
+/// Whether the pattern ends in an extension that the module does not have: `./*.json`.
+fn is_for_other_files(pattern: &str, module: &str) -> bool {
+    let Some((_, end)) = pattern.rsplit_once('.') else {
+        return false;
+    };
+    let is_extension = !end.is_empty() && end.chars().all(is_word);
+    // A script is imported as what it is compiled to.
+    let scripts = SCRIPTS.contains(&end) && has_extension(module, &SCRIPTS);
+    is_extension && !scripts && !has_extension(module, &[end])
 }
 
 /// By the part of a pattern that is no pattern yet.
@@ -662,6 +676,8 @@ mod tests {
             "import.meta.glob('./lib/*.ts')",
             "import.meta.glob<T>([\"./other/*\", \"./**/*.ts\"], { eager: true })",
             "import.meta.glob('/src/lib/*.ts')",
+            "import.meta.glob('./lib/*.js')",
+            "import.meta.glob('./lib/*.{ts,svelte}')",
             "require.context(\"./lib\", true)",
             "import(`./lib/${name}.ts`)",
             "import(\n  /* @vite-ignore */ `./${name}`\n)",
@@ -672,6 +688,8 @@ mod tests {
         for text in [
             "import.meta.glob('./li/*.ts', { import: 'default' })",
             "import.meta.glob(['../pages/*.ts', '!./lib/*.ts'])",
+            "import.meta.glob('./lib/*.json')",
+            "import(`./lib/${name}.svelte`)",
             "import(`./other/${name}`)",
             "import('./lib/a')",
             "require(name, './lib/' + name)",

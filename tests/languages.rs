@@ -2026,3 +2026,72 @@ fn sorted(mut lines: Vec<String>) -> Vec<String> {
     lines.sort();
     lines
 }
+
+/// No server lists a component among the symbols, and an agent asks for it as for any other definition.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_component_is_known_by_the_name_of_its_file() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let file = |name: &str| format!("packages/ui/src/{name}");
+        let button = file("Button.svelte");
+        fixture.write(
+            &button,
+            "<script lang=\"ts\">\n  let { label }: { label: string } = $props();\n</script>\n\n<b>{label}</b>\n",
+        );
+        fixture.write(
+            &file("Page.svelte"),
+            "<script lang=\"ts\">\n  import Button from \"./Button.svelte\";\n</script>\n\n<Button label=\"a\" />\n",
+        );
+        fixture.write(
+            &file("lazy.ts"),
+            "export const button = () => import(\"./Button.svelte\");\nexport const data = import.meta.glob(\"./*.json\");\n",
+        );
+
+        let place = ["refs", "--file", &button, "--position", "1:1"];
+        let uses = [file("Page.svelte:2"), file("Page.svelte:5")];
+        assert_eq!(fixture.places(&place), uses);
+        for named in [
+            &["refs", "Button"][..],
+            &["refs", "Button", "--file", &button],
+            &["refs", "Button", "--kind", "file"],
+            &["refs", "Button", "--file", &button, "--position", "1:1"],
+        ] {
+            assert_eq!(fixture.places(named), uses, "{named:?}");
+            // The server names no use in a file that imports it when it runs.
+            let told = fixture.scia(named)["meta"]["warnings"].to_string();
+            assert!(told.contains(&file("lazy.ts:1  ")), "{told}");
+            assert!(!told.contains(&file("lazy.ts:2  ")), "{told}");
+        }
+        assert_eq!(
+            fixture.places(&["definition", "Button"]),
+            [format!("{button}:1")]
+        );
+        let inspect = ["inspect", "Button", "--source", "--refs", "9"];
+        let inspected = fixture.scia(&inspect);
+        assert_eq!(inspected["result"]["target"]["kind"], "file");
+        assert_eq!(inspected["result"]["refs"]["total"], 2, "{inspected}");
+        let source = inspected["result"]["source"]["source"].as_str().unwrap();
+        assert_eq!(source, fixture.text(&button));
+
+        // Its file is no definition that an edit could take.
+        let edit = fixture.run(&["delete", "Button"]);
+        assert!(String::from_utf8_lossy(&edit.stdout).contains("symbol_not_found"));
+
+        // Which of two is meant nobody knows, nor whether it is the class of that name.
+        fixture.write("packages/ui/src/old/Button.svelte", "<b>old</b>\n");
+        let two = fixture.run(&["refs", "Button"]);
+        let two: Value = serde_json::from_slice(&two.stdout).unwrap();
+        assert_eq!(two["error"]["code"], "ambiguous_symbol", "{two}");
+        let files = two["error"]["data"]["candidates"].as_array().unwrap();
+        let files: Vec<_> = files.iter().map(|one| &one["file"]).collect();
+        assert_eq!(files, [&json!(button), &json!(file("old/Button.svelte"))]);
+        assert_eq!(fixture.places(&["refs", "Button", "--file", &button]), uses);
+        fixture.write(&file("UserService.svelte"), "<b>user</b>\n");
+        let class = fixture.run(&["refs", "UserService", "--file", SERVICE]);
+        assert!(class.status.success());
+        let class = fixture.run(&["refs", "UserService"]);
+        let class = String::from_utf8_lossy(&class.stdout).into_owned();
+        assert!(class.contains("UserService.svelte"), "{class}");
+    }
+}

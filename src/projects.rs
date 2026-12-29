@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile, enclosing_workspace};
-use crate::mentions::mentions;
+use crate::mentions::{is_word, mentions};
 use crate::output::{Exit, Failure};
 use crate::paths;
 use crate::tsserver::{Loaded, understands};
@@ -812,6 +812,22 @@ pub fn files_with_text(
 ) -> Result<BTreeSet<String>, Failure> {
     // An exclusion alone is taken from the top of the repository.
     grep(root, text, false, &BTreeSet::from([".".to_owned()]), time)
+}
+
+/// The Svelte components of the name that git does not ignore.
+pub fn components_named(session: &mut Session, name: &str) -> Result<BTreeSet<String>, Failure> {
+    let served = session.routes()?.server_of("A.svelte").is_some();
+    if !served || name.is_empty() || !name.chars().all(is_word) {
+        return Ok(BTreeSet::new());
+    }
+    let files = BTreeSet::from([format!(":(glob)**/{name}.svelte")]);
+    grep(session.root(), "", false, &files, session.time_left())
+}
+
+/// What a component is called where it is used, by its file.
+pub fn component_name(file: &str) -> Option<&str> {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.strip_suffix(".svelte")
 }
 
 fn grep(

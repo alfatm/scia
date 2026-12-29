@@ -82,6 +82,7 @@ pub struct Unresolved {
     pub others_there: Vec<(Candidate, Spot)>,
 }
 
+#[derive(Clone)]
 pub struct Line {
     pub file: String,
     /// From 1.
