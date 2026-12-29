@@ -5993,12 +5993,20 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
         // An empty list for these would read as "there is no use".
         ("uses.get('lines', [])", "there is no field 'lines'"),
         (
+            "s.inspect('UserService/create', refs=5).refs.unresolved_uses",
+            "there is no field 'unresolved_uses'",
+        ),
+        (
+            "s.inspect('UserService/create', count=5)",
+            "\"count\" takes true or false",
+        ),
+        (
             "s.refs('UserService/create', count=True).uses",
             "without it `items` has them",
         ),
         (
             "s.find('create', scope='UserService')",
-            "\"UserService\" is no file or directory here",
+            "\"UserService\" should be a file or directory",
         ),
         ("s.refs('NoSuchThing')", "Error: symbol_not_found: "),
         ("s.refs('create', name='a')", "refs has no parameter"),

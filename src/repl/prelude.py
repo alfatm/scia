@@ -39,8 +39,6 @@ class Answer:
         if name not in fields_of(self._schema):
             if other in fields:
                 return self[other]
-            if other == "unresolved":
-                return None
             # As the answer about several symbols has it, for each.
             if name == "refs" and "total" in fields:
                 return self
@@ -236,7 +234,7 @@ class Tool:
             key = key.rstrip("_")
             if key in arguments:
                 raise TypeError(f"s.{name} got {key} twice")
-            if key == "count" and isinstance(value, int) and not isinstance(value, bool):
+            if name == "refs" and key == "count" and isinstance(value, int) and not isinstance(value, bool):
                 # Meant is how many to list, and the code gets all of them.
                 continue
             # There is only one way to group them.

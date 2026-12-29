@@ -12,7 +12,7 @@ use crate::cli::SymbolArgs;
 use crate::doctor::quoted;
 use crate::mentions::is_word;
 use crate::modules::Module;
-use crate::output::{Exit, Failure};
+use crate::output::{Exit, Failure, Warning};
 use crate::projects::{
     COMPONENTS, PROJECTS_NOT_SEARCHED, Places, SCRIPTS, Servers, has_extension, is_imported,
     is_rust, places_to_look_in, servers_for,
@@ -83,6 +83,17 @@ pub struct Search {
     /// Files that may define the name and that no server answers for.
     unserved: Vec<String>,
     left_out: LeftOut,
+    /// What servers could not load that have no part in the candidates; see `tell_first`.
+    pub idle: Vec<Warning>,
+}
+
+/// For an answer that is empty after all: then what a server without a part in it could not load matters. One of the same
+/// code from a server whose files hold the name stays.
+pub fn tell_first(session: &mut Session, warnings: Vec<Warning>) {
+    let told = session.take_warnings();
+    for warning in warnings.into_iter().chain(told) {
+        session.warn(warning.code, warning.message);
+    }
 }
 
 /// Which files that hold the name were not looked into, because by their text they do not define what is asked for.
@@ -139,12 +150,12 @@ pub fn search_workspace(
         servers: 0,
         unserved,
         left_out: LeftOut::default(),
+        idle: Vec::new(),
     };
     let mut failed: Option<Failure> = None;
     let mut failures = Vec::new();
     let servers = worth_asking(session, servers, selector);
     let named_in_files = servers.iter().any(|(_, files)| !files.is_empty());
-    let mut idle = Vec::new();
     for (server, files) in servers {
         let asked = Asked {
             name,
@@ -153,7 +164,8 @@ pub fn search_workspace(
             server: &server,
             own_files: several,
         };
-        // Asked all the same: git may leave out what is generated.
+        // Asked all the same: git may leave out what is generated. What a failed build script did not generate is told
+        // only where its language uses it, for then a file holds the name.
         let holds_none = named_in_files && files.is_empty();
         let known = search.candidates.len();
         let before = session.take_warnings();
@@ -163,7 +175,7 @@ pub fn search_workspace(
         let (foreign, told): (Vec<_>, Vec<_>) = told
             .into_iter()
             .partition(|warning| has_no_part && warning.code == "project_partly_loaded");
-        idle.extend(foreign);
+        search.idle.extend(foreign);
         for warning in before.into_iter().chain(told) {
             session.warn(warning.code, warning.message);
         }
@@ -182,11 +194,8 @@ pub fn search_workspace(
             failed.get_or_insert(failure);
         }
     }
-    // What a server could not load matters to a name that nobody has, and not to one that others have.
     if search.candidates.is_empty() {
-        for warning in idle {
-            session.warn(warning.code, warning.message);
-        }
+        tell_first(session, std::mem::take(&mut search.idle));
     }
     match failed {
         Some(failure) if search.servers == 0 => Err(failure),

@@ -351,6 +351,12 @@ fn what_another_language_could_not_load_is_told_only_where_it_matters() {
     assert!(warnings(&rust).contains(&"project_partly_loaded"), "{rust}");
     let script = fixture.scia(&["refs", "greet"]);
     assert!(warnings(&script).is_empty(), "{script}");
+    // What is left of an answer may be empty.
+    for limit in [["--scope", "src"], ["--kind", "struct"]] {
+        let none = fixture.scia(&[&["find", "greet"][..], &limit].concat());
+        assert_eq!(none["result"]["items"], json!([]), "{none}");
+        assert!(warnings(&none).contains(&"project_partly_loaded"), "{none}");
+    }
     // A comment has it, and no server.
     let nobody = fixture.scia(&["find", "nobody"]);
     assert_eq!(nobody["result"]["items"], json!([]), "{nobody}");
