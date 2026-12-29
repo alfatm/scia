@@ -1,9 +1,9 @@
 //! One command's access to the language server: the workspace, each file once, and read-only queries.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use lspctl::{DocumentEvidence, Evidence, QueryResult, ServerStatus, SourcePosition};
@@ -43,18 +43,60 @@ const WITH_MORE_TIME: &str = "With `--timeout 5m` scia asks again by itself";
 /// second before it answers. Whether a file is still the same is looked at each time.
 #[derive(Default)]
 pub struct Shared {
-    answers: Mutex<BTreeMap<String, QueryResult>>,
-    /// Held while asking, so that no two ask about the same file. The Owner takes one question after another anyway.
-    turn: Mutex<()>,
+    told: Mutex<Told>,
+    done: Condvar,
+}
+
+#[derive(Default)]
+struct Told {
+    answers: BTreeMap<String, QueryResult>,
+    /// The files that a session is asking about now.
+    asked: BTreeSet<String>,
 }
 
 impl Shared {
-    fn answers(&self) -> MutexGuard<'_, BTreeMap<String, QueryResult>> {
-        self.answers.lock().unwrap_or_else(PoisonError::into_inner)
+    fn told(&self) -> MutexGuard<'_, Told> {
+        self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn turn(&self) -> MutexGuard<'_, ()> {
-        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Those of the files that no other session is asking about.
+    fn claim(self: &Arc<Self>, files: &[&str]) -> Claim {
+        let mut told = self.told();
+        let free = files
+            .iter()
+            .filter(|file| told.asked.insert((**file).to_owned()));
+        Claim {
+            files: free.map(|file| (*file).to_owned()).collect(),
+            shared: Arc::clone(self),
+        }
+    }
+
+    /// The file, once no other session is asking about it. `None` when the time runs out first.
+    fn claim_when_free(self: &Arc<Self>, file: &str, time: Duration) -> Option<Claim> {
+        let is_asked = |told: &mut Told| told.asked.contains(file);
+        let waited = self.done.wait_timeout_while(self.told(), time, is_asked);
+        let (mut told, _) = waited.unwrap_or_else(PoisonError::into_inner);
+        let free = told.asked.insert(file.to_owned());
+        free.then(|| Claim {
+            files: vec![file.to_owned()],
+            shared: Arc::clone(self),
+        })
+    }
+}
+
+/// Files that one session asks about, until this is dropped.
+struct Claim {
+    files: Vec<String>,
+    shared: Arc<Shared>,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut told = self.shared.told();
+        for file in &self.files {
+            told.asked.remove(file);
+        }
+        self.shared.done.notify_all();
     }
 }
 
@@ -479,22 +521,21 @@ impl Session {
         let unread = |file: &&str| has_extension(file, &COMPONENTS) && !self.has_read(file);
         let mut files: Vec<_> = files.into_iter().filter(unread).collect();
         files.retain(|file| !self.take_shared(file));
-        if files.is_empty() {
-            return;
-        }
-        let shared = Arc::clone(&self.shared);
-        let _turn = shared.turn();
-        files.retain(|file| !self.take_shared(file));
-        for some in files.chunks(AT_ONCE).filter(|some| some.len() > 1) {
+        for some in files.chunks(AT_ONCE) {
+            // For the answers that others wait for, `file` waits too.
+            let claim = self.shared.claim(some);
+            let mut some: Vec<&String> = claim.files.iter().collect();
+            some.retain(|file| !self.take_shared(file));
             // A server that has not answered in time may be ended, with all that it knows.
-            if self.time_left() < TIME_AT_ONCE {
-                return;
+            if some.len() < 2 || self.time_left() < TIME_AT_ONCE {
+                continue;
             }
             let asked: Vec<_> = some.iter().map(Path::new).collect();
             self.timings.backend_calls += 1;
             let answers = self.backend.symbols_of(&asked, self.time_left());
             for (file, answer) in some.iter().zip(answers.unwrap_or_default()) {
                 if let Ok(answer) = answer {
+                    self.stayed_idle(&answer.evidence);
                     self.share(file, &answer);
                     self.keep(file, answer);
                 }
@@ -504,14 +545,14 @@ impl Session {
 
     /// Whether the file is one that another session has asked about, and still as it was then.
     fn take_shared(&mut self, file: &str) -> bool {
-        let known = self.shared.answers().get(file).cloned();
+        let known = self.shared.told().answers.get(file).cloned();
         known.is_some_and(|answer| self.keep(file, answer))
     }
 
     fn share(&self, file: &str, answer: &QueryResult) {
         if has_extension(file, &COMPONENTS) {
-            let mut answers = self.shared.answers();
-            answers.insert(file.to_owned(), answer.clone());
+            let mut told = self.shared.told();
+            told.answers.insert(file.to_owned(), answer.clone());
         }
     }
 
@@ -542,14 +583,14 @@ impl Session {
             let message = format!("{path} is not a regular file");
             return Err(Failure::new("not_a_file", Exit::Input, message));
         }
-        let mut taken = self.take_shared(&file);
-        let shared = Arc::clone(&self.shared);
-        let ask = !taken && has_extension(&file, &COMPONENTS);
-        let turn = ask.then(|| shared.turn());
-        if turn.is_some() {
-            taken = self.take_shared(&file);
-        }
-        if let Some(known) = self.files.get(&file).filter(|_| taken) {
+        let _claim = if has_extension(&file, &COMPONENTS) {
+            let claim = self.shared.claim_when_free(&file, self.time_left());
+            Some(claim.ok_or_else(too_slow)?)
+        } else {
+            None
+        };
+        self.take_shared(&file);
+        if let Some(known) = self.files.get(&file) {
             self.server = Some(known.evidence.server.clone());
             return Ok(Rc::clone(known));
         }
@@ -582,6 +623,8 @@ impl Session {
             idle_polls = settled_polls(&idle, &answer.evidence.owner_generation, idle_polls);
             answer = self.call(&ask)?;
         }
+        // That it is idle now proves nothing: this call may have started it, and it may only pause.
+        self.stayed_idle(&answer.evidence);
         self.share(file, &answer);
         self.source_of(file, answer)
     }
@@ -593,8 +636,6 @@ impl Session {
         answer: QueryResult,
     ) -> Result<Option<SourceFile>, Failure> {
         let evidence = answer.evidence;
-        // That it is idle now proves nothing: this call may have started it, and it may only pause.
-        self.stayed_idle(&evidence);
         let document = self.shown(&evidence, file).ok_or_else(|| {
             let message = format!("the backend gave no evidence for {file}");
             Failure::new("malformed_server_result", Exit::Internal, message)
@@ -926,6 +967,14 @@ impl Session {
         let answer = name == "rust-analyzer";
         self.rust_analyzers.insert(server.to_owned(), answer);
         Ok(answer)
+    }
+}
+
+/// For a file that another session has been asking about for all of the time.
+fn too_slow() -> Failure {
+    Failure {
+        retry: "safe",
+        ..Failure::new("timeout", Exit::Unavailable, TOO_SLOW)
     }
 }
 

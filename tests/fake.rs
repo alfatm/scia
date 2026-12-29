@@ -875,10 +875,6 @@ fn the_symbols_of_a_component_are_asked_once_for_all_that_is_asked_until_it_chan
         let answer = fake.scia(&["refs", names, "--group-by", "symbol"]).ok();
         let symbols = answer["result"]["symbols"].as_array().unwrap().iter();
         let items: Vec<_> = symbols.map(|one| one["refs"]["items"][0].clone()).collect();
-        assert!(
-            items.iter().all(|item| item["symbol"] == "user"),
-            "{answer}"
-        );
 
         let same = asked(DOCUMENT_SYMBOLS, USER);
         let requests = fake.asked();
@@ -886,15 +882,98 @@ fn the_symbols_of_a_component_are_asked_once_for_all_that_is_asked_until_it_chan
         (items, count)
     };
 
-    assert_eq!(refs("one|two|three").1, 1);
+    let (items, asked) = refs("one|two|three");
+    assert_eq!(asked, 1);
+    let symbols: Vec<_> = items.iter().map(|item| &item["symbol"]).collect();
+    assert_eq!(symbols, ["user"; 3]);
 
-    // The third is asked about when one of the others is done.
+    // The third is asked about when one of the others is done. What the other finds, before the change or after it, is
+    // not told.
     let write = json!({"file": fake.path("workspace").join(USER), "text": written});
     answers[format!("{REFERENCES} {}", fake.uri(LATER))] = json!({"result": uses, "write": write});
     fake.answers(&answers);
     let (items, asked) = refs("one|two|three");
     assert!(asked > 1, "{asked}");
+    assert_eq!(items[2]["symbol"], "user", "{items:?}");
     assert_eq!(items[2]["stale"], Value::Null, "{items:?}");
+}
+
+/// They wait for each other only when they ask about the same file.
+#[test]
+fn a_component_that_is_never_answered_holds_up_no_other_symbol() {
+    const SLOW: &str = "src/Slow.vue";
+    const QUICK: &str = "src/Quick.svelte";
+    let users = ["src/A.vue", "src/B.vue", "src/User.svelte"];
+    let slow = "<script>\nexport function slow() {}\nexport function unused() {}\n</script>\n";
+    let quick = "<script>\nexport function quick() {}\n</script>\n";
+    let user = "<script>\nfunction user() {\n    target();\n}\n</script>\n";
+    let mut files = vec![(SLOW, slow), (QUICK, quick)];
+    files.extend(users.map(|file| (file, user)));
+    let mut fake = Fake::new(&files);
+    fake.serves("svelte", ".svelte");
+    let config = fake.path("config/lspctl/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let server = text.split("[servers.fake]").nth(1).unwrap();
+    let server = server.split("[session]").next().unwrap();
+    let route = "routes = [{ server = \"vue\", language_id = \"vue\", extensions = [\".vue\"] }, ";
+    let text = text.replace("routes = [", route);
+    std::fs::write(config, format!("{text}[servers.vue]{server}")).unwrap();
+    fake.capabilities["hoverProvider"] = json!(true);
+    let of = |text, name, definition: &str| symbol(text, name, FUNCTION, definition, json!([]));
+    let slow_ones = [
+        of(slow, "slow", "export function slow() {}"),
+        of(slow, "unused", "export function unused() {}"),
+    ];
+    let quick = of(quick, "quick", "export function quick() {}");
+    let function = "function user() {\n    target();\n}";
+    let found = |file: &str, symbol: &Value| {
+        let location = json!({"uri": fake.uri(file), "range": symbol["selectionRange"]});
+        json!({"name": symbol["name"], "kind": FUNCTION, "location": location})
+    };
+    let names = [
+        found(SLOW, &slow_ones[0]),
+        found(SLOW, &slow_ones[1]),
+        found(QUICK, &quick),
+    ];
+    let uses = |files: &[&str]| -> Value {
+        let one = |file: &&str| json!({"uri": fake.uri(file), "range": range(user, "target")});
+        files.iter().map(one).collect()
+    };
+    fake.answers(&json!({
+        WORKSPACE_SYMBOLS: {"result": names},
+        fake.symbols_of(SLOW): {"result": slow_ones},
+        fake.symbols_of(QUICK): {"result": [quick]},
+        fake.symbols_of(users[0]): {"silent": "until_cancelled"},
+        fake.symbols_of(users[1]): {"silent": "until_cancelled"},
+        fake.symbols_of(users[2]): {"result": [of(user, "user", function)]},
+        format!("{REFERENCES} {}", fake.uri(SLOW)): {"result": uses(&users[..2])},
+        format!("{REFERENCES} {}", fake.uri(QUICK)): {"result": uses(&users[2..]), "logged": users[0]},
+    }));
+
+    let refs = [
+        "refs",
+        "slow|quick",
+        "--group-by",
+        "symbol",
+        "--timeout",
+        "8s",
+    ];
+    let answer = fake.scia(&refs).ok();
+
+    // `drop` stops the only one there is.
+    let stop = [
+        "backend",
+        "session",
+        "stop",
+        "--workspace",
+        ".",
+        "--server",
+        "vue",
+    ];
+    assert!(fake.scia(&stop).output.status.success());
+    let quick = &answer["result"]["symbols"][1];
+    assert_eq!(quick["status"], "ok", "{answer}");
+    assert_eq!(quick["refs"]["items"][0]["symbol"], "user", "{answer}");
 }
 
 /// Only a server that is still loading would have more to say, and that of components waits a second each time.

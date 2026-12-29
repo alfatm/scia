@@ -679,9 +679,17 @@ some of 21,974 tests of prettier fail for each file that is put back alone. Qwen
   around each use take 23 seconds instead of 74, callers 4 instead of 18, and a search for 60 names 3 instead of 20. Two runs a side
   that lie between 131 and 422 seconds tell nothing about the whole.
 - **The REPL run of 422 seconds went through all members of the five classes about three times**, each time for another print of the same uses.
-- **What is left is the function around each use.** 20 members in one question take 3 to 5 seconds without it and 13 to 15 with it, where it
-  was 19 to 20: each member is asked about in a session of its own, and what one has read the next one reads again. In none of the
-  four REPL runs, before and after, did the agent look at it.
+- **What was left is the function around each use**, which in none of the four REPL runs, before and after, the agent looked at. Each
+  member of a question was asked about in a session of its own, and what one had read the next one read again. Now they share it.
+
+One pass through all members of the five classes, 20 in a question, as the REPL asks it, on servers that have just started; the 1,011
+uses are the same each time:
+
+| At first | Ten components at once | Shared by all members of a question | Without the functions |
+|---|---|---|---|
+| 287 s | 121 s | 80 and 83 s | 46 s |
+
+No agent has run with the last change yet.
 
 The runs of Qwen through `just bench-agents` of 2026-12-28 and of the REPL in Monty had a flaw that these do not: they worked below
 the directory of scia, and OpenCode gave the agent scia's own AGENTS.md, in every variant alike. The variants can still be compared
