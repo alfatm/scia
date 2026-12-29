@@ -6,12 +6,14 @@
 //! or with the name of the item that a call hierarchy goes on from, goes first and ANSWER is `{"result": …}`, `{"error": …}`, `{"silent": "until_cancelled"}` as the protocol wants it of
 //! a slow server, or `{"silent": "forever"}`. With `"write": {"file": …, "text": …}` the file is written before the
 //! answer is sent, and with `"status": …` the server first tells its own state, as rust-analyzer does; that of
-//! `initialized` right after its start. With `"after": "METHOD URI"` it waits for that request. A method without an answer gets null. Each request is appended to the log as one
-//! line, `{"method": …, "params": …}`.
+//! `initialized` right after its start. With `"after": "METHOD URI"` it waits for that request, and with
+//! `"logged": TEXT` the server does nothing until the log, which several may share, holds the text. A method without an
+//! answer gets null. Each request is appended to the log as one line, `{"method": …, "params": …}`.
 
 use std::error::Error;
 use std::fs::OpenOptions;
 use std::io::{BufRead, Write};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -45,11 +47,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             continue;
         };
-        let mut log = OpenOptions::new().append(true).create(true).open(log)?;
-        writeln!(log, "{}", json!({"method": method, "params": params}))?;
+        let mut lines = OpenOptions::new().append(true).create(true).open(log)?;
+        writeln!(lines, "{}", json!({"method": method, "params": params}))?;
         // Read again for each request, so that a test can change the answers of a running server.
         let script: Value = serde_json::from_slice(&std::fs::read(script)?)?;
         let answer = answer(&script, method, params);
+        if let Some(text) = answer["logged"].as_str() {
+            while !std::fs::read_to_string(log)?.contains(text) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         if let Some(file) = answer["write"]["file"].as_str() {
             let text = answer["write"]["text"].as_str().unwrap_or_default();
             std::fs::write(file, text)?;

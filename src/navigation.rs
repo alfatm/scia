@@ -765,7 +765,7 @@ impl Items {
                 break;
             }
             self.tried.insert(file.to_owned());
-            let source = session.file_if_readable(file);
+            let source = session.aside(|session| session.file_if_readable(file));
             match source {
                 Some(source) => {
                     self.opened.insert(file.to_owned(), source);

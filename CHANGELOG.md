@@ -20,7 +20,8 @@
   nobody needs. The lists are the same.
 - **What names the function of each use in Svelte takes a second or two, and not one for each file**: `refs --group-by symbol`, which
   `s.refs` of the REPL always asks for, `calls` and `find`. The uses of 13 members of a class, one question each, took 74 seconds and
-  take 23. A component without any symbol took 11 seconds, and takes one.
+  take 23. One question about several symbols, `refs "a|b" --group-by symbol`, asks about each file once: all members of five classes,
+  20 in a question, took 287 seconds and take 80. A component without any symbol took 11 seconds, and takes one.
 - A component with an `{@attach}` can be read. Before, every question about it was refused with `malformed_server_result`.
 - A scope that is no path, and `diagnostics` of a whole project from a server that tells only those of one file, are refused with what
   to do instead.

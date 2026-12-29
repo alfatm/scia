@@ -2,10 +2,11 @@
 //! one answer.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::backend::{Session, SourceFile};
+use crate::backend::{Session, Shared, SourceFile};
 use crate::calls::Calls;
 use crate::changes::changes;
 use crate::cli::{Cli, Command, McpCommand, PlaceArgs, SkillCommand, SymbolArgs, names_in};
@@ -78,9 +79,9 @@ pub fn run(cli: &Cli) -> Report {
         }
         | Command::Inspect { target, .. } => match target.symbol.as_deref().and_then(names_in) {
             Some(names) => several::symbols(cli, &names, &mut workspace),
-            None => in_one_workspace(cli, &mut workspace),
+            None => in_one_workspace(cli, &mut workspace, Arc::default()),
         },
-        _ => in_one_workspace(cli, &mut workspace),
+        _ => in_one_workspace(cli, &mut workspace, Arc::default()),
     };
     match answer {
         Ok((result, meta)) => Report::success(
@@ -104,8 +105,8 @@ pub fn run(cli: &Cli) -> Report {
 }
 
 /// `workspace` becomes the root as soon as it is known, for a failure too.
-pub fn in_one_workspace(cli: &Cli, workspace: &mut Option<String>) -> Answer {
-    let mut session = Session::open(&cli.options, cli.time_limit())?;
+pub fn in_one_workspace(cli: &Cli, workspace: &mut Option<String>, shared: Arc<Shared>) -> Answer {
+    let mut session = Session::sharing(&cli.options, cli.time_limit(), shared)?;
     *workspace = Some(session.workspace().to_owned());
     let answer = answer(&mut session, &cli.command, cli.options.format);
     answer.map_err(|failure| {
