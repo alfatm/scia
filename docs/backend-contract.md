@@ -73,13 +73,17 @@ typescript-language-server 6.1.0 with TypeScript 6.0.3 and typescript-svelte-plu
 | `workspace/symbol` gives the whole definition as the range, not the name | finds the definition by either |
 | the range of `export const a = 1;` is `a = 1` | nothing: `read` shows it, `replace` replaces just that, and `insert` refuses with `shared_line` |
 | it publishes diagnostics some time later and without the version of the file | asks tsserver itself for them (`semanticDiagnosticsSync` and the two others), and they are `fresh`. When it does not tell, or a project is too large for it to check types, the published ones are given with `freshness` `unknown` |
+| typescript-language-server looks for mistakes in all open files again after each that it opens, and a question waits until the file at hand is done | ends that search (`geterr` without files) before many questions, and after one that took longer than 200 ms |
+| the Svelte plugin keeps a second program for the routes of SvelteKit, `+page.ts`, and builds it anew for the first `hover` in each: a second in a project of 250 components | shows a script by a question for its symbols, which needs no types, and asks for no type where the place and the colon behind it tell that it is the key of an object |
 | extractions and other refactorings come as a command of its own | `act` refuses them with `action_refused`; its quick fixes work. TypeScript 7 offers no refactorings |
 | the Svelte server waits a second before it answers `documentSymbol` | uses `hover` to show it a file; every command about a component still takes that second for each |
 | it learns of a changed script only by watching the files, some 100 ms later | `apply --diagnostics` waits a second, once, before it asks about a component that uses what changed |
 | the range of an interface in the script of an instance ends before its last bracket | adds that bracket: a `replace` left it behind, and the component was broken |
 | it gives the whole definition as the place of its name | looks for the name in its head. When that holds the word twice or not at all, `refs`, `calls` and `rename` refuse with `name_position_unknown`: a question about another word would get an answer that looks right |
 | it looks for uses only in the project of the component, whatever else it was shown | warns `other_projects` with the files of the others that hold the name |
-| for typed `$props()` it lists a `$$ComponentProps` that lies outside of the file | leaves out a symbol whose name starts with `$$` and whose range is invalid; any other such range makes the file unreadable |
+| for typed `$props()` it lists a `$$ComponentProps` that lies outside of the file, and for an `{@attach}` an `<unknown>` | leaves out a symbol whose name starts with `$$` or is `<unknown>` and whose range is invalid; any other such range makes the file unreadable |
+| no server lists a component as a symbol, but a question about the first character of its file is one about the component, re-exports included | to `refs`, `inspect` and what else only reads, `Name` is also the component `Name.svelte`, of the kind `file`. When a symbol has the name too, or two files, it is ambiguous |
+| of a component that is imported as the program runs, `import("./A.svelte")`, it names no use | `refs` reads the imports in the text, and lists under `unresolved_uses` those in files without a listed use |
 
 ## What a server is shown first
 

@@ -12,6 +12,13 @@
   ([Monty](https://github.com/pydantic/monty)): it needs no other, and its code sees no files, network or programs.
 - What another language's server could not load is no longer told above an answer in which that language has no part: in a project of
   TypeScript with a little Rust each answer began with it.
+- **A Svelte component is known by its name**: `refs Button` and `inspect Button` give the uses of `Button.svelte`, where before there
+  was no such symbol. Two components of the name are refused with their files. Files that import it only as the program runs,
+  `import("./Button.svelte")`, are listed as lines to look at.
+- **Uses of a common name in SvelteKit take seconds and not most of a minute.** `refs` of a member called `height` or `title` in a
+  project of 250 components took up to 45 seconds each time, of which nearly all was the TypeScript server working out types that
+  nobody needs. The lists are the same.
+- A component with an `{@attach}` can be read. Before, every question about it was refused with `malformed_server_result`.
 - A scope that is no path, and `diagnostics` of a whole project from a server that tells only those of one file, are refused with what
   to do instead.
 - **scia takes Rust 1.98 to build**, where it was 1.89, and its binary is 34 MB instead of 15, both because of that Python.
