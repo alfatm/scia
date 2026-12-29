@@ -2,21 +2,29 @@
 //! two versions of scia. Prints one table and ends by itself within ten minutes.
 //!
 //! ```console
-//! $ just bench-agents MODEL [NAME=COMMAND]… [--minutes 10] [--rounds 100] [--dollars 1]
+//! $ just bench-agents MODEL [NAME=COMMAND]… [--tasks FILE] [--only TASK,…] [--minutes 10] [--rounds 100] [--dollars 1]
 //! $ just bench-agents claude-haiku-5-5 "tools=target/release/scia mcp" "repl=target/release/scia mcp --repl"
+//! $ just bench-agents --prove --tasks edit-tasks.json
 //! ```
 //!
 //! A model with a slash, `PROVIDER/MODEL`, is run by OpenCode, one run at a time, any other by Claude Code, which is paid for, and
 //! all variants at once. COMMAND serves MCP; an empty one, `search=`, is the agent without scia. Without variants these are
 //! `search=` and `scia=target/release/scia mcp`.
 //!
-//! All is kept in `target/agents`: a workspace for each variant, where the server is warm and the files are put back after
-//! each run, a log of each run, and `runs.jsonl`. A comparison is one task, given once to each variant. The table is of all
-//! comparisons of this model, these builds and these tasks, so that a second call adds to the first. A cell has the right
-//! answers and the medians of the time and of the tokens that the model has read; `all` has the sums of those. The tokens are of
-//! the comparisons in which no run was cut for its time.
+//! FILE is one of `docs/benchmarks`. An answer is right when it is the `expected` one, a change when it is the one of the `patch`
+//! or, where the task has a `check`, when all those commands succeed, with the `tests` as the authors of the project had them in
+//! the commit that `solved` it. `--prove` tells without a model whether the judge takes the known solution for right, and no
+//! change for wrong.
 //!
-//! The time includes the start of the servers, but not the download of the repository, which is done once.
+//! All is kept in `target/agents`: a workspace for each variant and repository, where the server is warm and the files are put
+//! back after each run, the log of each run with what it has changed, and `runs.jsonl`. A call goes on where the last one ended,
+//! with the task that has the fewest runs, until each has as many as `--rounds`. The table is of all runs of this model, these
+//! builds and these tasks, as many of each variant as all of them have. A cell has the right answers and the medians of the time
+//! and of the tokens that the model has read; `all` has the sums of those. Where the run of a variant was cut for its time, the
+//! tokens are without that round.
+//!
+//! The time includes the start of the servers, but not the download of the repositories, which is done once. No run begins that
+//! might end too late, except the first.
 
 #[cfg(target_os = "linux")]
 fn main() {
@@ -40,13 +48,12 @@ mod linux {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+    use serde::Deserialize;
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
 
-    const USAGE: &str = "agents MODEL [NAME=COMMAND]… [--minutes 10] [--rounds 100] [--dollars 1]";
+    const USAGE: &str = "agents MODEL|--prove [NAME=COMMAND]… [--tasks FILE] [--only TASK,…] [--minutes 10] [--rounds 100] [--dollars 1]";
     const RULES: &str = "\nDo not build or run the programs of this workspace, only check them. Work only in the current directory. Do not commit.";
-    /// The longest run; one that takes longer is wrong.
-    const RUN: u64 = 240;
     /// What would reach outside of the task, or needs a person.
     const CLOSED: [&str; 8] = [
         "webfetch",
@@ -67,6 +74,10 @@ mod linux {
         minutes: f64,
         rounds: usize,
         dollars: f64,
+        tasks: String,
+        /// All when empty.
+        only: Vec<String>,
+        prove: bool,
     }
 
     struct Variant {
@@ -75,6 +86,45 @@ mod linux {
         command: Vec<String>,
         /// Rows of another one are not in the table.
         build: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Task {
+        name: String,
+        /// Rows of another one are not in the table.
+        digest: String,
+        /// Of the longest run; one that takes longer is wrong.
+        seconds: u64,
+        repository: Repository,
+        prompt: String,
+        /// What a question has as its answer.
+        expected: Option<Value>,
+        patch: Option<String>,
+        /// The commit in which the authors have done it.
+        solved: Option<String>,
+        #[serde(default)]
+        tests: Vec<String>,
+        #[serde(default)]
+        check: Vec<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct Repository {
+        url: String,
+        commit: String,
+        #[serde(default = "cargo_check")]
+        build: String,
+    }
+
+    fn cargo_check() -> String {
+        "cargo check --quiet --workspace --tests".to_owned()
+    }
+
+    impl Repository {
+        /// Of its directories.
+        fn name(&self) -> &str {
+            self.commit.get(..12).unwrap_or(&self.commit)
+        }
     }
 
     /// What the log of a run says.
@@ -91,13 +141,12 @@ mod linux {
 
     pub fn main() -> i32 {
         let given = arguments(std::env::args().skip(1)).and_then(|mut given| {
-            let tasks = with_patches()?;
             for variant in &mut given.variants {
-                variant.find(&tasks)?;
+                variant.find()?;
             }
-            Ok(given)
+            Ok((tasks(&given)?, given))
         });
-        let given = match given {
+        let (tasks, given) = match given {
             Ok(given) => given,
             Err(error) => {
                 eprintln!("{error}\nusage: {USAGE}");
@@ -110,17 +159,23 @@ mod linux {
             eprintln!("another one is at work in {}", kept().display());
             return 1;
         }
-        let mut outcome = compare(&given);
-        for variant in &given.variants {
-            outcome = outcome.and(variant.stop());
+        if given.prove {
+            return match prove(&tasks) {
+                Ok(true) => 0,
+                Ok(false) => 1,
+                Err(error) => {
+                    eprintln!("stopped: {error}");
+                    1
+                }
+            };
         }
-        // What was measured before an error counts.
         let rows = fs::read_to_string(kept().join("runs.jsonl")).unwrap_or_default();
-        let rows: Vec<Value> = rows
-            .lines()
-            .filter_map(|row| serde_json::from_str(row).ok())
-            .collect();
-        print!("{}", table(&rows, &given));
+        let mut rows: Vec<Value> = events(&rows).collect();
+        let mut ready = Vec::new();
+        let outcome = compare(&given, &tasks, &mut rows, &mut ready);
+        let outcome = outcome.and(stop(&mut ready));
+        // What was measured before an error counts.
+        print!("{}", table(&rows, &given, &tasks));
         if let Err(error) = outcome {
             eprintln!("stopped: {error}");
             return 1;
@@ -135,14 +190,21 @@ mod linux {
             minutes: 10.0,
             rounds: 100,
             dollars: 1.0,
+            tasks: "agent-tasks.json".to_owned(),
+            only: Vec::new(),
+            prove: false,
         };
         while let Some(word) = words.next() {
-            if word.starts_with("--") {
+            if word == "--prove" {
+                given.prove = true;
+            } else if word.starts_with("--") {
                 let value = words.next().ok_or(format!("{word} needs a value"))?;
                 match word.as_str() {
                     "--minutes" => given.minutes = value.parse()?,
                     "--rounds" => given.rounds = value.parse()?,
                     "--dollars" => given.dollars = value.parse()?,
+                    "--tasks" => given.tasks = value,
+                    "--only" => given.only = value.split(',').map(str::to_owned).collect(),
                     _ => return Err(format!("unknown: {word}").into()),
                 }
             } else if let Some((name, command)) = word.split_once('=') {
@@ -153,10 +215,10 @@ mod linux {
                 return Err(format!("unknown: {word}").into());
             }
         }
-        if given.model.is_empty() {
+        if given.model.is_empty() && !given.prove {
             return Err("MODEL is missing".into());
         }
-        if given.variants.is_empty() {
+        if given.variants.is_empty() && !given.prove {
             given.variants.push(Variant::new("search", "")?);
             let scia = Variant::new("scia", "target/release/scia mcp")?;
             given.variants.push(scia);
@@ -198,8 +260,8 @@ mod linux {
         }
 
         /// The binary, wherever it is called from, and what rows must have in common to be compared.
-        fn find(&mut self, tasks: &[u8]) -> Fallible<()> {
-            let mut digest = Sha256::new().chain_update(tasks);
+        fn find(&mut self) -> Fallible<()> {
+            let mut digest = Sha256::new();
             if let Some(program) = self.command.first_mut() {
                 digest.update(fs::read(&*program).map_err(|error| format!("{program}: {error}"))?);
                 *program = scia::paths::canonical(Path::new(&*program))?
@@ -215,8 +277,8 @@ mod linux {
             kept().join("variants").join(&self.name)
         }
 
-        fn workspace(&self) -> PathBuf {
-            self.directory().join("helix")
+        fn workspace(&self, repository: &Repository) -> PathBuf {
+            self.directory().join("workspaces").join(repository.name())
         }
 
         /// Under this name, so that what the agent types in a shell has the same version and state as its tools.
@@ -228,15 +290,14 @@ mod linux {
             self.directory().join("scia")
         }
 
-        fn prepare(&self, given: &Given, commit: &str) -> Fallible<()> {
-            let (directory, workspace) = (self.directory(), self.workspace());
-            for name in ["bin", "tmp", "config", "opencode/config/opencode"] {
-                fs::create_dir_all(directory.join(name))?;
-            }
+        /// A copy of the repository of its own.
+        fn copy(&self, repository: &Repository) -> Fallible<PathBuf> {
+            let from = clone(repository)?;
+            let workspace = self.workspace(repository);
             if !workspace.exists() {
-                let unready = directory.join("unready");
+                fs::create_dir_all(self.directory().join("workspaces"))?;
+                let unready = self.directory().join("unready");
                 let _ = fs::remove_dir_all(&unready);
-                let from = kept().join("helix");
                 run(Command::new("cp")
                     .arg("-a")
                     .arg("--reflink=auto")
@@ -244,9 +305,17 @@ mod linux {
                 fs::rename(unready, &workspace)?;
             }
             // An interrupted run may have left changes.
-            put_back(&workspace, commit)?;
+            put_back(&workspace, &repository.commit)?;
             // The server builds the crates of its workspace, which an agent without it would have to wait for.
-            build(&workspace)?;
+            build(&workspace, repository)?;
+            Ok(workspace)
+        }
+
+        fn prepare(&self, given: &Given, repository: &Repository) -> Fallible<()> {
+            let (directory, workspace) = (self.directory(), self.copy(repository)?);
+            for name in ["bin", "tmp", "config", "opencode/config/opencode"] {
+                fs::create_dir_all(directory.join(name))?;
+            }
             let user = PathBuf::from(std::env::var("HOME")?).join(".config");
             let backend = directory.join("config/lspctl");
             fs::create_dir_all(&backend)?;
@@ -327,14 +396,15 @@ mod linux {
             json!({"scia": shape([&program, &self.command[1..]].concat())})
         }
 
-        fn agent(&self, given: &Given, prompt: &str, seconds: u64) -> Fallible<Command> {
-            let directory = self.directory();
+        fn agent(&self, given: &Given, task: &Task) -> Fallible<Command> {
+            let (directory, workspace) = (self.directory(), self.workspace(&task.repository));
+            let prompt = &(task.prompt.clone() + RULES);
             // Ends when this program does, for a run may cost money.
             let mut agent = Command::new("setpriv");
             // Ends with 124, or with 137 when the agent had to be killed.
             agent.args(["--pdeathsig", "TERM", "timeout", "--kill-after=5"]);
-            agent.arg(seconds.to_string());
-            agent.current_dir(self.workspace()).stdin(Stdio::null());
+            agent.arg(task.seconds.to_string());
+            agent.current_dir(&workspace).stdin(Stdio::null());
             for (name, _) in std::env::vars_os() {
                 let text = name.to_string_lossy();
                 let of_a_client = ["CLAUDE", "T3", "ENABLE_TOOL_SEARCH"];
@@ -357,7 +427,7 @@ mod linux {
                 }
                 agent.env("OPENCODE_DISABLE_CLAUDE_CODE", "1");
                 // It works in this directory, whatever the one is that it was started in.
-                agent.env("PWD", self.workspace());
+                agent.env("PWD", &workspace);
             } else {
                 let servers =
                     self.server(|command| json!({"command": command[0], "args": command[1..]}));
@@ -382,34 +452,37 @@ mod linux {
         }
 
         /// Without the credentials of the provider, and with no server left behind.
-        fn stop(&self) -> Fallible<()> {
+        fn stop(&self, repository: &Repository) -> Fallible<()> {
             let _ = fs::remove_dir_all(self.directory().join("opencode/config"));
             if self.command.is_empty() || !self.scia().exists() {
                 return Ok(());
             }
-            // The agent may have asked about the scripts of the repository too.
             for server in ["typescript", "svelte", "rust"] {
                 let mut stop = Command::new(self.scia());
                 stop.args(["backend", "session", "stop", "--workspace", "."]);
                 stop.args(["--server", server])
-                    .current_dir(self.workspace());
-                let stopped = run(&mut stop);
-                if server == "rust" {
-                    stopped?;
+                    .current_dir(self.workspace(repository));
+                let stopped = stop.output()?;
+                let answer = String::from_utf8_lossy(&stopped.stdout);
+                // Not every task needs each of them.
+                if !stopped.status.success() && !answer.contains("No live Owner") {
+                    return Err(format!("{server} of {} still runs: {answer}", self.name).into());
                 }
             }
             Ok(())
         }
     }
 
-    /// Where mise looks for its tools, which it would otherwise do below the directories that a variant has of its own.
-    fn toolchains() -> Fallible<[(&'static str, String); 4]> {
+    /// Where mise looks for its tools, which it would otherwise do below the directories that a variant has of its own. And
+    /// leave to follow the settings of the repositories, which it would ask for.
+    fn toolchains() -> Fallible<[(&'static str, String); 5]> {
         let home = std::env::var("HOME")?;
         Ok([
             ("MISE_CONFIG_DIR", format!("{home}/.config/mise")),
             ("MISE_DATA_DIR", format!("{home}/.local/share/mise")),
             ("MISE_STATE_DIR", format!("{home}/.local/state/mise")),
             ("MISE_CACHE_DIR", format!("{home}/.cache/mise")),
+            ("MISE_TRUSTED_CONFIG_PATHS", kept().display().to_string()),
         ])
     }
 
@@ -421,7 +494,7 @@ mod linux {
         command.env_remove("RUSTUP_TOOLCHAIN").stdin(Stdio::null());
         let output = command.output()?;
         if output.status.success() {
-            return Ok(String::from_utf8(output.stdout)?);
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         let error = String::from_utf8_lossy(&output.stderr);
         Err(format!("{:?} failed: {error}", command.get_program()).into())
@@ -447,124 +520,250 @@ mod linux {
         Ok(())
     }
 
-    fn tasks() -> PathBuf {
+    fn docs() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/benchmarks")
     }
 
-    /// All that decides what an agent is asked and which answer is right.
-    fn with_patches() -> Fallible<Vec<u8>> {
-        let mut all = fs::read(tasks().join("agent-tasks.json"))?;
-        let given: Value = serde_json::from_slice(&all)?;
-        let named = given["tasks"].as_object().into_iter().flatten();
-        for patch in named.filter_map(|(_, task)| task["patch"].as_str()) {
-            all.extend(fs::read(tasks().join(patch))?);
+    fn tasks(given: &Given) -> Fallible<Vec<Task>> {
+        let mut file: Value = serde_json::from_slice(&fs::read(docs().join(&given.tasks))?)?;
+        let (repository, seconds) = (file["repository"].take(), file["seconds"].take());
+        let mut tasks = Vec::new();
+        let named = file["tasks"].as_object_mut().ok_or("no tasks")?;
+        for (name, task) in named {
+            if !given.only.is_empty() && !given.only.contains(name) {
+                continue;
+            }
+            if task["repository"].is_null() {
+                task["repository"] = repository.clone();
+            }
+            task["seconds"] = seconds.as_u64().unwrap_or(240).into();
+            // All that decides what an agent is asked and which answer is right.
+            let mut digest = Sha256::new().chain_update(task.to_string());
+            if let Some(patch) = task["patch"].as_str() {
+                digest.update(fs::read(docs().join(patch))?);
+            }
+            task["digest"] = hex::encode(&digest.finalize()[..4]).into();
+            task["name"] = name.as_str().into();
+            tasks.push(serde_json::from_value(task.take())?);
         }
-        Ok(all)
+        if tasks.is_empty() {
+            return Err("there is no such task".into());
+        }
+        Ok(tasks)
     }
 
-    fn compare(given: &Given) -> Fallible<()> {
-        let tasks = fs::read_to_string(tasks().join("agent-tasks.json"))?;
-        let tasks: Value = serde_json::from_str(&tasks)?;
-        let repository = |name: &str| tasks["repository"][name].as_str().ok_or("no repository");
-        let (url, commit) = (repository("url")?, repository("commit")?);
-        clone(url, commit)?;
-        let until = Instant::now() + Duration::from_secs_f64(given.minutes * 60.0);
-        for variant in &given.variants {
-            variant.prepare(given, commit)?;
+    impl Task {
+        /// The diff of the known solution, which a question does not have.
+        fn solution(&self) -> Fallible<String> {
+            if let Some(patch) = &self.patch {
+                return Ok(fs::read_to_string(docs().join(patch))?);
+            }
+            let Some(solved) = &self.solved else {
+                return Ok(String::new());
+            };
+            let from = &self.repository.commit;
+            git(&self.authors()?, &["diff", "--binary", from, solved])
         }
-        let tasks: Vec<(&String, &Value)> =
-            tasks["tasks"].as_object().into_iter().flatten().collect();
-        let (mut longest, mut spent) = (Duration::ZERO, 0.0);
-        for number in 0..given.rounds * tasks.len() {
-            let began = Instant::now();
-            let dollars = given.of_a_run() * given.variants.len() as f64;
-            if until.saturating_duration_since(began) <= longest || spent + dollars > given.dollars
-            {
+
+        /// Both commits, where no agent works: what the authors did must not stand in the history of its workspace.
+        fn authors(&self) -> Fallible<PathBuf> {
+            let place = kept().join("authors.git");
+            fs::create_dir_all(&place)?;
+            git(&place, &["init", "--quiet", "--bare"])?;
+            for commit in self.solved.iter().chain([&self.repository.commit]) {
+                if git(&place, &["cat-file", "-e", commit]).is_err() {
+                    let url = &self.repository.url;
+                    git(&place, &["fetch", "--quiet", "--depth=1", url, commit])?;
+                }
+            }
+            Ok(place)
+        }
+    }
+
+    /// Whether the judge takes each solution for right, and no change for wrong.
+    fn prove(tasks: &[Task]) -> Fallible<bool> {
+        let place = Variant::new("proof", "")?;
+        let mut proved = true;
+        for task in tasks.iter().filter(|task| task.expected.is_none()) {
+            let workspace = place.copy(&task.repository)?;
+            let unsolved = judge(&workspace, task)?;
+            put_back(&workspace, &task.repository.commit)?;
+            apply(&workspace, &task.solution()?)?;
+            let solved = judge(&workspace, task)?;
+            put_back(&workspace, &task.repository.commit)?;
+            proved &= unsolved.is_some() && solved.is_none();
+            println!(
+                "{}\n  without a change: {}\n  the solution: {}",
+                task.name,
+                unsolved.as_deref().unwrap_or("right"),
+                solved.as_deref().unwrap_or("right"),
+            );
+        }
+        Ok(proved)
+    }
+
+    fn apply(workspace: &Path, patch: &str) -> Fallible<()> {
+        if patch.is_empty() {
+            return Ok(());
+        }
+        let file = kept().join("solution.patch");
+        fs::write(&file, patch)?;
+        git(workspace, &["apply", &file.display().to_string()])?;
+        Ok(())
+    }
+
+    /// The rows of a variant with a task, as it is now.
+    fn runs<'a>(
+        rows: &'a [Value],
+        given: &Given,
+        task: &Task,
+        variant: &Variant,
+    ) -> impl Iterator<Item = &'a Value> {
+        rows.iter().filter(move |row| {
+            row["model"] == given.model
+                && row["task"] == *task.name
+                && row["digest"] == *task.digest
+                && row["variant"] == *variant.name
+                && row["build"] == *variant.build
+        })
+    }
+
+    /// The task with the fewest runs, and the variants that still lack the next one, only one where they cannot run at once.
+    fn due<'a>(
+        given: &'a Given,
+        tasks: &'a [Task],
+        rows: &[Value],
+    ) -> Option<(&'a Task, Vec<&'a Variant>)> {
+        let had = |task: &Task, variant: &Variant| runs(rows, given, task, variant).count();
+        let fewest = |task: &Task| given.variants.iter().map(|one| had(task, one)).min();
+        let least = |(_, task): &(usize, &'a Task)| fewest(task);
+        let (at, task) = tasks.iter().enumerate().min_by_key(least)?;
+        let number = fewest(task).filter(|number| *number < given.rounds)?;
+        // Not always the same one first, in no task.
+        let first = (number + at) % given.variants.len();
+        let (later, sooner) = given.variants.split_at(first);
+        let lacking = sooner.iter().chain(later);
+        let mut lacking: Vec<_> = lacking.filter(|one| had(task, one) == number).collect();
+        if given.provider().is_some() {
+            lacking.truncate(1);
+        }
+        Some((task, lacking))
+    }
+
+    /// Where servers may run, of one repository at a time: those of all would not fit into the memory.
+    type Ready<'a> = Vec<(&'a Variant, &'a Repository)>;
+
+    fn stop(ready: &mut Ready) -> Fallible<()> {
+        let stopped = ready.drain(..).map(|(variant, of)| variant.stop(of));
+        stopped.collect::<Vec<_>>().into_iter().collect()
+    }
+
+    fn compare<'a>(
+        given: &'a Given,
+        tasks: &'a [Task],
+        rows: &mut Vec<Value>,
+        ready: &mut Ready<'a>,
+    ) -> Fallible<()> {
+        let until = Instant::now() + Duration::from_secs_f64(given.minutes * 60.0);
+        let mut spent = 0.0;
+        while let Some((task, variants)) = due(given, tasks, rows) {
+            let ends = Instant::now() + Duration::from_secs(task.seconds);
+            let dollars = given.of_a_run() * variants.len() as f64;
+            if (ends > until && !ready.is_empty()) || spent + dollars > given.dollars {
                 break;
             }
-            let task = tasks[number % tasks.len()];
-            let comparison = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-            let once = |variant| once(given, variant, task, commit, until, comparison);
-            // Not always the same one first, in no task.
-            let first = (number + number / tasks.len()) % given.variants.len();
-            let (later, sooner) = given.variants.split_at(first);
-            let order = sooner.iter().chain(later);
-            let rows: Vec<Fallible<Option<Value>>> = if given.provider().is_some() {
-                order.map(once).collect()
-            } else {
-                std::thread::scope(|scope| {
-                    let runs: Vec<_> = order.map(|one| scope.spawn(move || once(one))).collect();
-                    runs.into_iter().map(|run| run.join().unwrap()).collect()
-                })
-            };
-            let rows: Vec<Option<Value>> = rows.into_iter().collect::<Fallible<_>>()?;
-            // Without all of them only the quick runs would count.
-            let Some(rows) = rows.into_iter().collect::<Option<Vec<Value>>>() else {
-                eprintln!("{}: not counted, the time is over", task.0);
-                break;
-            };
+            let here = &task.repository;
+            if ready.iter().any(|(_, of)| of.commit != here.commit) {
+                stop(ready)?;
+            }
+            for &variant in &variants {
+                if !ready.iter().any(|(one, _)| one.name == variant.name) {
+                    // Before it is, because it may fail with a server running.
+                    ready.push((variant, here));
+                    variant.prepare(given, here)?;
+                }
+            }
+            let done: Vec<Fallible<Value>> = std::thread::scope(|scope| {
+                let one = |variant: &'a Variant| scope.spawn(move || once(given, variant, task));
+                let runs: Vec<_> = variants.into_iter().map(one).collect();
+                runs.into_iter().map(|run| run.join().unwrap()).collect()
+            });
             let file = kept().join("runs.jsonl");
             let mut file = fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(file)?;
-            for row in rows {
+            for row in done {
+                let row = row?;
                 spent += row["dollars"].as_f64().unwrap_or_default();
                 writeln!(file, "{row}")?;
+                rows.push(row);
             }
-            longest = longest.max(began.elapsed());
         }
         Ok(())
     }
 
     /// Once, with all that the server needs built.
-    fn clone(url: &str, commit: &str) -> Fallible<()> {
-        let (ready, unready) = (kept().join("helix"), kept().join("unready"));
+    fn clone(repository: &Repository) -> Fallible<PathBuf> {
+        let ready = kept().join("repositories").join(repository.name());
         if ready.exists() {
-            return Ok(());
+            return Ok(ready);
         }
+        let (url, commit) = (&repository.url, &repository.commit);
         eprintln!("downloading and building {url}, only this once");
+        let unready = kept().join("unready");
+        let _ = fs::remove_dir_all(&unready);
         fs::create_dir_all(&unready)?;
+        fs::create_dir_all(kept().join("repositories"))?;
         git(&unready, &["init", "--quiet"])?;
         git(&unready, &["fetch", "--quiet", "--depth=1", url, commit])?;
         git(&unready, &["checkout", "--quiet", "--force", commit])?;
-        build(&unready)?;
-        fs::rename(unready, ready)?;
-        Ok(())
+        build(&unready, repository)?;
+        fs::rename(unready, &ready)?;
+        Ok(ready)
     }
 
-    fn build(workspace: &Path) -> Fallible<()> {
-        let mut check = Command::new("cargo");
-        check.args(["check", "--quiet", "--workspace", "--tests"]);
-        run(check.current_dir(workspace))?;
-        Ok(())
+    fn build(workspace: &Path, repository: &Repository) -> Fallible<()> {
+        match shell(workspace, &repository.build)? {
+            Some(why) => Err(why.into()),
+            None => Ok(()),
+        }
     }
 
-    /// None when the time of the whole benchmark was over before the agent was ready.
-    fn once(
-        given: &Given,
-        variant: &Variant,
-        (name, task): (&String, &Value),
-        commit: &str,
-        until: Instant,
-        comparison: u64,
-    ) -> Fallible<Option<Value>> {
-        let left = until.saturating_duration_since(Instant::now()).as_secs();
-        if left == 0 {
+    /// Why the command has failed, or nothing.
+    fn shell(workspace: &Path, command: &str) -> Fallible<Option<String>> {
+        let mut shell = Command::new("timeout");
+        shell.args(["900", "sh", "-c", command]);
+        shell.env_remove("RUSTUP_TOOLCHAIN").envs(toolchains()?);
+        let output = shell.stdin(Stdio::null()).current_dir(workspace).output()?;
+        if output.status.success() {
             return Ok(None);
         }
-        let log = kept().join(format!("logs/{comparison}-{name}-{}.jsonl", variant.name));
-        let prompt = task["prompt"].as_str().ok_or("no prompt")?.to_owned() + RULES;
-        let mut agent = variant.agent(given, &prompt, RUN.min(left))?;
+        let said = [output.stdout, output.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        let last = said.lines().rev().filter(|line| !line.trim().is_empty());
+        let mut last: Vec<&str> = last.take(12).collect();
+        last.reverse();
+        let last = last.join("\n");
+        Ok(Some(format!(
+            "`{command}` failed, {}:\n{last}",
+            output.status
+        )))
+    }
+
+    fn once(given: &Given, variant: &Variant, task: &Task) -> Fallible<Value> {
+        let workspace = variant.workspace(&task.repository);
+        let at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let log = kept().join(format!("logs/{at}-{}-{}.jsonl", task.name, variant.name));
+        let mut agent = variant.agent(given, task)?;
         let began = Instant::now();
         let status = agent.stdout(fs::File::create(&log)?).status()?;
         let seconds = began.elapsed().as_secs();
         let cut = matches!(status.code(), Some(124 | 137));
-        let judged = judge(&variant.workspace(), commit, task);
-        put_back(&variant.workspace(), commit)?;
-        if cut && left < RUN {
-            return Ok(None);
-        }
+        let left = difference(&workspace, &task.repository.commit)?;
+        fs::write(log.with_extension("patch"), left)?;
+        let judged = judge(&workspace, task);
+        put_back(&workspace, &task.repository.commit)?;
         let read = if given.provider().is_some() {
             read_opencode
         } else {
@@ -580,8 +779,9 @@ mod linux {
         let why = match judged? {
             _ if cut => "too slow".to_owned(),
             Some(why) => why,
-            None if task["patch"].is_string() => String::new(),
-            None => compare_answer(&ended.answer, &task["expected"]),
+            None => task.expected.as_ref().map_or_else(String::new, |expected| {
+                compare_answer(&ended.answer, expected)
+            }),
         };
         let right = why.is_empty();
         let said = if right { "right" } else { &why };
@@ -591,31 +791,57 @@ mod linux {
             .filter(|(name, _)| name.contains("scia_"));
         let asked: usize = asked.map(|(_, calls)| calls).sum();
         eprintln!(
-            "{name} {}: {seconds} s, {asked} calls of scia, {said}",
-            variant.name
+            "{} {}: {seconds} s, {asked} calls of scia, {said}",
+            task.name, variant.name
         );
         // What a cut run has used stands in no log.
         let dollars = if cut { given.of_a_run() } else { ended.dollars };
-        Ok(Some(json!({
-            "comparison": comparison, "model": given.model, "task": name, "variant": variant.name,
-            "build": variant.build, "end": end, "right": right, "why": why, "seconds": seconds,
+        Ok(json!({
+            "at": at, "model": given.model, "task": task.name, "digest": task.digest,
+            "variant": variant.name, "build": variant.build, "end": end, "right": right, "why": why, "seconds": seconds,
             "inputTokens": (!cut).then_some(ended.input_tokens),
             "outputTokens": (!cut).then_some(ended.output_tokens),
             "dollars": dollars, "tools": ended.tools,
-        })))
+        }))
     }
 
-    /// What is wrong with the sources that the agent has left.
-    fn judge(workspace: &Path, commit: &str, task: &Value) -> Fallible<Option<String>> {
-        unlock(workspace);
-        // Also what it has committed.
-        git(workspace, &["reset", "--quiet", commit])?;
-        let got = changed(workspace)?;
-        put_back(workspace, commit)?;
-        if let Some(patch) = task["patch"].as_str() {
-            let patch = tasks().join(patch).display().to_string();
-            git(workspace, &["apply", &patch])?;
+    /// What is wrong with the sources that the agent has left. Leaves others in their place.
+    fn judge(workspace: &Path, task: &Task) -> Fallible<Option<String>> {
+        if task.check.is_empty() {
+            differs(workspace, task)
+        } else {
+            fails(workspace, task)
         }
+    }
+
+    fn fails(workspace: &Path, task: &Task) -> Fallible<Option<String>> {
+        for test in &task.tests {
+            let solved = task.solved.as_ref().ok_or("tests of no commit")?;
+            let text = git(&task.authors()?, &["show", &format!("{solved}:{test}")])?;
+            fs::write(workspace.join(test), text)?;
+        }
+        for command in &task.check {
+            let wrong = shell(workspace, command)?;
+            if wrong.is_some() {
+                return Ok(wrong);
+            }
+        }
+        Ok(None)
+    }
+
+    /// All that the agent has changed, also what it has committed, which is no longer a commit then.
+    fn difference(workspace: &Path, commit: &str) -> Fallible<String> {
+        unlock(workspace);
+        git(workspace, &["add", "--all"])?;
+        let all = git(workspace, &["diff", "--cached", "--binary", commit])?;
+        git(workspace, &["reset", "--quiet", commit])?;
+        Ok(all)
+    }
+
+    fn differs(workspace: &Path, task: &Task) -> Fallible<Option<String>> {
+        let got = changed(workspace)?;
+        put_back(workspace, &task.repository.commit)?;
+        apply(workspace, &task.solution()?)?;
         let want = changed(workspace)?;
         let files: BTreeSet<&String> = got.keys().chain(want.keys()).collect();
         let wrong = files
@@ -777,43 +1003,30 @@ mod linux {
         Ok(ended)
     }
 
-    fn table(rows: &[Value], given: &Given) -> String {
-        // The comparisons of each task, with one row for each variant.
-        let mut tasks: BTreeMap<&str, BTreeMap<u64, Vec<&Value>>> = BTreeMap::new();
-        for variant in &given.variants {
-            let same = |row: &&Value| {
-                row["model"] == given.model
-                    && row["variant"] == *variant.name
-                    && row["build"] == *variant.build
-            };
-            for row in rows.iter().filter(same) {
-                let task = tasks.entry(row["task"].as_str().unwrap_or_default());
-                let comparison = row["comparison"].as_u64().unwrap_or_default();
-                task.or_default().entry(comparison).or_default().push(row);
-            }
-        }
-        for comparisons in tasks.values_mut() {
-            comparisons.retain(|_, rows| rows.len() == given.variants.len());
-        }
+    fn table(rows: &[Value], given: &Given, tasks: &[Task]) -> String {
         let names: Vec<&str> = given.variants.iter().map(|one| one.name.as_str()).collect();
         let lines = "|---".repeat(names.len());
         let mut table = format!("| task | {} |\n|---{lines}|\n", names.join(" | "));
         let mut all: Vec<Cell> = names.iter().map(|_| Cell::default()).collect();
-        for (task, comparisons) in tasks {
-            let of = |at: usize| comparisons.values().map(move |rows| rows[at]);
+        for task in tasks {
+            let of = |variant| runs(rows, given, task, variant).collect::<Vec<_>>();
+            let of: Vec<Vec<&Value>> = given.variants.iter().map(of).collect();
+            let rounds = of.iter().map(Vec::len).min().unwrap_or_default();
+            if rounds == 0 {
+                continue;
+            }
             // The tokens of a cut run are not known, and without it the others would seem to read more.
-            let read = |rows: &&Vec<&Value>| rows.iter().all(|row| row["inputTokens"].is_u64());
-            let tokens = |at: usize| {
-                let whole = comparisons.values().filter(read);
-                median(whole.map(|rows| &rows[at]["inputTokens"]))
-            };
-            let cells =
-                (0..names.len()).map(|at| Cell::of(&of(at).collect::<Vec<_>>(), tokens(at)));
+            let whole = |round: &usize| of.iter().all(|rows| rows[*round]["inputTokens"].is_u64());
+            let cells = of.iter().map(|rows| {
+                let whole = (0..rounds).filter(whole);
+                let tokens = median(whole.map(|round| &rows[round]["inputTokens"]));
+                Cell::of(&rows[..rounds], tokens)
+            });
             let cells: Vec<Cell> = cells.collect();
             all.iter_mut()
                 .zip(&cells)
                 .for_each(|(all, cell)| all.add(cell));
-            table += &line(task, &cells);
+            table += &line(&task.name, &cells);
         }
         table + &line("all", &all)
     }
@@ -898,12 +1111,14 @@ mod linux {
             assert_eq!((own.provider(), own.minutes), (Some("p"), 2.5));
             assert!(own.variants[0].command.is_empty());
             assert_eq!(own.variants[1].command, ["a/scia", "mcp", "--repl"]);
+            assert!(given("--prove,--only,a").unwrap().prove);
             for wrong in [
                 "a=b",
                 "m,n",
                 "m,a=,a=b",
                 "m,a/b=c",
                 "m,--minutes",
+                "--tasks,a.json",
                 "m,--what,1",
             ] {
                 assert!(given(wrong).is_err(), "{wrong}");
@@ -999,45 +1214,73 @@ mod linux {
             assert!(read_opencode(r#"{"type": "error", "error": {}}"#).is_err());
         }
 
+        fn task(name: &str, commit: &str) -> Task {
+            let task = json!({"name": name, "digest": "d", "seconds": 240, "prompt": "",
+                "repository": {"url": "", "commit": commit}});
+            serde_json::from_value(task).unwrap()
+        }
+
+        /// `variant` of `build` has done `task` in `seconds`.
+        fn row(variant: &str, build: &str, task: &str, seconds: u64) -> Value {
+            json!({"model": "m", "task": task, "digest": "d", "variant": variant, "build": build,
+                "right": seconds < 40, "seconds": seconds, "dollars": 0.01,
+                "inputTokens": (seconds < 240).then_some(1000 * seconds)})
+        }
+
         #[test]
-        fn the_table_has_only_whole_comparisons_of_this_model_and_these_builds() {
+        fn the_table_has_as_many_runs_of_each_variant_and_only_of_this_model_build_and_task() {
             let mut given = given("m,search=,scia=a mcp").unwrap();
             given.variants[1].build = "new".to_owned();
-            let row = |comparison: u64,
-                       model: &str,
-                       task: &str,
-                       build: &str,
-                       right: bool,
-                       seconds: u64| {
-                let variant = if build.is_empty() { "search" } else { "scia" };
-                json!({"comparison": comparison, "model": model, "task": task, "variant": variant, "build": build,
-                    "right": right, "seconds": seconds, "inputTokens": 1000 * seconds, "dollars": 0.01})
-            };
-            let cut = |mut row: Value| {
-                row["inputTokens"] = Value::Null;
+            let with = |name: &str, value: &str| {
+                let mut row = row("search", "", "c1", 1);
+                row[name] = value.into();
                 row
             };
             let rows = [
-                row(1, "m", "c1", "", true, 30),
-                row(1, "m", "c1", "new", true, 10),
-                row(2, "m", "c1", "", false, 40),
-                cut(row(2, "m", "c1", "new", false, 240)),
-                row(3, "m", "c2", "", true, 5),
-                row(3, "m", "c2", "new", true, 6),
-                row(6, "m", "c3", "", true, 5),
-                cut(row(6, "m", "c3", "new", false, 240)),
-                // None of these has both.
-                row(4, "m", "c1", "", true, 1),
-                row(4, "m", "c1", "old", true, 1),
-                row(5, "n", "c1", "", true, 1),
-                row(5, "n", "c1", "new", true, 1),
+                row("search", "", "c1", 30),
+                row("scia", "new", "c1", 10),
+                row("scia", "new", "c1", 240),
+                row("search", "", "c1", 40),
+                row("search", "", "c2", 5),
+                row("scia", "new", "c2", 6),
+                row("search", "", "c3", 5),
+                row("scia", "new", "c3", 240),
+                // None of these counts.
+                row("search", "", "c1", 1),
+                row("scia", "old", "c1", 1),
+                row("search", "", "c4", 1),
+                with("model", "n"),
+                with("digest", "e"),
             ];
+            let tasks = ["c1", "c2", "c3", "c4"].map(|name| task(name, ""));
             let expected = "| task | search | scia |\n|---|---|---|\n\
                 | c1 | 1 of 2, 35 s, 30k, $0.02 | 1 of 2, 125 s, 10k, $0.02 |\n\
                 | c2 | 1 of 1, 5 s, 5k, $0.01 | 1 of 1, 6 s, 6k, $0.01 |\n\
                 | c3 | 1 of 1, 5 s, –, $0.01 | 0 of 1, 240 s, –, $0.01 |\n\
                 | all | 3 of 4, 45 s, 35k, $0.04 | 2 of 4, 371 s, 16k, $0.04 |\n";
-            assert_eq!(table(&rows, &given), expected);
+            assert_eq!(table(&rows, &given, &tasks), expected);
+        }
+
+        #[test]
+        fn the_next_run_is_the_one_that_is_lacking() {
+            let tasks = ["c1", "c2"].map(|name| task(name, ""));
+            let mut rows = Vec::new();
+            let mut one = given("p/m,a=,b=,--rounds,2").unwrap();
+            one.model = "m".to_owned();
+            let all = due(&one, &tasks, &rows).unwrap().1;
+            assert_eq!(all.len(), 2);
+            one.model = "p/m".to_owned();
+            let mut order = Vec::new();
+            while let Some((task, variants)) = due(&one, &tasks, &rows) {
+                assert_eq!(variants.len(), 1);
+                order.push(format!("{} {}", task.name, variants[0].name));
+                let mut row = row(&variants[0].name, "", &task.name, 1);
+                row["model"] = "p/m".into();
+                rows.push(row);
+            }
+            let first = ["c1 a", "c1 b", "c2 b", "c2 a"];
+            let second = ["c1 b", "c1 a", "c2 a", "c2 b"];
+            assert_eq!(order, [first, second].concat());
         }
 
         #[test]
@@ -1056,16 +1299,28 @@ mod linux {
             git(place, &["add", "."]).unwrap();
             commit().unwrap();
             let first = git(place, &["rev-parse", "HEAD"]).unwrap();
-            let read_only = json!({});
-            assert_eq!(judge(place, first.trim(), &read_only).unwrap(), None);
+            let mut task = task("a", first.trim());
+            assert_eq!(judge(place, &task).unwrap(), None);
             fs::write(place.join("a.rs"), "fn b() {}\n").unwrap();
             git(place, &["add", "."]).unwrap();
             commit().unwrap();
-            let wrong = Some("wrong changes: a.rs".to_owned());
-            assert_eq!(judge(place, first.trim(), &read_only).unwrap(), wrong);
-            // And all is as before, also after a git that was killed.
+            // Also after a git that was killed.
             fs::write(place.join(".git/index.lock"), "").unwrap();
-            assert_eq!(judge(place, first.trim(), &read_only).unwrap(), None);
+            let left = difference(place, first.trim()).unwrap();
+            assert!(left.contains("+fn b() {}"), "{left}");
+            let wrong = Some("wrong changes: a.rs".to_owned());
+            assert_eq!(judge(place, &task).unwrap(), wrong);
+            assert_eq!(judge(place, &task).unwrap(), None);
+            // By commands where the task has some.
+            task.check = vec!["true".to_owned(), "echo no; grep -q b a.rs".to_owned()];
+            let wrong = judge(place, &task).unwrap().unwrap();
+            assert!(
+                wrong.starts_with("`echo no; grep -q b a.rs` failed"),
+                "{wrong}"
+            );
+            assert!(wrong.ends_with("no"), "{wrong}");
+            fs::write(place.join("a.rs"), "fn b() {}\n").unwrap();
+            assert_eq!(judge(place, &task).unwrap(), None);
         }
     }
 }
