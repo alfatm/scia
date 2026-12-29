@@ -160,18 +160,18 @@ Each worktree has a rust-analyzer of its own, and so does an editor. The one of 
 
 ## Compared with others
 
-Read from their documentation and sources on 2026-12-27. "Not told" means that we found nothing of the kind there.
+Read from their documentation and sources on 2026-12-27, SpannerCG on 2026-12-29. "Not told" means that we found nothing of the kind there.
 
-| | scia | [Serena](https://github.com/oraios/serena) 2.1, with language servers | [agent-lsp](https://github.com/blackwell-systems/agent-lsp) 0.30 | [LSP tool](https://code.claude.com/docs/en/tools-reference#lsp-tool-behavior) of Claude Code | [codegraph](https://github.com/colbymchenry/codegraph), [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), [GitNexus](https://github.com/abhigyanpatwari/GitNexus) |
+| | scia | [Serena](https://github.com/oraios/serena) 2.1, with language servers | [agent-lsp](https://github.com/blackwell-systems/agent-lsp) 0.30 | [LSP tool](https://code.claude.com/docs/en/tools-reference#lsp-tool-behavior) of Claude Code | [codegraph](https://github.com/colbymchenry/codegraph), [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), [GitNexus](https://github.com/abhigyanpatwari/GitNexus), [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) |
 |---|---|---|---|---|---|
-| Who says whose a name is | the language server | the language server | the language server | the language server | an index of their own from the syntax, some with types worked out by themselves |
+| Who says whose a name is | the language server | the language server | the language server | the language server | an index of their own from the syntax, some with types worked out by themselves; SpannerCG: a compiler, where it is given a SCIP file |
 | Uses the language server does not know | **each line is shown** | not told | after a rename, the files that still hold the name | not told | seen as text is, as there is no server |
 | Rename | **always a preview; not written before the lines it leaves are looked at** | writes at once | writes at once, a preview if asked | none | GitNexus: a preview, then exactly that. The others: none |
 | Replace, insert, delete a symbol | yes | yes | yes | no | no |
 | Errors after an edit | in the changed files | on request | yes, also before writing | yes, by itself | no |
 | Languages | **3** tested | over 40 | 36 tested | by plugin | dozens; codebase-memory-mcp 165 |
 | "How does this work?" in one call | no | no | no | no | **yes** |
-| To keep | nothing | a project folder with settings and notes | a cache of answers | nothing | an index |
+| To keep | nothing | a project folder with settings and notes | a cache of answers | nothing | an index; SpannerCG can keep it in a Spanner database for a whole team |
 | Licence | MIT or Apache-2.0 | GPL-3.0 or later, JetBrains plugin paid | MIT | part of Claude Code | MIT; GitNexus is for non-commercial use |
 
 **Take scia when** a missed use costs more than a refusal: a large workspace, names that many types share, a rename or a removal, a
@@ -182,6 +182,8 @@ small or local model that is lost among hundreds of hits.
 - your language is not Rust, TypeScript or Svelte: Serena and agent-lsp have dozens;
 - you want to move files and types, or debug: Serena with a JetBrains IDE;
 - you mostly ask how an unknown project works: codegraph and its like answer that in one call;
+- you ask about repositories that you have not checked out: SpannerCG has one index for a whole team, of what was last indexed and
+  without your own changes;
 - the project is small, or its names are unique: text search is as right, and the compiler lists the callers of a changed function.
 
 **What is measured and what is not.** With agents we have compared scia with text search, and with Serena 2.1.0 only on three small tasks:
