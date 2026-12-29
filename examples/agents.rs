@@ -476,7 +476,7 @@ mod linux {
 
     /// Where mise looks for its tools, which it would otherwise do below the directories that a variant has of its own. And
     /// leave to follow the settings of the repositories, which it would ask for.
-    fn toolchains() -> Fallible<[(&'static str, String); 5]> {
+    fn toolchains() -> Fallible<[(&'static str, String); 6]> {
         let home = std::env::var("HOME")?;
         Ok([
             ("MISE_CONFIG_DIR", format!("{home}/.config/mise")),
