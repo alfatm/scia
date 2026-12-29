@@ -272,6 +272,15 @@ fn place(session: &mut Session, asked: Option<&str>) -> Result<Option<String>, F
         session.warn("whole_workspace", message);
         return Ok(None);
     }
+    let found = found.map_err(|failure| {
+        if !missing(&failure) {
+            return failure;
+        }
+        let message = format!(
+            "{asked:?} is no file or directory here; leave it out for the whole workspace, and ask for what a type has as Type/method"
+        );
+        Failure { message, ..failure }
+    });
     found.map(Some)
 }
 

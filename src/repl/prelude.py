@@ -7,7 +7,7 @@ import scia_host
 # The list that a loop over an answer goes through, the first that is there.
 LISTS = ("items", "symbols", "files", "refs")
 # What agents call a field of another name, when the answer has none of the first.
-OTHERS = {"line": "startLine", "symbol": "path", "uses": "items"}
+OTHERS = {"line": "startLine", "symbol": "path", "uses": "items", "unresolved_uses": "unresolved"}
 # Of no use to a reader of one line.
 UNSHOWN = {"locator", "endLine", "endColumn", "startLine", "line", "column", "file", "path", "kind", "text", "symbol"}
 UNSHOWN |= {"precision", "match", "schemaVersion"}
@@ -33,10 +33,14 @@ class Answer:
         fields = self._fields
         if name in fields:
             return self[name]
+        other = OTHERS.get(name, name)
+        if other == "items" and "files" in fields and "total" in fields:
+            raise AttributeError("`count=True` left the uses out; without it `items` has them, and `total` is there too")
         if name not in fields_of(self._schema):
-            other = OTHERS.get(name)
             if other in fields:
                 return self[other]
+            if other == "unresolved":
+                return None
             # As the answer about several symbols has it, for each.
             if name == "refs" and "total" in fields:
                 return self
@@ -63,7 +67,11 @@ class Answer:
         raise TypeError(f"there is no list to go through; there are: {', '.join(self._fields)}")
 
     def get(self, key, default=None):
-        return self[key] if key in self._fields else default
+        """Refuses a name that no such answer has: a default for it would read as "there is none"."""
+        if key in self._fields:
+            return self[key]
+        value = self._field(key)
+        return default if value is None else value
 
     def keys(self):
         looked_at.add(self._number)
@@ -228,6 +236,9 @@ class Tool:
             key = key.rstrip("_")
             if key in arguments:
                 raise TypeError(f"s.{name} got {key} twice")
+            if key == "count" and isinstance(value, int) and not isinstance(value, bool):
+                # Meant is how many to list, and the code gets all of them.
+                continue
             # There is only one way to group them.
             arguments[key] = "symbol" if key == "group_by" and value is True else value
         arguments = {key: plain(name, key, value) for key, value in arguments.items()}

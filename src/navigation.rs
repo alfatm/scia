@@ -1210,7 +1210,14 @@ pub fn diagnostics(session: &mut Session, scope: &Scope, limit: usize) -> Result
         Some(file) => file_diagnostics(session, file)?,
         None => {
             let backend = session.default_backend()?;
-            session.query(|_| backend.workspace_diagnostics(PAGE))?
+            let asked = session.query(|_| backend.workspace_diagnostics(PAGE));
+            asked.map_err(|failure| {
+                if failure.code != "capability_unavailable" {
+                    return failure;
+                }
+                let message = "this language server tells the diagnostics of one file at a time: name it with --file";
+                Failure { message: message.to_owned(), ..failure }
+            })?
         }
     };
     let evidence = &answer.result.evidence;

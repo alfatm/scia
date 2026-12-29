@@ -581,7 +581,9 @@ fn a_scope_called_workspace_is_all_of_it() {
         );
     }
     let missing = fixture.scia(&["find", "create", "--scope", "workspaces"]);
-    missing.refused(2, "file_not_found");
+    let refusal = missing.refused(2, "file_not_found");
+    let message = refusal["message"].as_str().unwrap();
+    assert!(message.contains("leave it out for the whole"), "{message}");
 }
 
 #[test]
@@ -2619,6 +2621,8 @@ fn workspace_diagnostics_are_refused_and_not_empty() {
         .scia(&["diagnostics", "--all"])
         .refused(4, "capability_unavailable");
     assert_eq!(error["backend"]["code"], "capability_unavailable");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("name it with --file"), "{message}");
     fixture
         .scia(&["diagnostics"])
         .refused(2, "invalid_arguments");
@@ -5957,7 +5961,7 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
 
     let two = repl.answer(
         session,
-        "{one.symbol: one.refs.total for one in s.refs(['UserService/create', 'OrderService/create'], count=True)}",
+        "{one.symbol: one.refs.total for one in s.refs(['UserService/create', 'OrderService/create'])}",
     );
     assert!(
         two.contains(&format!("'UserService/create': {}", items.len())),
@@ -5986,6 +5990,16 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
             "uses[0].name",
             "there is no field 'name'; there are: column, endColumn",
         ),
+        // An empty list for these would read as "there is no use".
+        ("uses.get('lines', [])", "there is no field 'lines'"),
+        (
+            "s.refs('UserService/create', count=True).uses",
+            "without it `items` has them",
+        ),
+        (
+            "s.find('create', scope='UserService')",
+            "\"UserService\" is no file or directory here",
+        ),
         ("s.refs('NoSuchThing')", "Error: symbol_not_found: "),
         ("s.refs('create', name='a')", "refs has no parameter"),
         ("s.reefs('create')", "There are: act, actions, "),
@@ -6002,6 +6016,10 @@ fn code_in_the_repl_asks_scia_and_keeps_its_variables() {
          n.line == n.startLine, n.symbol == n.path, len(s.refs('UserService/create', 'src/service.rs', 'method'))";
     let expected = format!("(True, True, {})", items.len());
     assert_eq!(repl.answer(session, code), expected);
+    // A number means how many to list, and code has no use for less than all.
+    let code = "u = s.refs('UserService/create', count=5)\n\
+                len(u.uses) == len(u.get('uses')) == uses.total, u.get('files', 1), u.unresolved_uses == u.unresolved";
+    assert_eq!(repl.answer(session, code), "(True, 1, True)");
     let code = "bool(uses), uses.refs.total == uses.total, \\\n\
                 len(s.refs('UserService/create', kind='Method', timeout=60)) == len(uses)";
     let (text, failed) = repl.call(json!({"code": code, "session": session, "timeout": 60}));

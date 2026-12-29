@@ -340,6 +340,29 @@ fn a_project_without_rust_is_no_failure_of_the_default_server() {
     assert!(!started.contains(&&json!("rust")), "{started:?}");
 }
 
+/// The server of Rust is asked for any name, and most answers would begin with what it could not load.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn what_another_language_could_not_load_is_told_only_where_it_matters() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    fixture.write("build.rs", "fn main() {\n    panic!(\"no\");\n}\n");
+    fixture.write("packages/ui/src/note.ts", "// nobody\n");
+    let rust = fixture.scia(&["refs", "only_rust"]);
+    assert!(warnings(&rust).contains(&"project_partly_loaded"), "{rust}");
+    let script = fixture.scia(&["refs", "greet"]);
+    assert!(warnings(&script).is_empty(), "{script}");
+    // A comment has it, and no server.
+    let nobody = fixture.scia(&["find", "nobody"]);
+    assert_eq!(nobody["result"]["items"], json!([]), "{nobody}");
+    assert!(
+        warnings(&nobody).contains(&"project_partly_loaded"),
+        "{nobody}"
+    );
+    // Both languages have it.
+    let both = fixture.scia(&["find", "UserService"]);
+    assert!(warnings(&both).contains(&"project_partly_loaded"), "{both}");
+}
+
 #[test]
 #[ignore = "needs the servers of assets/language-servers"]
 fn uses_are_found_in_projects_that_were_not_opened() {

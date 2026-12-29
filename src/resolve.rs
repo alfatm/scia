@@ -142,7 +142,10 @@ pub fn search_workspace(
     };
     let mut failed: Option<Failure> = None;
     let mut failures = Vec::new();
-    for (server, files) in worth_asking(session, servers, selector) {
+    let servers = worth_asking(session, servers, selector);
+    let named_in_files = servers.iter().any(|(_, files)| !files.is_empty());
+    let mut idle = Vec::new();
+    for (server, files) in servers {
         let asked = Asked {
             name,
             exact,
@@ -150,7 +153,20 @@ pub fn search_workspace(
             server: &server,
             own_files: several,
         };
+        // Asked all the same: git may leave out what is generated.
+        let holds_none = named_in_files && files.is_empty();
+        let known = search.candidates.len();
+        let before = session.take_warnings();
         let searched = asked.search(session, files, &mut search);
+        let told = session.take_warnings();
+        let has_no_part = holds_none && searched.is_ok() && search.candidates.len() == known;
+        let (foreign, told): (Vec<_>, Vec<_>) = told
+            .into_iter()
+            .partition(|warning| has_no_part && warning.code == "project_partly_loaded");
+        idle.extend(foreign);
+        for warning in before.into_iter().chain(told) {
+            session.warn(warning.code, warning.message);
+        }
         if let Err(failure) = searched {
             failures.push(format!(
                 "{server} may know more, but failed: {}",
@@ -164,6 +180,12 @@ pub fn search_workspace(
             });
             // That of the default server, which comes first.
             failed.get_or_insert(failure);
+        }
+    }
+    // What a server could not load matters to a name that nobody has, and not to one that others have.
+    if search.candidates.is_empty() {
+        for warning in idle {
+            session.warn(warning.code, warning.message);
         }
     }
     match failed {
