@@ -332,16 +332,32 @@ impl Occurrence {
         Unresolved::of(session, &used, itself, &listed)
     }
 
-    /// Where a component is imported in a file that the server names no use in, as by `import("./A.svelte")`.
+    /// Where a component is imported and the server names no use, as by `import("./A.svelte")`. Warns of the files in other
+    /// projects that import its name from the package.
     fn other_imports(&self, session: &mut Session, listed: &Everywhere) -> Unresolved {
-        let known = listed.files();
+        let mut known = listed.files();
         let mut unresolved = Unresolved::default();
         match importers::of(session, &self.file.file) {
-            Ok(found) => {
+            Ok(mut found) => {
+                // The names of an import are uses that the server knows; what loads the file while it runs is none.
+                found.taking.retain(|line| !known.contains(&line.file));
+                found.whole.retain(|line| {
+                    let is_it = |spot: &Spot| {
+                        spot.file == line.file && spot.name.start.line + 1 == line.number
+                    };
+                    !listed.spots.iter().any(is_it)
+                });
                 unresolved.lines = [found.taking, found.whole].concat();
-                unresolved.lines.retain(|line| !known.contains(&line.file));
             }
             Err(failure) => unresolved.cut = Some(failure.message),
+        }
+        known.extend(unresolved.lines.iter().map(|line| line.file.clone()));
+        let server = &listed.answer.result.evidence.server;
+        let elsewhere =
+            projects::imported_elsewhere(session, &self.file.file, self.called(), &known);
+        match elsewhere {
+            Ok(files) => projects::warn_of_projects(session, server, self.called(), &files),
+            Err(failure) => session.warn(failure.code, failure.message),
         }
         unresolved
     }
@@ -1341,13 +1357,13 @@ fn file_diagnostics(session: &mut Session, file: &str) -> Result<Answer, Failure
             // This has shown the server the file as it is, and tsserver can be asked what it says of that.
             let backend = session.backend_of(&answer.result.evidence.server)?;
             let asked = tsserver::diagnostics(session, &backend, file);
-            if let Some(items) = asked {
+            if let Some((items, types)) = asked {
                 answer.result.page = None;
                 answer.result.result = json!(items);
                 answer.result.diagnostics = Some(DiagnosticState {
                     source: "tsserver".to_owned(),
                     fresh: true,
-                    complete: true,
+                    complete: types,
                     workspace_complete: None,
                 });
             }

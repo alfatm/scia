@@ -1,6 +1,6 @@
 //! From a selector or a locator to the one symbol a command is about.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -670,11 +670,20 @@ fn resolve_by(
     }
     if own_first && kind.is_none_or(|kind| kind == SymbolKind::File) {
         let file = names.first().filter(|_| file.is_some());
-        let mut files = components(session, &parsed, file.map(String::as_str))?;
-        // Within its file what is defined there comes first.
-        files.retain(|_| file.is_none() || matches.is_empty());
+        let files = components(session, &parsed, file.map(String::as_str));
+        let (files, failed) = match files {
+            Ok(files) => (files, None),
+            Err(failure) => (BTreeSet::new(), Some(failure)),
+        };
         let too_many = files.len() > MAX_FILES;
-        cut = cut.or_else(|| too_many.then(|| file_limit(files.len())));
+        cut = cut
+            .or_else(|| too_many.then(|| file_limit(files.len())))
+            .or_else(|| {
+                failed.map(|failure| Cut {
+                    reason: failure.code,
+                    message: failure.message,
+                })
+            });
         for file in files.into_iter().take(MAX_FILES) {
             matches.push(component(session, &file, parsed.name())?);
         }
@@ -1104,12 +1113,12 @@ fn not_found(selector: &str, in_file: bool, cut: Option<&Cut>) -> Failure {
     failure
 }
 
-/// The file of two matches that no file, type or `/name` tells apart, such as one function for each of two `cfg`s.
+/// The file of two matches that no file, kind, type or `/name` tells apart, such as one function for each of two `cfg`s.
 fn twins(matches: &[(Rc<SourceFile>, Symbol)]) -> Option<&str> {
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::new();
     matches
         .iter()
-        .find(|(file, symbol)| !seen.insert((&file.file, &symbol.path)))
+        .find(|(file, symbol)| !seen.insert((&file.file, symbol.kind, &symbol.path)))
         .map(|(file, _)| file.file.as_str())
 }
 

@@ -13,8 +13,8 @@
 - What another language's server could not load is no longer told above an answer in which that language has no part: in a project of
   TypeScript with a little Rust each answer began with it.
 - **A Svelte component is known by its name**: `refs Button` and `inspect Button` give the uses of `Button.svelte`, where before there
-  was no such symbol. Two components of the name are refused with their files. Files that import it only as the program runs,
-  `import("./Button.svelte")`, are listed as lines to look at.
+  was no such symbol. Two components of the name are refused with their files. Lines that import it only as the program runs,
+  `import("./Button.svelte")`, are listed to look at, and files of other packages that import the name are told.
 - **Uses of a common name in SvelteKit take seconds and not most of a minute.** `refs` of a member called `height` or `title` in a
   project of 250 components took up to 45 seconds each time, of which nearly all was the TypeScript server working out types that
   nobody needs. The lists are the same.

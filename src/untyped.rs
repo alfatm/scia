@@ -132,7 +132,6 @@ pub fn of(
         let itself = !defined.is_empty();
         if itself && place.key && !files.gone {
             // The server would say no more, and for a route of SvelteKit it reads the whole project again to say it.
-            found.keys += 1;
             continue;
         }
         if hovers == MAX_HOVERS || !session.has_time() {

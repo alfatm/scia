@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::backend::{Session, SourceFile, enclosing_workspace};
-use crate::mentions::{is_word, mentions};
+use crate::mentions::{is_word, mentions, words};
 use crate::output::{Exit, Failure};
 use crate::paths;
 use crate::tsserver::{Loaded, understands};
@@ -555,13 +555,7 @@ impl Uses {
             );
             session.warn("other_languages", message);
         }
-        if !elsewhere.is_empty() {
-            let message = format!(
-                "{server} looks for uses only in the project of the file, and {name} stands too in {}: look there with `rg -w {name}`",
-                named(&elsewhere)
-            );
-            session.warn("other_projects", message);
-        }
+        warn_of_projects(session, server, name, &elsewhere);
         [unread, elsewhere].concat()
     }
 
@@ -612,6 +606,52 @@ impl Uses {
             .filter(|file| !known.contains(*file) && holds(file));
         files.cloned().collect()
     }
+}
+
+pub fn warn_of_projects(session: &mut Session, server: &str, name: &str, files: &[String]) {
+    if files.is_empty() {
+        return;
+    }
+    let message = format!(
+        "{server} looks for uses only in the project of the file, and {name} stands too in {}: look there with `rg -w {name}`",
+        named(files)
+    );
+    session.warn("other_projects", message);
+}
+
+/// The files of other projects than that of `file` that import the name, and are not in `known`.
+pub fn imported_elsewhere(
+    session: &Session,
+    file: &str,
+    name: &str,
+    known: &BTreeSet<String>,
+) -> Result<Vec<String>, Failure> {
+    let root = session.root();
+    let own = project_of(root, file);
+    let imports = |other: &String| {
+        let text = std::fs::read(root.join(other)).unwrap_or_default();
+        has_import(&String::from_utf8_lossy(&text), name)
+    };
+    let files = files_with_text(root, name, session.time_left())?.into_iter();
+    let files = files.filter(|other| {
+        let code = has_extension(other, &SCRIPTS) || has_extension(other, &COMPONENTS);
+        code && !known.contains(other) && project_of(root, other) != own && imports(other)
+    });
+    Ok(files.collect())
+}
+
+/// Whether the name is imported, or taken from all of a package: `<ui.Name />`. Any other may be a variable or a type.
+fn has_import(text: &str, name: &str) -> bool {
+    words(text, name).any(|at| {
+        let head = &text[..at];
+        let before = head.trim_end();
+        let before = before.strip_suffix("type").unwrap_or(before).trim_end();
+        let of_package = head.strip_suffix('.');
+        let of_package = of_package.map(|head| head.trim_end_matches(is_word));
+        before.ends_with("import")
+            || is_imported(head)
+            || of_package.is_some_and(|head| head.ends_with('<'))
+    })
 }
 
 /// What else a file that uses `name` may hold instead of it.
@@ -817,7 +857,9 @@ pub fn files_with_text(
 /// The Svelte components of the name that git does not ignore.
 pub fn components_named(session: &mut Session, name: &str) -> Result<BTreeSet<String>, Failure> {
     let served = session.routes()?.server_of("A.svelte").is_some();
-    if !served || name.is_empty() || !name.chars().all(is_word) {
+    // What git gives a meaning to in a pattern.
+    let is_pattern = name.contains(['*', '?', '[', ']', '\\', '/']);
+    if !served || name.is_empty() || is_pattern {
         return Ok(BTreeSet::new());
     }
     let files = BTreeSet::from([format!(":(glob)**/{name}.svelte")]);
