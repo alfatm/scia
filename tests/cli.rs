@@ -559,7 +559,7 @@ fn what_stands_in_a_function_is_the_last_candidate() {
     let paths: Vec<&str> = paths.collect();
     assert_eq!(paths, ["Shop/shelf", "fill/shelf", "empty/shelf"]);
     let message = error["message"].as_str().unwrap();
-    let only = "only Shop/shelf in src/crlf.rs stands in no function";
+    let only = "only Shop/shelf in src/crlf.rs is not inside of a function";
     assert!(message.contains(only), "{message}");
     fixture.scia(&["read", "Shop/shelf"]).ok();
 }
@@ -4806,7 +4806,7 @@ fn an_mcp_client_reads_renames_and_writes() {
     let told = started["instructions"].as_str().unwrap();
     let first = told.lines().next().unwrap();
     assert!(
-        first.starts_with("**scia serves /") && first.contains("`.rs`"),
+        first.starts_with("**scia works in /") && first.contains("`.rs`"),
         "{first}"
     );
     let tools = ask("tools/list", json!({}));

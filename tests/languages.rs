@@ -712,7 +712,29 @@ fn the_field_of_a_type_comes_before_what_functions_and_values_hold() {
         assert_eq!(first["path"], "Gadget/gear", "{refused}");
         let message = error["message"].as_str().unwrap();
         assert!(message.contains("only Gadget/gear in"), "{message}");
+
+        // The field of a class, although it stands in the constructor.
+        let text = "export class Engine {\n  constructor(private readonly gear: number) {}\n}\nexport interface Gadget {\n  gear: number;\n}\n";
+        fixture.write(file, text);
+        let refused = fixture.run(&["read", "gear"]);
+        let refused = String::from_utf8(refused.stdout).unwrap();
+        assert!(refused.contains("ambiguous_symbol"), "{refused}");
+        assert!(!refused.contains("only Gadget"), "{refused}");
     }
+}
+
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn what_a_component_defines_is_inside_of_no_value() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let file = "packages/ui/src/Spin.svelte";
+    let text = "<script lang=\"ts\">\n  function turn() {\n    const spin = 1;\n    return spin;\n  }\n  export function spin() {}\n</script>\n\n<button onclick={turn}>{spin}</button>\n";
+    fixture.write(file, text);
+    let refused = fixture.run(&["read", "spin", "--file", file]);
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    let candidates = refused["error"]["data"]["candidates"].as_array().unwrap();
+    let paths: Vec<&Value> = candidates.iter().map(|one| &one["path"]).collect();
+    assert_eq!(paths, ["script/spin", "script/turn/spin"], "{refused}");
 }
 
 #[test]

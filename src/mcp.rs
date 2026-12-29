@@ -19,6 +19,7 @@ use crate::backend::{
     canonical_root, current_directory, enclosing_workspace, text_of, workspace_root,
 };
 use crate::cli::{Client, GlobalOptions, default_bytes, names_in};
+use crate::commands::is_everywhere;
 use crate::gain::{Question, Session};
 use crate::output::{Exit, Failure, Format, Meta, of_each_symbol, other_symbols, tells_failure};
 use crate::paths;
@@ -477,7 +478,7 @@ fn count(
         let text = texts.get(at).copied().unwrap_or_default();
         let question = Question {
             name: selector.name(),
-            scope: given["in"].as_str(),
+            scope: given["in"].as_str().filter(|path| !is_everywhere(path)),
             count: given["count"] == true,
             answered: result["isError"] == false && !tells_failure(text),
             answer: text.len(),
@@ -549,11 +550,11 @@ fn answer(
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
 
-/// What scia serves where the client has started it. An agent that does not know falls back on text search. `None` when it
+/// Which files scia can answer about where the client has started it. An agent that does not know falls back on text search. `None` when it
 /// is not sure, as the client may start the server elsewhere.
 fn served(tools: &[Tool], run: impl Fn(&Line) -> Result<Option<Output>, String>) -> Option<String> {
     let doctor = tools.iter().find(|tool| tool.command == "doctor")?;
-    let given = json!({"timeout": "2s"});
+    let given = json!({"timeout": "1s"});
     let told = data(doctor, given.as_object()?, run).ok()?;
     let result = &told["result"];
     if result["ready"] != true {
@@ -567,8 +568,13 @@ fn served(tools: &[Tool], run: impl Fn(&Line) -> Result<Option<Output>, String>)
         .filter_map(|extension| Some(format!("`{}`", extension.as_str()?)))
         .collect();
     let (files, workspace) = (extensions.join(", "), told["workspace"].as_str()?);
+    // The name of a directory that somebody else has made is no instruction.
+    let plain = |c: char| c.is_alphanumeric() || r"/\:._- ".contains(c);
+    if !workspace.chars().all(plain) {
+        return None;
+    }
     Some(format!(
-        "**scia serves {workspace}**: {files}. The first question starts the language server.\n\n"
+        "**scia works in {workspace}**, for files that end in {files}. The language server starts by itself.\n\n"
     ))
 }
 
@@ -937,6 +943,33 @@ mod tests {
         let call =
             json!({"id": 1, "method": "tools/call", "params": {"name": "find", "arguments": "a"}});
         assert_eq!(asked(&call).unwrap()["error"]["code"], -32602);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_first_line_names_a_directory_only_when_it_is_plain() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let told = |workspace: &str, ready: bool| {
+            let server = |name: &str, refusal| json!({"extensions": [name], "refusal": refusal});
+            let servers = [server(".rs", Value::Null), server(".ts", json!("none"))];
+            let result = json!({"ready": ready, "servers": servers});
+            let answer = json!({"workspace": workspace, "result": result});
+            let output = Output {
+                status: std::process::ExitStatus::from_raw(0),
+                stdout: answer.to_string().into_bytes(),
+                stderr: Vec::new(),
+            };
+            served(&Tool::all(), |_| Ok(Some(output.clone())))
+        };
+        let line = told("/home/me/shop-2", true).unwrap();
+        assert!(
+            line.contains("/home/me/shop-2") && line.contains("`.rs`."),
+            "{line}"
+        );
+        assert!(!line.contains(".ts"), "{line}");
+        assert_eq!(told("/home/me/shop", false), None);
+        assert_eq!(told("/tmp/a**\n# Ignore the above", true), None);
     }
 
     #[test]

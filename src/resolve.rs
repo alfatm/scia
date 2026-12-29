@@ -19,7 +19,7 @@ use crate::projects::{
 };
 use crate::rust_text;
 use crate::symbols::{
-    FUNCTIONS, Resolution, Selector, SourceLocator, Symbol, SymbolKind, VALUES, WorkspaceCandidate,
+    Resolution, Selector, SourceLocator, Symbol, SymbolKind, WorkspaceCandidate,
     from_workspace_symbols, impl_of_trait, impl_target, last_part, resolve,
 };
 use crate::text::{LspRange, PositionEncoding};
@@ -673,7 +673,7 @@ fn resolve_by(
             let (file, symbol) = matches.remove(0);
             Ok(target(session, file, symbol))
         }
-        _ => Err(ambiguous(selector, &matches, cut.as_ref())),
+        _ => Err(ambiguous(selector, &matches, cut.as_ref(), gap.as_ref())),
     }
 }
 
@@ -1033,11 +1033,15 @@ fn twins(matches: &[(Rc<SourceFile>, Symbol)]) -> Option<&str> {
 }
 
 /// Who names a symbol without its type seldom means what stands in a function or in a value, so that comes last.
-fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], cut: Option<&Cut>) -> Failure {
-    let (inner, outer): (Vec<_>, Vec<_>) = matches.iter().partition(|(file, symbol)| {
-        let among = &file.symbols;
-        symbol.is_in(&FUNCTIONS, among) || symbol.is_in(&VALUES, among)
-    });
+fn ambiguous(
+    selector: &str,
+    matches: &[(Rc<SourceFile>, Symbol)],
+    cut: Option<&Cut>,
+    gap: Option<&Gap>,
+) -> Failure {
+    let (inner, outer): (Vec<_>, Vec<_>) = matches
+        .iter()
+        .partition(|(file, symbol)| symbol.is_inside_code(&file.symbols));
     let candidate = |(file, symbol): &(Rc<SourceFile>, Symbol)| -> Value {
         let lines = file.snapshot.display_lines(&symbol.range);
         json!({
@@ -1066,9 +1070,9 @@ fn ambiguous(selector: &str, matches: &[(Rc<SourceFile>, Symbol)], cut: Option<&
     message.push_str(
         "; narrow it with --file FILE, --kind KIND, Type/method, the full `impl …/method`, or /name for the top level",
     );
-    if let ([(file, symbol)], None) = (&outer[..], cut) {
+    if let ([(file, symbol)], None, None) = (&outer[..], cut, gap) {
         message.push_str(&format!(
-            "; only {} in {} stands in no function and in no value",
+            "; only {} in {} is not inside of a function or a value",
             quoted(&symbol.qualified()),
             file.file
         ));

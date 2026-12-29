@@ -131,11 +131,24 @@ impl Symbol {
         impl_header(self.name()).is_some_and(|header| split_at_word(header, "for").is_some())
     }
 
-    /// Whether it stands in a symbol of one of these kinds. `among` are the symbols of its file.
-    pub fn is_in(&self, kinds: &[SymbolKind], among: &[Symbol]) -> bool {
+    /// Whether it belongs to a function or a value of the file, whose symbols are `among`, and not only to types and modules.
+    ///
+    /// The path tells, not the place: a constructor's parameter may be a field of the class. An arrow function has the
+    /// kind of the constant that holds it, and the script of a Svelte component is a field to its server.
+    pub fn is_inside_code(&self, among: &[Symbol]) -> bool {
+        const CODE: [SymbolKind; 7] = [
+            SymbolKind::Function,
+            SymbolKind::Method,
+            SymbolKind::Constructor,
+            SymbolKind::Constant,
+            SymbolKind::Variable,
+            SymbolKind::Property,
+            SymbolKind::Field,
+        ];
         among.iter().any(|one| {
-            let (outer, inner) = (&one.range, &self.range);
-            kinds.contains(&one.kind) && outer.start < inner.start && inner.end <= outer.end
+            let above = one.path.len() < self.path.len() && self.path.starts_with(&one.path);
+            let around = one.range.start <= self.range.start && self.range.end <= one.range.end;
+            above && around && CODE.contains(&one.kind) && one.path != ["script"]
         })
     }
 
@@ -144,20 +157,6 @@ impl Symbol {
         self.path.join("/")
     }
 }
-
-pub const FUNCTIONS: [SymbolKind; 3] = [
-    SymbolKind::Function,
-    SymbolKind::Method,
-    SymbolKind::Constructor,
-];
-
-/// Values, which the server of TypeScript takes for the kind of an arrow function too.
-pub const VALUES: [SymbolKind; 4] = [
-    SymbolKind::Constant,
-    SymbolKind::Variable,
-    SymbolKind::Property,
-    SymbolKind::Field,
-];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SymbolError {

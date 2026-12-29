@@ -255,15 +255,19 @@ fn answer(session: &mut Session, command: &Command, format: Format) -> Answer {
     }
 }
 
-/// The file or directory to which the answer is limited. Agents write `workspace` for the scope that is all of it.
+/// Agents write `workspace` for the scope that is all of it.
+pub fn is_everywhere(scope: &str) -> bool {
+    ["all", "project", "repository", "workspace"].contains(&scope)
+}
+
+/// The file or directory to which the answer is limited.
 fn place(session: &mut Session, asked: Option<&str>) -> Result<Option<String>, Failure> {
     let Some(asked) = asked else {
         return Ok(None);
     };
     let found = session.argument(asked);
     let missing = |failure: &Failure| failure.code == "file_not_found";
-    let everywhere = ["all", "project", "repository", "workspace"].contains(&asked);
-    if everywhere && found.as_ref().is_err_and(missing) {
+    if is_everywhere(asked) && found.as_ref().is_err_and(missing) {
         let message = format!("{asked:?} is no path here, so this is about the whole workspace");
         session.warn("whole_workspace", message);
         return Ok(None);
