@@ -1952,8 +1952,8 @@ dependencies = [
 
 [[package]]
 name = "scia-lspctl"
-version = "0.2.1"
-source = "git+https://github.com/alfatm/lspctl?rev=c7075e16600e2c15aba4e604ea493e25e8c31943#c7075e16600e2c15aba4e604ea493e25e8c31943"
+version = "0.2.2"
+source = "git+https://github.com/alfatm/lspctl?rev=be17b69e33bd018aba47ef09ea496789ea059a38#be17b69e33bd018aba47ef09ea496789ea059a38"
 dependencies = [
  "async-lsp",
  "atomic-write-file",
