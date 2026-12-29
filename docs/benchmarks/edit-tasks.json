@@ -1,0 +1,250 @@
+{
+  "seconds": 600,
+  "tasks": {
+    "album-assets": {
+      "repository": {
+        "url": "https://github.com/immich-app/immich",
+        "commit": "bb024c862609c9e2baffc08fef795cfa3418df16",
+        "build": "pnpm install --frozen-lockfile --ignore-scripts --filter immich... && pnpm --filter @immich/sdk build && pnpm --filter @immich/plugin-sdk build"
+      },
+      "prompt": "`getById` and `create` of `AlbumRepository` (server/src/repositories/album.repository.ts) can load every asset of an album, of which `AlbumService` needs only the count and the dates. Let neither load assets any more: `getById(id, authUserId)` loses its option `withAssets`. Every answer of `AlbumService` that is one album takes the count and the dates from `getMetadataForIds`, all of them as `get` does now. Remove what has no use then. server/src/queries/album.repository.sql is generated from the repository and cannot be generated here: change it by hand. Change the tests of the service too. In server/ `npx tsc --noEmit` must stay without errors.",
+      "solved": "2a4e876ec990a4a8d5fdca00291cbeebd3d1bccf",
+      "tests": [
+        "server/src/services/album.service.spec.ts"
+      ],
+      "check": [
+        "cd server && npx tsc --noEmit",
+        "! git grep -nwE 'withAssets|AlbumInfoOptions' -- server/src/repositories/album.repository.ts server/src/services",
+        "! git grep -nwE 'AssetExifTable|NotNull' -- server/src/repositories/album.repository.ts",
+        "! git grep -n 'json_agg(.asset.)' -- server/src/queries/album.repository.sql",
+        "cd server && npx vitest run --config test/vitest.config.mjs src/services/album.service.spec.ts src/services/notification.service.spec.ts src/services/asset-media.service.spec.ts"
+      ]
+    },
+    "bound-element": {
+      "repository": {
+        "url": "https://github.com/excalidraw/excalidraw",
+        "commit": "3f5fdec04e2fdb7239432a436a6580c4d5e465b0",
+        "build": "npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts"
+      },
+      "prompt": "Nothing reads `startBoundElement` of the `AppState` (packages/excalidraw/types.ts) any more. Remove it from the state, with every place that sets, stores or leaves it out, and with what is computed only for it. The program behaves as before otherwise. Leave the snapshots of the tests alone, I update them myself. `node node_modules/.bin/tsc` must stay without errors.",
+      "patch": "agents/bound-element.patch",
+      "solved": "2dfcc6f0ce4ce007e0360324e63f02ffc7b7fc1a",
+      "check": [
+        "node node_modules/.bin/tsc",
+        "! git grep -nw startBoundElement -- packages/excalidraw excalidraw-app ':!*.snap'",
+        "mise x node@24.21.0 -- node node_modules/vitest/vitest.mjs run --update",
+        "! git diff HEAD -U0 -- '*.snap' | grep -E '^[-+] ' | grep -v '\"startBoundElement\": null,'"
+      ]
+    },
+    "callable-params": {
+      "repository": {
+        "url": "https://github.com/rust-lang/rust-analyzer",
+        "commit": "470328567d3f442e59200a6da3c47a761aeaa9be"
+      },
+      "prompt": "`Callable::params` in crates/hir/src/lib.rs is going to need the database. Give it the parameter now, `params(&self, _db: &'db dyn HirDatabase)`, and change every caller in the workspace. The behaviour stays the same. `cargo check --workspace --tests` must pass without new warnings.",
+      "solved": "18914cd9f14efba9b6a4a9f2e2e72d712ed9b71e",
+      "check": [
+        "git grep -qE 'pub fn params\\(&self, _?db: &.db dyn HirDatabase\\) -> Vec<Param<' -- crates/hir/src/lib.rs",
+        "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 0",
+        "cargo test --quiet -p ide --lib -- signature_help param_name"
+      ]
+    },
+    "class-literal": {
+      "repository": {
+        "url": "https://github.com/astral-sh/ruff",
+        "commit": "ff0fa0de997ad450fb46dc2211d155bb4203f3c3"
+      },
+      "prompt": "In crates/ty_python_semantic many callers of `ClassType::static_class_literal` (src/types/class.rs) take the pair it returns apart and use only one half. Give each its own method on `ClassType`:\n- `static_class_literal(self, db)` returns only the class, `Option<StaticClassLiteral<'db>>`;\n- `specialization(self, db)`, new, returns `Option<Specialization<'db>>`: that of a generic alias, none for another class;\n- `static_class_literal_and_specialization(self, db)`, new, returns the pair that `static_class_literal` returns now, for the callers that need both halves.\nRemove `static_class_literal_specialized`: its callers can do with these. Change every caller, so that none takes a pair of which it ignores a half, `class_literal_and_specialization` included. The behaviour stays the same. `cargo check -p ty_python_semantic --tests` must pass without new warnings.",
+      "solved": "e2a683106285c711b60b44be44e7c435042c9c9c",
+      "check": [
+        "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 2",
+        "git grep -qE 'fn specialization\\(self, db: &.db dyn Db\\) -> Option<Specialization' -- crates/ty_python_semantic/src/types/class.rs",
+        "git grep -q 'fn static_class_literal_and_specialization(' -- crates/ty_python_semantic/src/types/class.rs",
+        "! git grep -n 'static_class_literal_specialized' -- crates",
+        "cargo test --quiet -p ty_python_semantic"
+      ]
+    },
+    "column-span": {
+      "repository": {
+        "url": "https://github.com/nushell/nushell",
+        "commit": "17a0c6df58410736e22eae663cae3b6031b6b15d"
+      },
+      "prompt": "Make the field `span` of `ShellError::CantFindColumn` (crates/nu-protocol/src/errors/shell_error/mod.rs) a `Span` instead of an `Option<Span>`, and change the whole workspace to it. Where there is no span now, give the one of the value in which the column is looked for, as in `FromValue` for derived types and tuples. Only `url build-query` (crates/nu-command/src/network/url/query.rs) gives the span of the command, so that its two labels stand at two places. `cargo check --workspace --tests` must pass without new warnings.",
+      "solved": "b686cf16c452ebf50fbc11c1d98342a1835bd74a",
+      "tests": [
+        "crates/nu-protocol/src/value/test_derive.rs"
+      ],
+      "check": [
+        "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 28",
+        "cargo test --quiet -p nu-protocol --lib",
+        "cargo test --quiet -p nu-command --test tests -- commands::url"
+      ]
+    },
+    "document-snapshot": {
+      "repository": {
+        "url": "https://github.com/astral-sh/ruff",
+        "commit": "9327d5d3622a35b41cbdf5b500faaa2fa3bae39d"
+      },
+      "prompt": "`DocumentSnapshot` in crates/ty_server/src/session.rs has three methods that only hand on what its document answers: `uri`, `to_notebook_or_file` and `notebook_or_file_path`. Remove them; their callers ask `snapshot.document()`. The behaviour stays the same. `cargo check -p ty_server --tests` must pass without new warnings.",
+      "solved": "3807f5ffb27872e3549b6f6e1887eb554dac52f4",
+      "check": [
+        "test \"$(git grep -hE 'fn (uri|to_notebook_or_file|notebook_or_file_path)\\(' -- crates/ty_server/src/session.rs | wc -l)\" = 6",
+        "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 110",
+        "cargo test --quiet -p ty_server --lib"
+      ]
+    },
+    "duplicate": {
+      "repository": {
+        "url": "https://github.com/excalidraw/excalidraw",
+        "commit": "14e1c614d477f8e53f71e2f31b2c74b9e597e59b",
+        "build": "npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts"
+      },
+      "prompt": "Move the duplication of elements out of packages/excalidraw/components/App.tsx into a class `AppDuplicate` in a new file App.duplicate.ts beside it, made and used like `AppFlowchart` in App.flowchart.ts, as the public field `duplicate` of `App`. It has three methods:\n- `runOnDuplicate(duplication, nextElements, prevElements)` hands a result of `duplicateElements` to the `onDuplicate` of the props, if there is one, and returns what `reconcileDuplicatedElements` makes of it;\n- `duplicateAtSceneCoords(elements, { x, y }, opts)` is the part of `addElementsFromPasteOrLibrary` that duplicates the elements around a point and puts them into the frame there; it does not change the scene, and returns `{ nextElements, duplicatedElements }`, or `null` when the host has refused all duplicates;\n- `duplicateDraggedSelection(pointerDownState, event)` is what happens when a selection is dragged with Alt.\n`App.tsx` and actions/actionDuplicateSelection.tsx use these, so that `reconcileDuplicatedElements` is called in one place only. The behaviour stays the same. `node node_modules/.bin/tsc` must stay without errors.",
+      "solved": "97c68dd371e13c017a8dcca49f8b3995ba7890a8",
+      "check": [
+        "node node_modules/.bin/tsc",
+        "for name in runOnDuplicate duplicateAtSceneCoords duplicateDraggedSelection; do git grep -qw $name -- packages/excalidraw/components/App.duplicate.ts || exit 1; done",
+        "! git grep -nw reconcileDuplicatedElements -- packages/excalidraw/components/App.tsx packages/excalidraw/actions",
+        "mise x node@24.21.0 -- node node_modules/vitest/vitest.mjs run"
+      ],
+      "tests": [
+        "agents/duplicate-test.patch"
+      ]
+    },
+    "escape": {
+      "repository": {
+        "url": "https://github.com/immich-app/immich",
+        "commit": "3625d975ba2ef2ccc058f3f35188f27c0ac509e8",
+        "build": "pnpm install --frozen-lockfile --ignore-scripts --filter 'immich-web...' && pnpm --filter @immich/sdk build && cd web && npx svelte-kit sync"
+      },
+      "prompt": "In web/ the Escape key clears the selection in web/src/lib/components/timeline/Timeline.svelte only where the page passes an `onEscape` that does so. Make that the default of `onEscape` in `Timeline.svelte`, for the selection it is given as `assetInteraction`, and remove each handler that does nothing else, with what only it needed, also where it does not come through `onEscape`. Pages where Escape does more keep their handler. In web/ `npx tsc --noEmit` and `npx svelte-check --no-tsconfig --fail-on-warnings --compiler-warnings 'state_referenced_locally:ignore'` must stay without errors.",
+      "solved": "fbb407baefac4288599d42283ebd211395bcaf3b",
+      "check": [
+        "cd web && npx tsc --noEmit",
+        "cd web && npx svelte-check --no-tsconfig --fail-on-warnings --compiler-warnings 'state_referenced_locally:ignore'",
+        "test \"$(git grep -l onEscape= -- web/src | wc -l)\" = 2",
+        "test \"$(git grep -lE 'onEscape=\\{' -- 'web/src/routes/(user)/albums' 'web/src/routes/(user)/people' | wc -l)\" = 2",
+        "! git grep -n Escape -- web/src/lib/components/album-page/AlbumViewer.svelte",
+        "! git grep -nE 'onEscape = \\(\\) => \\{\\}' -- web/src/lib/components/timeline/Timeline.svelte"
+      ]
+    },
+    "find-or-fail": {
+      "repository": {
+        "url": "https://github.com/immich-app/immich",
+        "commit": "7c9a0732ef3c1fd0b32b84aa7280de4de5dea2cc",
+        "build": "pnpm install --frozen-lockfile --ignore-scripts --filter 'immich-web...' && pnpm --filter @immich/sdk build && cd web && npx svelte-kit sync"
+      },
+      "prompt": "In web/ several files have a function `findOrFail` of their own that finds an item by its `id`. Replace these by one in web/src/lib/utils/array-utils.ts. It is called like `removeById` there, `findOrFail(id)(items)`, takes a list that is not `undefined`, and throws `Item ${id} not found`. In web/ `npx tsc --noEmit` and `npx svelte-check --no-tsconfig --fail-on-warnings --compiler-warnings 'state_referenced_locally:ignore'` must stay without errors, and no import may be left without a use.",
+      "solved": "c25610f51c66e28fbfcbf2f517a3b4c6fc1e34d0",
+      "tests": [
+        "web/src/lib/utils/array-utils.spec.ts"
+      ],
+      "check": [
+        "cd web && npx tsc --noEmit",
+        "cd web && npx svelte-check --no-tsconfig --fail-on-warnings --compiler-warnings 'state_referenced_locally:ignore'",
+        "test \"$(git grep -lE '(const|function) findOrFail' -- web/src | tr '\\n' ' ')\" = 'web/src/lib/queries/queue.query.ts web/src/lib/utils/array-utils.ts '",
+        "! git grep -nwE 'LibraryResponseDto|SharedLinkResponseDto|TagResponseDto|WorkflowResponseDto' -- web/src/lib/queries/library.query.ts web/src/lib/queries/shared-link.query.ts web/src/lib/queries/tag.query.ts web/src/lib/queries/workflow.query.ts",
+        "cd web && npx vitest run --browser.enabled=false src/lib/utils/array-utils.spec.ts"
+      ]
+    },
+    "job-name": {
+      "repository": {
+        "url": "https://github.com/immich-app/immich",
+        "commit": "401fb21a93fb655f74af43960cb2bfbecd6f4632",
+        "build": "pnpm install --frozen-lockfile --ignore-scripts --filter 'immich...' && pnpm --filter @immich/sdk build && pnpm --filter @immich/plugin-sdk build && cd native/crates/native_core_node && mkdir -p dist && echo 'export const decodeImage = 0, imageDimensions = 0, version = 0, vipsVersion = 0;' > dist/index.js && echo 'export const decodeImage: any, imageDimensions: any, version: any, vipsVersion: any; type A = any; export type { A as Encode, A as Fit, A as Bitmap, A as Pixels, A as Decode, A as Step, A as Transform };' > dist/index.d.ts"
+      },
+      "prompt": "The job `JobName.LibraryRemoveAsset` of the server does not remove assets, it marks them as offline. Rename it to `LibraryOfflineAssets`, its value too, and its handler `handleAssetRemoval` in server/src/services/library.service.ts to `handleOfflineAssets`. Change all of the repository that names them, also the generated files that are checked in, which cannot be generated here, and the tests. In server/ `npx tsc --noEmit` must stay without errors.",
+      "solved": "b32fb811cb472f20a8f392138b36bd5f860b1acf",
+      "tests": [
+        "server/src/services/library.service.spec.ts",
+        "server/test/medium/specs/services/library.service.spec.ts"
+      ],
+      "check": [
+        "! git grep -nE 'LibraryRemoveAsset|handleAssetRemoval'",
+        "git grep -q LibraryOfflineAssets -- open-api && git grep -q LibraryOfflineAssets -- packages/sdk/src",
+        "cd server && npx tsc --noEmit",
+        "cd server && npx vitest run --config test/vitest.config.mjs src/services/library.service.spec.ts"
+      ]
+    },
+    "locale": {
+      "repository": {
+        "url": "https://github.com/nushell/nushell",
+        "commit": "784714e9d6a1460288bbf946d8be53ff52496708",
+        "build": "cargo check --quiet -p nu-utils -p nu-protocol -p nu-command --tests"
+      },
+      "prompt": "Two places choose the locale of a date, each in its own way: `get_locale` in crates/nu-command/src/strings/format/date.rs and the formatting of dates in crates/nu-protocol/src/value/mod.rs. Give both one function in crates/nu-utils/src/locale.rs, exported from the root of `nu_utils`:\n```rust\npub fn get_locale_from_env_vars<'a, F, O>(locale_category: Option<&str>, env_getter: F) -> Option<Cow<'a, str>>\nwhere\n    F: Fn(&str) -> Option<O> + 'a,\n    O: Into<Cow<'a, str>>,\n```\nIt takes the first of these variables that `env_getter` has: `NU_TEST_LOCALE_OVERRIDE`, `LC_ALL`, the one named by `locale_category`, `LANG`; without what follows a dot, so `de_DE.UTF-8` gives `de_DE`. Without any it takes the locale of the system, with `_` instead of `-`. Both places ask it for `LC_TIME` and take `en_US` when there is no such locale; a variable that is no string counts as not set. `cargo check -p nu-utils -p nu-protocol -p nu-command --tests` must pass without new warnings.",
+      "solved": "a377bc780353e309352315f8d277acdc0ddc73b6",
+      "check": [
+        "cargo check -p nu-utils -p nu-protocol -p nu-command --tests",
+        "test \"$(cargo check -p nu-utils -p nu-protocol -p nu-command --tests 2>&1 | grep -c '^warning')\" -le 33",
+        "git grep -qw get_locale_from_env_vars -- crates/nu-utils/src/lib.rs",
+        "git grep -qw get_locale_from_env_vars -- crates/nu-command/src/strings/format/date.rs",
+        "git grep -qw get_locale_from_env_vars -- crates/nu-protocol/src/value/mod.rs",
+        "! git grep -nwE 'LOCALE_OVERRIDE_ENV_VAR|get_system_locale_string' -- crates/nu-command/src crates/nu-protocol/src",
+        "cargo test --quiet -p nu-utils -p nu-protocol --lib",
+        "cargo test --quiet -p nu-command --test tests -- date::format into_string"
+      ]
+    },
+    "props-id": {
+      "repository": {
+        "url": "https://github.com/immich-app/immich",
+        "commit": "8c3fdda7ead1a70158780e45a67a11413b208dba",
+        "build": "pnpm install --frozen-lockfile --ignore-scripts --filter 'immich-web...' && pnpm --filter @immich/sdk build && cd web && npx svelte-kit sync"
+      },
+      "prompt": "Svelte gives each instance of a component an id with `$props.id()`. In web/ use it instead of `generateId` of web/src/lib/utils/generate-id.ts wherever that makes one id for a component, and remove that file. Where ids are made for something else than a component, they must stay different from each other. No attribute may point to an id that no element has. The pages are also opened over plain http. In web/ `npx tsc --noEmit` and `npx svelte-check --no-tsconfig --fail-on-warnings --compiler-warnings 'state_referenced_locally:ignore'` must stay without errors.",
+      "solved": "285552785f1bd7cb5ad431c8b3423d1d5e858188",
+      "check": [
+        "! test -e web/src/lib/utils/generate-id.ts",
+        "! git grep -n 'utils/generate-id' -- web",
+        "test \"$(git grep -l 'props\\.id()' -- web/src/lib | wc -l)\" -ge 8",
+        "! git grep -n randomUUID -- web/src",
+        "cd web && npx tsc --noEmit",
+        "cd web && npx svelte-check --no-tsconfig --fail-on-warnings --compiler-warnings 'state_referenced_locally:ignore'",
+        "cd web && npx vitest run"
+      ]
+    },
+    "rule-status": {
+      "repository": {
+        "url": "https://github.com/astral-sh/ruff",
+        "commit": "7e31571759ef25434c00a8d329e231b325e9eacc"
+      },
+      "prompt": "What crates/ruff_linter/src/codes.rs calls `RuleGroup` is the status of a rule. Rename it to `RuleStatus`, and the method `group` that returns it, of `Rule` and of the trait `ViolationMetadata`, to `status`. Variables, messages of errors and comments that call it a group call it a status too, also in the code that the macros in crates/ruff_macros make. What ruff prints stays the same. `cargo check --workspace --tests` must pass without new warnings.",
+      "solved": "0dca233a0d474dc159ee4bac3baca9e77632d784",
+      "check": [
+        "git grep -q 'pub enum RuleStatus' -- crates/ruff_linter/src/codes.rs",
+        "! git grep -nE 'RuleGroup|rule_group|rule groups? |rule\\.group\\(\\)|self\\.group\\(\\)|#group' -- crates",
+        "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 108",
+        "cargo test --quiet -p ruff_macros -p ruff_linter --lib -- codes rule"
+      ]
+    },
+    "specialization": {
+      "repository": {
+        "url": "https://github.com/astral-sh/ruff",
+        "commit": "24c6965ea6a19a388b1af808f9b9e723295ee08b"
+      },
+      "prompt": "In crates/ty_python_semantic/src/types three methods take a `specialization` that they do not need: `ClassLiteral::instance_member` in class.rs, and `StaticClassLiteral::has_ordering_method_in_mro` and `StaticClassLiteral::is_subclass_of` in class/static_literal.rs. Remove the parameter from these three and change their callers. A caller of `ClassLiteral::instance_member` that has a specialization to give asks the method of `ClassType` or of `StaticClassLiteral` instead, which keep it. The behaviour stays the same. `cargo check -p ty_python_semantic --tests` must pass without new warnings.",
+      "solved": "e485ef5572ea86f14f4a0bb3367bb582b01924e3",
+      "check": [
+        "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 2",
+        "! git grep -nE 'instance_member\\([^)]*None, attr\\)|is_subclass_of\\(db, None' -- crates/ty_python_semantic/src",
+        "! grep -A6 -E 'fn (has_ordering_method_in_mro|is_subclass_of)\\(' crates/ty_python_semantic/src/types/class/static_literal.rs | grep specialization:",
+        "cargo test --quiet -p ty_python_semantic"
+      ]
+    },
+    "unexport": {
+      "repository": {
+        "url": "https://github.com/immich-app/immich",
+        "commit": "fbb407baefac4288599d42283ebd211395bcaf3b",
+        "build": "pnpm install --frozen-lockfile --ignore-scripts --filter 'immich-web...' && pnpm --filter @immich/sdk build && cd web && npx svelte-kit sync"
+      },
+      "prompt": "Each of these files exports declarations that no other file uses, neither the code nor a test:\n- web/src/lib/components/shared-components/search-bar/search-bar-utils.ts\n- web/src/lib/managers/asset-multi-select-manager.svelte.ts\n- web/src/lib/managers/edit/edit-manager.svelte.ts\n- web/src/lib/managers/media-capabilities-manager.svelte.ts\n- web/src/lib/managers/memory-manager.svelte.ts\n- web/src/lib/managers/timeline-manager/internal/layout-support.svelte.ts\n- web/src/lib/managers/timeline-manager/types.ts\n- web/src/lib/modals/timezone-utils.ts\n- web/src/lib/services/album.service.ts\n- web/src/lib/services/database-backups.service.ts\n- web/src/lib/services/stack.service.ts\n- web/src/lib/types.ts\n- web/src/lib/utils.ts\n- web/src/lib/utils/adaptive-image-loader.svelte.ts\n- web/src/lib/utils/auth.ts\n- web/src/lib/utils/base-event-manager.svelte.ts\n- web/src/lib/utils/container-utils.ts\n- web/src/lib/utils/duplicate-utils.ts\n- web/src/lib/utils/handle-error.ts\n- web/src/lib/utils/layout-utils.ts\n- web/src/lib/utils/navigation.ts\n- web/src/lib/utils/ocr-utils.ts\n- web/src/lib/utils/string-utils.ts\n- web/src/lib/utils/tree-utils.ts\nRemove the `export` from every such declaration in them. Leave those that another file uses, and lines that only pass on what another file exports. Change nothing else. In web/ `npx tsc --noEmit` and `npx svelte-check --no-tsconfig --fail-on-warnings --compiler-warnings 'state_referenced_locally:ignore'` must stay without errors.",
+      "solved": "75d32521ee4d0017c85404675c253b10e78b32cc"
+    }
+  }
+}

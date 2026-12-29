@@ -589,6 +589,41 @@ tests use, and `r1`, a rename. Sums of the medians of the tasks.
 of 7 runs, and in 6 of 7 with the old one, for 4% more input tokens and in 106 seconds instead of 152. In two of its runs the old
 one was not called at all, so the time says little.
 
+### Fifteen changes that real projects have made
+
+Each task is a commit of nushell, ruff, immich, excalidraw or rust-analyzer: the agent gets the version before it and a
+description of the change, and is judged by the compiler, the tests of the project, those of the authors included, and a search for
+what must be gone. [edit-tasks.json](benchmarks/edit-tasks.json) has all of them; `--prove` has shown of each that the solution
+passes and no change does not. Three were chosen because the changed name is one that many types share, such as `params` or
+`getById`. Qwen 4, one run of each variant in each task. The new scia is the one whose first call is refused less often, and which
+says at the start what it serves.
+
+| Sums of the fifteen | Without scia | Tools, old | REPL, old | Tools, new | REPL, new |
+|---|---|---|---|---|---|
+| right, says the judge | 14 | 15 | 15 | 15 | 15 |
+| right, by reading each diff without knowing the variant | 14 | 15 | 15 | 15 | 14 |
+| seconds | 1,628 | 1,595 | 1,144 | 1,303 | 1,219 |
+| tokens, without `column-span` | 30,848,000 | 32,428,000 | 26,363,000 | 33,192,000 | 45,704,000 |
+| runs in which scia was called | – | 4 | 4 | 7 | 7 |
+
+- **scia has made no edit better here that can be shown.** The one miss without scia is `column-span`, where the agent waited for a check
+  that hung until its ten minutes were over; the one of the new REPL is a span in the same task that no test sees. Neither has to do
+  with a question to scia, and one run of each cannot tell a rate.
+- **The agent calls the new scia more often**, in 14 runs of 30 against 8. That is what the change was for, but with these numbers it
+  may still be chance.
+- **More calls are not less work.** In the three tasks with shared names all variants need the same time, 142 to 160 seconds, for the
+  compiler lists every use that was forgotten. A search for the name and `cargo check` do what `refs` does. scia saves where nothing
+  names the places: in the questions above, and in a language without such a check.
+- **The tokens of the new REPL are one run**: `class-literal` took 20,052,000, with 125 reads where the others needed about 20.
+  Without this task the new REPL has 25,652,000, the others 20,377,000 to 28,809,000.
+- **In `bound-element` the agents did better than the authors**, who left one use of the removed field in `App.tsx`, where the compiler
+  does not object, and with it the field in the state. The solution of this task is therefore a corrected one.
+- What still went wrong in the calls is in the [list of errors](scia-agent-errors-todo.md#в-правках-настоящих-проектов).
+
+The runs of Qwen through `just bench-agents` of 2026-12-28 and of the REPL in Monty had a flaw that these do not: they worked below
+the directory of scia, and OpenCode gave the agent scia's own AGENTS.md, in every variant alike. The variants can still be compared
+with each other; how readily the agent turns to scia may be too high there.
+
 ### What `scia gain` counts, against what the runs saved
 
 `scia gain` takes the size of a text search for the name as what an agent would have read. The runs with and without scia of
@@ -624,6 +659,7 @@ such as the 44% of the README, would be wrong in both.
 
 | Date | scia | What | Runs | Load average | Samples |
 |---|---|---|---|---|---|
+| 2026-12-29 | `92b74d6` and `1c68ca8`: changes of real projects | fifteen commits of five projects, without scia, through MCP and in the REPL, before and after the changes to the first call, Qwen 4 35B in OpenCode, free | 75 | not taken | [edits](benchmarks/2026-12-29-edits.json) |
 | 2026-12-29 | `11872ba` and the REPL in Monty | four tasks in helix in the REPL, Qwen 4 35B in OpenCode, free | 14 | 5 to 14 | [monty](benchmarks/2026-12-29-monty.json) |
 | 2026-12-28 | 1.4.0, `0f42c61`, `8ed700f` and `36b6ce5`: before the next release | four tasks in helix, without scia, through MCP and in the REPL, Qwen 4 35B in OpenCode, free, and Haiku 5.5, $0.29 | 66 and 40 | not taken | [agents](benchmarks/2026-12-28-agents.json) |
 | 2026-12-28 | `dfeb2f0` and `b7ffe1b`: the REPL against the tools | four questions in helix through MCP, Qwen 4 35B in OpenCode, free | 40 | 2 to 202 | [repl](benchmarks/2026-12-28-repl.json) |
@@ -667,4 +703,8 @@ cargo run --release --locked --example measure -- --lspctl PATH --clone REPOSITO
 just bench-agents claude-haiku-5-5
 # or variants of scia against each other
 just bench-agents MODEL "tools=target/release/scia mcp" "repl=target/release/scia mcp --repl"
+# the changes of real projects, a run of up to ten minutes; needs about 180 GB of disk, most of it shared, and pnpm and node 24 through mise
+just bench-agents MODEL --tasks edit-tasks.json --rounds 1
+# whether the judge tells right from wrong, without a model
+just bench-agents --prove --tasks edit-tasks.json
 ```
