@@ -1,0 +1,103 @@
+{
+  "date": "2026-12-29",
+  "agent": "OpenCode",
+  "model": "swift-qwen4-35b-a3b, on a server of the owner's",
+  "arms": {
+    "tools": "scia mcp at 0c1c473",
+    "repl": "scia mcp --repl at 0c1c473"
+  },
+  "note": "just bench-agents --tasks silent-tasks.json, dead-members alone, after the Svelte server is asked about ten files at once, one run at a time. The time of the portion ended before the sixth run.",
+  "runs": [
+    {
+      "build": "08e60f0a",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 3446834,
+      "outputTokens": 44776,
+      "right": true,
+      "seconds": 173,
+      "task": "dead-members",
+      "tools": {
+        "glob": 3,
+        "grep": 16,
+        "read": 7,
+        "scia_doctor": 1,
+        "scia_find": 1,
+        "scia_refs": 20
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "311e9585",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 2076761,
+      "outputTokens": 17866,
+      "right": true,
+      "seconds": 131,
+      "task": "dead-members",
+      "tools": {
+        "glob": 5,
+        "grep": 13,
+        "read": 9,
+        "scia_repl": 23
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "311e9585",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 3445732,
+      "outputTokens": 25965,
+      "right": true,
+      "seconds": 422,
+      "task": "dead-members",
+      "tools": {
+        "glob": 5,
+        "grep": 24,
+        "read": 8,
+        "scia_repl": 31
+      },
+      "variant": "repl",
+      "why": ""
+    },
+    {
+      "build": "08e60f0a",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 1698739,
+      "outputTokens": 30812,
+      "right": true,
+      "seconds": 63,
+      "task": "dead-members",
+      "tools": {
+        "read": 13,
+        "shell": 17
+      },
+      "variant": "tools",
+      "why": ""
+    },
+    {
+      "build": "08e60f0a",
+      "digest": "ae2c9562",
+      "end": "stop",
+      "inputTokens": 1925935,
+      "outputTokens": 31261,
+      "right": true,
+      "seconds": 139,
+      "task": "dead-members",
+      "tools": {
+        "glob": 1,
+        "grep": 6,
+        "read": 6,
+        "scia_doctor": 1,
+        "scia_refs": 24
+      },
+      "variant": "tools",
+      "why": ""
+    }
+  ]
+}
