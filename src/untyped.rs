@@ -55,6 +55,8 @@ struct Place {
     assigned: bool,
     /// It stands for itself and its value, `{ name }`, and the server gives only the value.
     short: bool,
+    /// It is a member where an object is written, `{ name: value }`, if it is defined there.
+    key: bool,
 }
 
 /// Without the places in `listed`.
@@ -128,6 +130,10 @@ pub fn of(
             continue;
         }
         let itself = !defined.is_empty();
+        if itself && place.key && !files.gone {
+            // The server would say no more, and for a route of SvelteKit it reads the whole project again to say it.
+            continue;
+        }
         if hovers == MAX_HOVERS || !session.has_time() {
             found.unasked += 1;
             continue;
@@ -228,6 +234,8 @@ fn places(text: &str, name: &str, any: bool) -> Vec<Place> {
             let before = last_part(&text[..start + at]);
             let whole = !before.ends_with(part) && !after.is_some_and(part);
             if whole && (any || may_be_member(before)) {
+                let behind = &text[start + at + name.len()..];
+                let assigned = is_assigned(behind);
                 places.push(Place {
                     at: SourcePosition {
                         line: number,
@@ -235,8 +243,11 @@ fn places(text: &str, name: &str, any: bool) -> Vec<Place> {
                     },
                     character: u32::try_from(character).unwrap_or(u32::MAX),
                     text: line.trim().chars().take(MAX_LINE_CHARACTERS).collect(),
-                    assigned: is_assigned(&text[start + at + name.len()..]),
-                    short: is_short(before, &text[start + at + name.len()..]),
+                    assigned,
+                    short: is_short(before, behind),
+                    key: !assigned
+                        && !before.trim_end().ends_with('.')
+                        && behind.trim_start().starts_with(':'),
                 });
             }
         }
@@ -371,6 +382,21 @@ mod tests {
         ] {
             let places = places(text, "view", true);
             assert_eq!(places[0].short, short, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_a_name_before_a_colon() {
+        for (text, key) in [
+            ("f({ view: 1 })", true),
+            ("f({ a, view : 1 })", true),
+            ("f({ view })", false),
+            ("a ? b.view : c", false),
+            ("({ view: other } = value)", false),
+            ("import { view as other } from 'b'", false),
+        ] {
+            let places = places(text, "view", true);
+            assert_eq!(places[0].key, key, "{text}");
         }
     }
 

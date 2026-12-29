@@ -240,8 +240,26 @@ fn may_load(text: &str, call: &str, user: &str, module: &str) -> bool {
             return false;
         }
         let is_path = plain.starts_with(['.', '/']) || pattern.contains('/');
-        is_path && !pattern.starts_with('!') && may_be_below(plain, user, module)
+        is_path
+            && !is_for_other_files(pattern, module)
+            && !pattern.starts_with('!')
+            && may_be_below(plain, user, module)
     })
+}
+
+/// Whether the pattern ends in an extension that the module does not have: `./*.json`. In `./${name}.handler` it is a part
+/// of the name.
+fn is_for_other_files(pattern: &str, module: &str) -> bool {
+    let Some((_, end)) = pattern.rsplit_once('.') else {
+        return false;
+    };
+    let is_extension = !end.is_empty() && end.chars().all(is_word);
+    // A script is imported as what it is compiled to, or without its extension.
+    let path = without_extension(module);
+    let scripts = SCRIPTS.contains(&end) && has_extension(module, &SCRIPTS);
+    let names = [module, path, path.strip_suffix("/index").unwrap_or(path)];
+    let is_end = |name: &str| name.rsplit_once('.').is_some_and(|(_, own)| own == end);
+    is_extension && !scripts && !names.into_iter().any(is_end)
 }
 
 /// By the part of a pattern that is no pattern yet.
@@ -287,7 +305,7 @@ fn taken(
     let mut named = named(module, user, text);
     let snapshot = Snapshot::from_text(text.to_owned());
     let asked = named.iter().enumerate().filter_map(|(index, one)| {
-        let unknown = matches!(one.means, Means::Perhaps(_)) && has_extension(user, &SCRIPTS);
+        let unknown = matches!(one.means, Means::Perhaps(_)) && is_code(user);
         let (line, column) = snapshot.scalar_position(one.at).filter(|_| unknown)?;
         Some((index, SourcePosition { line, column }))
     });
@@ -662,6 +680,8 @@ mod tests {
             "import.meta.glob('./lib/*.ts')",
             "import.meta.glob<T>([\"./other/*\", \"./**/*.ts\"], { eager: true })",
             "import.meta.glob('/src/lib/*.ts')",
+            "import.meta.glob('./lib/*.js')",
+            "import.meta.glob('./lib/*.{ts,svelte}')",
             "require.context(\"./lib\", true)",
             "import(`./lib/${name}.ts`)",
             "import(\n  /* @vite-ignore */ `./${name}`\n)",
@@ -672,11 +692,29 @@ mod tests {
         for text in [
             "import.meta.glob('./li/*.ts', { import: 'default' })",
             "import.meta.glob(['../pages/*.ts', '!./lib/*.ts'])",
+            "import.meta.glob('./lib/*.json')",
+            "import(`./lib/${name}.svelte`)",
             "import(`./other/${name}`)",
             "import('./lib/a')",
             "require(name, './lib/' + name)",
         ] {
             assert!(!fits(text), "{text}");
+        }
+        for (pattern, module, fits) in [
+            (
+                "./handlers/${name}.handler",
+                "src/handlers/user.handler.ts",
+                true,
+            ),
+            ("./*.svelte", "src/state.svelte.ts", true),
+            ("./${name}.page", "src/home.page/index.ts", true),
+            ("./*.js", "src/user.handler.ts", true),
+            ("./${name}.handler", "src/handler.ts", false),
+            ("./${name}.handler", "src/user.service.ts", false),
+        ] {
+            let text = format!("import(`{pattern}`)");
+            let loads = may_load(&text, "import(", "src/user.ts", module);
+            assert_eq!(loads, fits, "{pattern}");
         }
     }
 

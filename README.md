@@ -214,7 +214,7 @@ $ scia refs UserService/create --format compact
 | Command | Answer |
 |---|---|
 | `find PATTERN`, `outline FILE [--tests]`, `read SYMBOL` | symbols by name, the symbols of a file, one full definition |
-| `refs SYMBOL [--in PATH] [--limit N] [--group-by symbol] [--include-source] [--include-declaration]`, `refs SYMBOL --count` | the uses the server knows of, each with its line in the compact form; or how many each file has. `'a\|Type/b'` as SYMBOL asks about up to 20 at once |
+| `refs SYMBOL [--in PATH] [--limit N] [--group-by symbol] [--include-source] [--include-declaration]`, `refs SYMBOL --count` | the uses the server knows of, each with its line in the compact form; or how many each file has. A Svelte component goes by the name of its file. `'a\|Type/b'` as SYMBOL asks about up to 20 at once |
 | `definition`, `declaration`, `type-definition`, `implementations SYMBOL` | places in the code; an implementation also names the file of its type when that is another one |
 | `hover SYMBOL` | type, signature and documentation |
 | `diagnostics (--file FILE \| SYMBOL \| --all) [--limit N]` | what the server finds wrong, and whether that is `fresh`, `stale` or `unknown` |

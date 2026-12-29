@@ -743,6 +743,63 @@ fn a_place_without_an_answer_leaves_the_others_theirs() {
     assert!(cut.starts_with("2 more places"), "{cut}");
 }
 
+/// A TypeScript server may read the whole project again to tell a type, and it looks for mistakes in all open files
+/// whenever it opens one, while the questions wait.
+#[test]
+fn a_script_is_opened_and_a_key_is_told_without_types() {
+    const SCRIPT: &str = "src/a.ts";
+    const HOVER: &str = "textDocument/hover";
+    let text = "export class A {\n  title = 1;\n}\n";
+    let key = "f({ title: 1 });\n";
+    let member = "b.title;\n";
+    let files = [
+        (SCRIPT, text),
+        ("src/key.ts", key),
+        ("src/member.ts", member),
+    ];
+    let mut fake = Fake::new(&files);
+    let config = fake.path("config/lspctl/config.toml");
+    let configured = std::fs::read_to_string(&config).unwrap();
+    let script = configured
+        .replace("\"rust\"", "\"typescript\"")
+        .replace(".rs", ".ts");
+    std::fs::write(config, script).unwrap();
+    fake.capabilities["definitionProvider"] = json!(true);
+    fake.capabilities["hoverProvider"] = json!(true);
+    fake.capabilities["executeCommandProvider"] =
+        json!({"commands": ["typescript.tsserverRequest"]});
+    let title = symbol(text, "title", 7, "title = 1;", json!([]));
+    let class = symbol(text, "A", 5, text.trim_end(), json!([title]));
+    let itself = json!([{"uri": fake.uri("src/key.ts"), "range": range(key, "title")}]);
+    let key = format!("textDocument/definition {}", fake.uri("src/key.ts"));
+    let any = json!({"contents": {"kind": "markdown", "value": "```typescript\nany\n```"}});
+    fake.answers(&json!({
+        fake.symbols_of(SCRIPT): {"result": [class]},
+        DOCUMENT_SYMBOLS: {"result": []},
+        REFERENCES: {"result": []},
+        "textDocument/definition": {"result": []},
+        key: {"result": itself},
+        HOVER: {"result": any},
+        "workspace/executeCommand": {"result": null},
+    }));
+
+    let refs = fake.scia(&["refs", "A/title", "--file", SCRIPT]).ok();
+
+    let told = refs["meta"]["warnings"].to_string();
+    assert!(told.contains("src/member.ts:1  "), "{refs}");
+    assert!(!told.contains("src/key.ts"), "{refs}");
+    let log = std::fs::read_to_string(fake.path("log")).unwrap();
+    let requests = fake.asked();
+    let hovers = requests.iter().filter(|(method, _)| method == HOVER);
+    let hovers: Vec<_> = hovers.map(|(_, file)| file.as_str()).collect();
+    assert_eq!(hovers, ["src/member.ts"], "{requests:?}");
+    for shown in ["src/key.ts", "src/member.ts"] {
+        assert!(requests.contains(&asked(DOCUMENT_SYMBOLS, shown)));
+    }
+    let stopped = log.find("\"geterr\"").unwrap();
+    assert!(stopped < log.find("textDocument/definition").unwrap());
+}
+
 /// In a large project there are hundreds of them, and most are in the examples of the documentation.
 #[test]
 fn unresolved_lines_of_code_come_first_and_can_all_be_had() {

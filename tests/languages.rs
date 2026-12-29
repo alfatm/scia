@@ -122,14 +122,18 @@ impl Fixture {
     }
 
     fn run_in(&self, directory: &str, arguments: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_scia"))
+        self.command(directory, arguments).output().unwrap()
+    }
+
+    fn command(&self, directory: &str, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_scia"));
+        command
             .args(arguments)
             .current_dir(self.path(directory))
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("XDG_STATE_HOME", self.path("state"))
-            .stdin(Stdio::null())
-            .output()
-            .unwrap()
+            .stdin(Stdio::null());
+        command
     }
 
     #[track_caller]
@@ -1328,6 +1332,13 @@ fn what_is_used_out_of_sight_of_a_script_is_not_deleted() {
     // Without its last export the file is no module, and the index could not give it on.
     let index = "packages/ui/src/lib/index.ts:1";
     assert_eq!(mentioned(&fixture, "part", given_on), [index]);
+    // What looks like an extension is a part of the name.
+    let handler = "packages/ui/src/handlers/user.handler.ts";
+    fixture.write(handler, "export const handle = 1;\n");
+    let loader = "export const load = (name: string) => import(`./handlers/${name}.handler`);\n";
+    fixture.write("packages/ui/src/loader.ts", loader);
+    let loader = "packages/ui/src/loader.ts:1";
+    assert_eq!(mentioned(&fixture, "handle", handler), [loader]);
     fixture.write(given_on, "export const part = 1;\nexport const more = 1;\n");
     fixture.scia(&["delete", "part", "--file", given_on]);
 }
@@ -2025,4 +2036,196 @@ fn the_plugin_of_opencode_reminds_and_never_costs_an_answer() {
 fn sorted(mut lines: Vec<String>) -> Vec<String> {
     lines.sort();
     lines
+}
+
+/// No server lists a component among the symbols, and an agent asks for it as for any other definition.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_component_is_known_by_the_name_of_its_file() {
+    for typescript in [TypeScript::Six { plugin: true }, TypeScript::Seven] {
+        let fixture = Fixture::new(typescript);
+        let file = |name: &str| format!("packages/ui/src/{name}");
+        let button = file("Button.svelte");
+        fixture.write(
+            &button,
+            "<script lang=\"ts\">\n  let { label }: { label: string } = $props();\n</script>\n\n<b>{label}</b>\n",
+        );
+        fixture.write(
+            &file("Page.svelte"),
+            "<script lang=\"ts\">\n  import Button from \"./Button.svelte\";\n</script>\n\n<Button label=\"a\" />\n",
+        );
+        fixture.write(
+            &file("lazy.ts"),
+            "export const button = () => import(\"./Button.svelte\");\nexport const data = import.meta.glob(\"./*.json\");\n",
+        );
+
+        let place = ["refs", "--file", &button, "--position", "1:1"];
+        let uses = [file("Page.svelte:2"), file("Page.svelte:5")];
+        assert_eq!(fixture.places(&place), uses);
+        for named in [
+            &["refs", "Button"][..],
+            &["refs", "Button", "--file", &button],
+            &["refs", "Button", "--kind", "file"],
+            &["refs", "Button", "--kind", "component"],
+            &["refs", "Button", "--file", &button, "--position", "1:1"],
+        ] {
+            assert_eq!(fixture.places(named), uses, "{named:?}");
+            // The server names no use in a file that imports it when it runs.
+            let told = fixture.scia(named)["meta"]["warnings"].to_string();
+            assert!(told.contains(&file("lazy.ts:1  ")), "{told}");
+            assert!(!told.contains(&file("lazy.ts:2  ")), "{told}");
+        }
+        assert_eq!(
+            fixture.places(&["definition", "Button"]),
+            [format!("{button}:1")]
+        );
+        let inspect = ["inspect", "Button", "--source", "--refs", "9"];
+        let inspected = fixture.scia(&inspect);
+        assert_eq!(inspected["result"]["target"]["kind"], "file");
+        assert_eq!(inspected["result"]["refs"]["total"], 2, "{inspected}");
+        let source = inspected["result"]["source"]["source"].as_str().unwrap();
+        assert_eq!(source, fixture.text(&button));
+
+        // Its file is no definition that an edit could take.
+        let edit = fixture.run(&["delete", "Button"]);
+        assert!(String::from_utf8_lossy(&edit.stdout).contains("symbol_not_found"));
+
+        // Which of two is meant nobody knows, nor whether it is the class of that name.
+        fixture.write("packages/ui/src/old/Button.svelte", "<b>old</b>\n");
+        let two = fixture.run(&["refs", "Button"]);
+        let two: Value = serde_json::from_slice(&two.stdout).unwrap();
+        assert_eq!(two["error"]["code"], "ambiguous_symbol", "{two}");
+        let files = two["error"]["data"]["candidates"].as_array().unwrap();
+        let files: Vec<_> = files.iter().map(|one| &one["file"]).collect();
+        assert_eq!(files, [&json!(button), &json!(file("old/Button.svelte"))]);
+        assert_eq!(fixture.places(&["refs", "Button", "--file", &button]), uses);
+        fixture.write(&file("UserService.svelte"), "<b>user</b>\n");
+        let class = fixture.run(&["refs", "UserService", "--file", SERVICE]);
+        assert!(class.status.success());
+        let class = fixture.run(&["refs", "UserService"]);
+        let class = String::from_utf8_lossy(&class.stdout).into_owned();
+        assert!(class.contains("UserService.svelte"), "{class}");
+    }
+}
+
+/// The Svelte server looks in the project of the component, and does not tell what it leaves out.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn what_else_takes_a_component_is_told() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let package = r#"{"name": "@mono/ui", "exports": {".": "./src/index.ts", "./*": "./src/*"}, "devDependencies": {"svelte": "5"}}"#;
+    let page = |path: &str| format!("<script lang=\"ts\">\n  {path};\n</script>\n");
+    let chip = "packages/ui/src/Chip.svelte";
+    let both = "import type Chip from \"./Chip.svelte\";\nexport const chip = () => import(\"./Chip.svelte\");\nexport type Own = Chip;\n";
+    for (file, text) in [
+        ("packages/ui/package.json", package),
+        (
+            "packages/ui/src/index.ts",
+            "export { default as Chip } from \"./Chip.svelte\";\n",
+        ),
+        (chip, "<b>chip</b>\n"),
+        ("packages/ui/src/Tag.svelte", "<b>tag</b>\n"),
+        ("packages/ui/src/both.ts", both),
+        ("apps/web/tsconfig.json", TSCONFIG),
+        (
+            "apps/web/src/Named.svelte",
+            &page("import { Chip } from \"@mono/ui\""),
+        ),
+        (
+            "apps/web/src/Loaded.svelte",
+            &page("import Mark from \"@mono/ui/Chip.svelte\""),
+        ),
+        (
+            "apps/web/src/Tagged.svelte",
+            &page("import Tag from \"@mono/ui/Tag.svelte\""),
+        ),
+        ("apps/web/src/own.ts", "export const own = [\"Chip\"];\n"),
+        ("packages/ui/src/my-thing.svelte", "<b>thing</b>\n"),
+        (
+            "packages/ui/src/Thing.svelte",
+            &page("import Thing from \"./my-thing.svelte\""),
+        ),
+    ] {
+        fixture.write(file, text);
+    }
+    let modules = fixture.path("mono/apps/web/node_modules/@mono");
+    std::fs::create_dir_all(&modules).unwrap();
+    std::os::unix::fs::symlink(fixture.path("mono/packages/ui"), modules.join("ui")).unwrap();
+
+    let answer = fixture.scia(&["refs", "Chip"]);
+    let warnings = answer["meta"]["warnings"].as_array().unwrap();
+    let told = |code: &str| {
+        let of_code = warnings.iter().filter(|one| one["code"] == code);
+        let messages: Vec<_> = of_code
+            .map(|one| one["message"].as_str().unwrap())
+            .collect();
+        messages.concat()
+    };
+    let others = told("other_projects");
+    assert!(others.contains("apps/web/src/Named.svelte"), "{answer}");
+    let all = answer["meta"]["warnings"].to_string();
+    // The file has a use that the server lists, and one more.
+    assert!(all.contains("both.ts:2  "), "{all}");
+    assert!(all.contains("Loaded.svelte:2  "), "{all}");
+    for other in ["Tagged.svelte", "own.ts", "both.ts:1 "] {
+        assert!(!all.contains(other), "{other}: {all}");
+    }
+
+    let thing = "packages/ui/src/Thing.svelte:2";
+    assert_eq!(fixture.places(&["refs", "my-thing"]), [thing]);
+
+    // What the file defines may have the name too, and the kind tells them apart.
+    fixture.write(
+        chip,
+        "<script lang=\"ts\">\n  interface Chip {\n    a: string;\n  }\n  let { a }: Chip = $props();\n</script>\n{a}\n",
+    );
+    let named = ["refs", "Chip", "--file", chip];
+    let two: Value = serde_json::from_slice(&fixture.run(&named).stdout).unwrap();
+    assert_eq!(two["error"]["code"], "ambiguous_symbol", "{two}");
+    assert!(!two.to_string().contains("--locator"), "{two}");
+    let inner = fixture.places(&[&named[..], &["--kind", "interface"]].concat());
+    assert_eq!(inner, [format!("{chip}:5")]);
+    let whole = fixture.places(&[&named[..], &["--kind", "file"]].concat());
+    assert!(
+        whole.contains(&"packages/ui/src/both.ts:1".to_owned()),
+        "{whole:?}"
+    );
+}
+
+/// Then nobody knows whether a component has the name, and what the servers know is still told.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn a_text_search_that_fails_keeps_what_the_servers_know() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new(TypeScript::Six { plugin: true });
+    let git = fixture.path("bin/git");
+    std::fs::create_dir(fixture.path("bin")).unwrap();
+    std::fs::write(&git, "#!/bin/sh\nexit 128\n").unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let path = format!("{}:{path}", fixture.path("bin").display());
+    let refs = ["refs", "UserService", "--timeout", "2m"];
+    let answer = fixture.command("mono", &refs).env("PATH", path).output();
+    let answer: Value = serde_json::from_slice(&answer.unwrap().stdout).unwrap();
+    assert_eq!(answer["error"]["code"], "ambiguous_symbol", "{answer}");
+    let message = answer["error"]["message"].as_str().unwrap();
+    assert!(message.contains("cannot search the files"), "{message}");
+}
+
+/// tsserver checks no types in a project with more than 20 MB of JavaScript.
+#[test]
+#[ignore = "needs the servers of assets/language-servers"]
+fn mistakes_in_the_syntax_are_told_without_types() {
+    let fixture = Fixture::new(TypeScript::Six { plugin: false });
+    let with_scripts = TSCONFIG.replace("\"strict\"", "\"allowJs\": true, \"strict\"");
+    fixture.write("packages/api/tsconfig.json", &with_scripts);
+    let large = format!("/*{}*/\n", "x".repeat(21 << 20));
+    fixture.write("packages/api/src/large.js", &large);
+    fixture.write(SERVICE, "export const made: number = \"a\";\nconst x = ;\n");
+    let answer = fixture.scia(&["diagnostics", "--file", SERVICE]);
+    let items = answer["result"]["items"].as_array().unwrap();
+    let lines: Vec<_> = items.iter().map(|item| &item["line"]).collect();
+    assert_eq!(lines, [2], "{answer}");
+    assert_eq!(answer["result"]["freshness"], "unknown");
 }

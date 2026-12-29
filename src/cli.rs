@@ -905,7 +905,10 @@ fn parse_max_bytes(text: &str) -> Result<usize, String> {
 }
 
 fn parse_kind(text: &str) -> Result<SymbolKind, String> {
-    SymbolKind::parse(&text.to_ascii_lowercase()).ok_or_else(|| {
+    let name = text.to_ascii_lowercase();
+    // One goes by the name of its file, and has the kind of that.
+    let name = if name == "component" { "file" } else { &name };
+    SymbolKind::parse(name).ok_or_else(|| {
         "use a symbol kind, such as function, method, struct, enum, interface or module".to_owned()
     })
 }

@@ -179,13 +179,13 @@ pub fn understands(session: &mut Session, backend: &lspctl::Backend, file: &str)
 }
 
 /// What the server says of a file that it was shown, in the form of the LSP. typescript-language-server only publishes that,
-/// some time later and without the version of the file it is about. `None` when the server does not tell, or does not
-/// check types.
+/// some time later and without the version of the file it is about. With whether it checks types, which it does not in a
+/// project that is too large for it. `None` when the server does not tell.
 pub fn diagnostics(
     session: &mut Session,
     backend: &lspctl::Backend,
     file: &str,
-) -> Option<Vec<Value>> {
+) -> Option<(Vec<Value>, bool)> {
     let bytes = std::fs::read(session.root().join(file)).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let lengths: Vec<u64> = text
@@ -195,21 +195,21 @@ pub fn diagnostics(
     let file = path(session, file);
     let arguments = json!({"file": file, "needFileNameList": false});
     let project = ask(session, backend, "projectInfo", arguments)?;
-    if project["languageServiceDisabled"] == true {
-        return None;
-    }
-    let mut found = Vec::new();
-    for request in [
+    let types = project["languageServiceDisabled"] != true;
+    let requests = [
         "syntacticDiagnosticsSync",
         "semanticDiagnosticsSync",
         "suggestionDiagnosticsSync",
-    ] {
+    ];
+    let requests = if types { &requests[..] } else { &requests[..1] };
+    let mut found = Vec::new();
+    for request in requests {
         let answer = ask(session, backend, request, json!({"file": file}))?;
         for diagnostic in answer.as_array()? {
             found.push(in_lsp(diagnostic, &lengths)?);
         }
     }
-    Some(found)
+    Some((found, types))
 }
 
 /// `lengths` are those of the lines.
@@ -237,6 +237,17 @@ fn in_lsp(diagnostic: &Value, lengths: &[u64]) -> Option<Value> {
 
 fn path(session: &Session, file: &str) -> String {
     format!("{}/{file}", session.workspace())
+}
+
+/// Ends the search for mistakes that typescript-language-server begins anew in all open files after each that it opens. The
+/// next question waits until the file at hand is done, which takes a second for a route of SvelteKit. Nothing is lost:
+/// `diagnostics` asks for them itself.
+pub fn stop_checking(backend: &lspctl::Backend) {
+    // A new search takes the place of the old one. tsserver has no answer to this request.
+    let target = json!({"executionTarget": SEMANTIC, "expectsResult": false});
+    let nothing = json!({"files": [], "delay": 0});
+    // It only saves time, so it does not matter whether the server takes it.
+    let _ = backend.execute_command(REQUEST, &[json!("geterr"), nothing, target]);
 }
 
 /// The body of tsserver's answer; `None` when the server passes on no such request, or refuses it.

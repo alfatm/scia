@@ -12,9 +12,10 @@ use serde_json::{Value, json};
 
 use crate::backend::{Answer, Session, SourceFile, Text};
 use crate::cli::PlaceArgs;
+use crate::importers;
 use crate::output::{Completeness, Exit, Failure, Meta};
 use crate::pages::{Known, Page, is_in};
-use crate::projects::{self, PROJECTS_NOT_SEARCHED, is_rust};
+use crate::projects::{self, PROJECTS_NOT_SEARCHED, component_name, is_rust};
 use crate::resolve::{
     MAX_FILES, Namesake, Target, bare, inside, parse_selector, place_in_index, readings,
     resolve_to_read,
@@ -88,7 +89,8 @@ impl Occurrence {
         let selector = parse_selector(symbol)?;
         let word = match self.name() {
             // A private member of a script, `#name`, of which the word is only the rest.
-            "" => word_at(&self.file.snapshot, after(self.at)),
+            "" if self.component().is_none() => word_at(&self.file.snapshot, after(self.at)),
+            "" => self.called(),
             word => word,
         };
         let plain = |name: &str| bare(name).trim_start_matches('#').to_owned();
@@ -278,6 +280,9 @@ impl Occurrence {
         session: &mut Session,
         listed: &Everywhere,
     ) -> Result<Unresolved, Failure> {
+        if self.component().is_some() {
+            return Ok(self.other_imports(session, listed));
+        }
         let used = Used {
             name: self.name(),
             kind: self.kind,
@@ -327,6 +332,36 @@ impl Occurrence {
         Unresolved::of(session, &used, itself, &listed)
     }
 
+    /// Where a component is imported and the server names no use, as by `import("./A.svelte")`. Warns of the files in other
+    /// projects that import its name from the package.
+    fn other_imports(&self, session: &mut Session, listed: &Everywhere) -> Unresolved {
+        let mut known = listed.files();
+        let mut unresolved = Unresolved::default();
+        match importers::of(session, &self.file.file) {
+            Ok(mut found) => {
+                // The names of an import are uses that the server knows; what loads the file while it runs is none.
+                found.taking.retain(|line| !known.contains(&line.file));
+                found.whole.retain(|line| {
+                    let is_it = |spot: &Spot| {
+                        spot.file == line.file && spot.name.start.line + 1 == line.number
+                    };
+                    !listed.spots.iter().any(is_it)
+                });
+                unresolved.lines = [found.taking, found.whole].concat();
+            }
+            Err(failure) => unresolved.cut = Some(failure.message),
+        }
+        known.extend(unresolved.lines.iter().map(|line| line.file.clone()));
+        let server = &listed.answer.result.evidence.server;
+        let elsewhere =
+            projects::imported_elsewhere(session, &self.file.file, self.called(), &known);
+        match elsewhere {
+            Ok(files) => projects::warn_of_projects(session, server, self.called(), &files),
+            Err(failure) => session.warn(failure.code, failure.message),
+        }
+        unresolved
+    }
+
     /// Whether the server knows nothing of what stands here: then it does not list the definition among the references.
     fn is_unknown(&self, session: &mut Session) -> Result<bool, Failure> {
         let answer = self.ask(session, |backend, file, at| {
@@ -352,7 +387,21 @@ impl Occurrence {
 
     /// The word that is asked about; empty when the position is in none.
     pub fn name(&self) -> &str {
+        if self.component().is_some() {
+            return "";
+        }
         word_at(&self.file.snapshot, self.at)
+    }
+
+    /// The name of the Svelte component, when the question is about the whole of it: about the first character of its file.
+    fn component(&self) -> Option<&str> {
+        let first = (self.at.line, self.at.column) == (0, 0);
+        component_name(&self.file.file).filter(|_| first)
+    }
+
+    /// What the uses have for a name.
+    fn called(&self) -> &str {
+        self.component().unwrap_or_else(|| self.name())
     }
 
     pub fn ask(
@@ -811,6 +860,12 @@ pub fn go_to(
     let place = Occurrence::named(session, place)?;
     let answer = place.ask(session, call)?;
     let spots = spots(session, &answer.result.result)?;
+    if let Some(name) = place.component().filter(|_| spots.is_empty()) {
+        let itself =
+            json!({"file": place.file.file, "line": 1, "path": name, "kind": SymbolKind::File});
+        let result = json!({"items": [itself]});
+        return Ok(Part::new(result, Completeness::Unknown, &answer).answer(session));
+    }
     Ok(places(session, &answer, &spots, false).answer(session))
 }
 
@@ -1014,7 +1069,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
         spots.retain(|spot| spot.external || !place.is_at(spot, encoding));
     }
     let total = spots.len();
-    let unknown = total == 0 && place.is_unknown(session)?;
+    let unknown = total == 0 && place.component().is_none() && place.is_unknown(session)?;
     if unknown {
         let message = format!(
             "the server knows of no use, but not of the definition either, so there may be some: {} is in no project that it has loaded, the code is switched off, as by `cfg`, or nothing is defined there",
@@ -1026,7 +1081,7 @@ pub fn refs(session: &mut Session, place: &Occurrence, options: &Refs) -> Result
     if options.page.limit == usize::MAX {
         shown.lines = usize::MAX;
     }
-    unresolved.warn_with(session, place.name(), shown);
+    unresolved.warn_with(session, place.called(), shown);
     let known = !unknown && whole_page && unsearched.is_none() && answer.gap.is_none();
     let searched = searched.filter(|_| first && !unknown);
     let known = known.then_some(total);
@@ -1302,13 +1357,13 @@ fn file_diagnostics(session: &mut Session, file: &str) -> Result<Answer, Failure
             // This has shown the server the file as it is, and tsserver can be asked what it says of that.
             let backend = session.backend_of(&answer.result.evidence.server)?;
             let asked = tsserver::diagnostics(session, &backend, file);
-            if let Some(items) = asked {
+            if let Some((items, types)) = asked {
                 answer.result.page = None;
                 answer.result.result = json!(items);
                 answer.result.diagnostics = Some(DiagnosticState {
                     source: "tsserver".to_owned(),
                     fresh: true,
-                    complete: true,
+                    complete: types,
                     workspace_complete: None,
                 });
             }
