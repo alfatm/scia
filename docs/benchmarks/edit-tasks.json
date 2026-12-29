@@ -9,10 +9,12 @@
       },
       "prompt": "Nothing reads `startBoundElement` of the `AppState` (packages/excalidraw/types.ts) any more. Remove it from the state, with every place that sets, stores or leaves it out, and with what is computed only for it. The program behaves as before otherwise. Leave the snapshots of the tests alone, I update them myself. `node node_modules/.bin/tsc` must stay without errors.",
       "patch": "agents/bound-element.patch",
+      "solved": "2dfcc6f0ce4ce007e0360324e63f02ffc7b7fc1a",
       "check": [
         "node node_modules/.bin/tsc",
         "! git grep -nw startBoundElement -- packages/excalidraw excalidraw-app ':!*.snap'",
-        "mise x node@24.21.0 -- node node_modules/vitest/vitest.mjs run --update"
+        "mise x node@24.21.0 -- node node_modules/vitest/vitest.mjs run --update",
+        "! git diff HEAD -U0 -- '*.snap' | grep -E '^[-+] ' | grep -v '\"startBoundElement\": null,'"
       ]
     },
     "class-literal": {
@@ -20,10 +22,11 @@
         "url": "https://github.com/astral-sh/ruff",
         "commit": "ff0fa0de997ad450fb46dc2211d155bb4203f3c3"
       },
-      "prompt": "In crates/ty_python_semantic many callers of `ClassType::static_class_literal` (src/types/class.rs) take the pair it returns apart and use only one half. Give each its own method on `ClassType`:\n- `static_class_literal(self, db)` returns only the class, `Option<StaticClassLiteral<'db>>`;\n- `specialization(self, db)`, new, returns `Option<Specialization<'db>>`: that of a generic alias, none for another class;\n- `static_class_literal_and_specialization(self, db)`, new, returns the pair that `static_class_literal` returns now, for the callers that need both halves.\nRemove `static_class_literal_specialized`: its callers can do with these. Change every caller, so that none takes a pair of which it ignores a half, `class_literal_and_specialization` included. The behaviour stays the same. `cargo check -p ty_python_semantic --tests` must pass without warnings.",
+      "prompt": "In crates/ty_python_semantic many callers of `ClassType::static_class_literal` (src/types/class.rs) take the pair it returns apart and use only one half. Give each its own method on `ClassType`:\n- `static_class_literal(self, db)` returns only the class, `Option<StaticClassLiteral<'db>>`;\n- `specialization(self, db)`, new, returns `Option<Specialization<'db>>`: that of a generic alias, none for another class;\n- `static_class_literal_and_specialization(self, db)`, new, returns the pair that `static_class_literal` returns now, for the callers that need both halves.\nRemove `static_class_literal_specialized`: its callers can do with these. Change every caller, so that none takes a pair of which it ignores a half, `class_literal_and_specialization` included. The behaviour stays the same. `cargo check -p ty_python_semantic --tests` must pass without new warnings.",
       "solved": "e2a683106285c711b60b44be44e7c435042c9c9c",
       "check": [
         "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 2",
         "git grep -qE 'fn specialization\\(self, db: &.db dyn Db\\) -> Option<Specialization' -- crates/ty_python_semantic/src/types/class.rs",
         "git grep -q 'fn static_class_literal_and_specialization(' -- crates/ty_python_semantic/src/types/class.rs",
         "! git grep -n 'static_class_literal_specialized' -- crates",
@@ -35,13 +38,14 @@
         "url": "https://github.com/nushell/nushell",
         "commit": "17a0c6df58410736e22eae663cae3b6031b6b15d"
       },
-      "prompt": "Make the field `span` of `ShellError::CantFindColumn` (crates/nu-protocol/src/errors/shell_error/mod.rs) a `Span` instead of an `Option<Span>`, and change the whole workspace to it. Where there is no span now, give the one of the value in which the column is looked for, as in `FromValue` for derived types and tuples. Only `url build-query` (crates/nu-command/src/network/url/query.rs) gives the span of the command, so that its two labels stand at two places. `cargo check --workspace --tests` must pass without warnings.",
+      "prompt": "Make the field `span` of `ShellError::CantFindColumn` (crates/nu-protocol/src/errors/shell_error/mod.rs) a `Span` instead of an `Option<Span>`, and change the whole workspace to it. Where there is no span now, give the one of the value in which the column is looked for, as in `FromValue` for derived types and tuples. Only `url build-query` (crates/nu-command/src/network/url/query.rs) gives the span of the command, so that its two labels stand at two places. `cargo check --workspace --tests` must pass without new warnings.",
       "solved": "b686cf16c452ebf50fbc11c1d98342a1835bd74a",
       "tests": [
         "crates/nu-protocol/src/value/test_derive.rs"
       ],
       "check": [
         "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 28",
         "cargo test --quiet -p nu-protocol --lib",
         "cargo test --quiet -p nu-command --test tests -- commands::url"
       ]
@@ -56,9 +60,12 @@
       "solved": "97c68dd371e13c017a8dcca49f8b3995ba7890a8",
       "check": [
         "node node_modules/.bin/tsc",
-        "for name in runOnDuplicate duplicateAtSceneCoords duplicateDraggedSelection; do git grep --untracked -qw $name -- packages/excalidraw/components/App.duplicate.ts || exit 1; done",
+        "for name in runOnDuplicate duplicateAtSceneCoords duplicateDraggedSelection; do git grep -qw $name -- packages/excalidraw/components/App.duplicate.ts || exit 1; done",
         "! git grep -nw reconcileDuplicatedElements -- packages/excalidraw/components/App.tsx packages/excalidraw/actions",
         "mise x node@24.21.0 -- node node_modules/vitest/vitest.mjs run"
+      ],
+      "tests": [
+        "agents/duplicate-test.patch"
       ]
     },
     "escape": {
@@ -122,10 +129,11 @@
         "commit": "784714e9d6a1460288bbf946d8be53ff52496708",
         "build": "cargo check --quiet -p nu-utils -p nu-protocol -p nu-command --tests"
       },
-      "prompt": "Two places choose the locale of a date, each in its own way: `get_locale` in crates/nu-command/src/strings/format/date.rs and the formatting of dates in crates/nu-protocol/src/value/mod.rs. Give both one function in crates/nu-utils/src/locale.rs, exported from the root of `nu_utils`:\n```rust\npub fn get_locale_from_env_vars<'a, F, O>(locale_category: Option<&str>, env_getter: F) -> Option<Cow<'a, str>>\nwhere\n    F: Fn(&str) -> Option<O> + 'a,\n    O: Into<Cow<'a, str>>,\n```\nIt takes the first of these variables that `env_getter` has: `NU_TEST_LOCALE_OVERRIDE`, `LC_ALL`, the one named by `locale_category`, `LANG`; without what follows a dot, so `de_DE.UTF-8` gives `de_DE`. Without any it takes the locale of the system, with `_` instead of `-`. Both places ask it for `LC_TIME` and take `en_US` when there is no such locale; a variable that is no string counts as not set. `cargo check -p nu-utils -p nu-protocol -p nu-command --tests` must pass without warnings.",
+      "prompt": "Two places choose the locale of a date, each in its own way: `get_locale` in crates/nu-command/src/strings/format/date.rs and the formatting of dates in crates/nu-protocol/src/value/mod.rs. Give both one function in crates/nu-utils/src/locale.rs, exported from the root of `nu_utils`:\n```rust\npub fn get_locale_from_env_vars<'a, F, O>(locale_category: Option<&str>, env_getter: F) -> Option<Cow<'a, str>>\nwhere\n    F: Fn(&str) -> Option<O> + 'a,\n    O: Into<Cow<'a, str>>,\n```\nIt takes the first of these variables that `env_getter` has: `NU_TEST_LOCALE_OVERRIDE`, `LC_ALL`, the one named by `locale_category`, `LANG`; without what follows a dot, so `de_DE.UTF-8` gives `de_DE`. Without any it takes the locale of the system, with `_` instead of `-`. Both places ask it for `LC_TIME` and take `en_US` when there is no such locale; a variable that is no string counts as not set. `cargo check -p nu-utils -p nu-protocol -p nu-command --tests` must pass without new warnings.",
       "solved": "a377bc780353e309352315f8d277acdc0ddc73b6",
       "check": [
         "cargo check -p nu-utils -p nu-protocol -p nu-command --tests",
+        "test \"$(cargo check -p nu-utils -p nu-protocol -p nu-command --tests 2>&1 | grep -c '^warning')\" -le 33",
         "git grep -qw get_locale_from_env_vars -- crates/nu-utils/src/lib.rs",
         "git grep -qw get_locale_from_env_vars -- crates/nu-command/src/strings/format/date.rs",
         "git grep -qw get_locale_from_env_vars -- crates/nu-protocol/src/value/mod.rs",
@@ -140,12 +148,13 @@
         "commit": "8c3fdda7ead1a70158780e45a67a11413b208dba",
         "build": "pnpm install --frozen-lockfile --ignore-scripts --filter 'immich-web...' && pnpm --filter @immich/sdk build && cd web && npx svelte-kit sync"
       },
-      "prompt": "Svelte gives each instance of a component an id with `$props.id()`. In web/ use it instead of `generateId` of web/src/lib/utils/generate-id.ts wherever that makes one id for a component, and remove that file. Where ids are made for something else than a component, they must stay different from each other. No attribute may point to an id that no element has. In web/ `npx tsc --noEmit` and `npx svelte-check --no-tsconfig --fail-on-warnings --compiler-warnings 'state_referenced_locally:ignore'` must stay without errors.",
+      "prompt": "Svelte gives each instance of a component an id with `$props.id()`. In web/ use it instead of `generateId` of web/src/lib/utils/generate-id.ts wherever that makes one id for a component, and remove that file. Where ids are made for something else than a component, they must stay different from each other. No attribute may point to an id that no element has. The pages are also opened over plain http. In web/ `npx tsc --noEmit` and `npx svelte-check --no-tsconfig --fail-on-warnings --compiler-warnings 'state_referenced_locally:ignore'` must stay without errors.",
       "solved": "285552785f1bd7cb5ad431c8b3423d1d5e858188",
       "check": [
         "! test -e web/src/lib/utils/generate-id.ts",
         "! git grep -n 'utils/generate-id' -- web",
         "test \"$(git grep -l 'props\\.id()' -- web/src/lib | wc -l)\" -ge 8",
+        "! git grep -n randomUUID -- web/src",
         "cd web && npx tsc --noEmit",
         "cd web && npx svelte-check --no-tsconfig --fail-on-warnings --compiler-warnings 'state_referenced_locally:ignore'",
         "cd web && npx vitest run"
@@ -156,11 +165,13 @@
         "url": "https://github.com/astral-sh/ruff",
         "commit": "7e31571759ef25434c00a8d329e231b325e9eacc"
       },
-      "prompt": "What crates/ruff_linter/src/codes.rs calls `RuleGroup` is the status of a rule. Rename it to `RuleStatus`, and the method `group` that returns it, of `Rule` and of the trait `ViolationMetadata`, to `status`. Variables, messages of errors and comments that call it a group call it a status too, also in the code that the macros in crates/ruff_macros make. What ruff prints stays the same. `cargo check --workspace --tests` must pass without warnings.",
+      "prompt": "What crates/ruff_linter/src/codes.rs calls `RuleGroup` is the status of a rule. Rename it to `RuleStatus`, and the method `group` that returns it, of `Rule` and of the trait `ViolationMetadata`, to `status`. Variables, messages of errors and comments that call it a group call it a status too, also in the code that the macros in crates/ruff_macros make. What ruff prints stays the same. `cargo check --workspace --tests` must pass without new warnings.",
       "solved": "0dca233a0d474dc159ee4bac3baca9e77632d784",
       "check": [
+        "git grep -q 'pub enum RuleStatus' -- crates/ruff_linter/src/codes.rs",
         "! git grep -nE 'RuleGroup|rule_group|rule groups? |rule\\.group\\(\\)|self\\.group\\(\\)|#group' -- crates",
         "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 108",
         "cargo test --quiet -p ruff_macros -p ruff_linter --lib -- codes rule"
       ]
     },
@@ -169,10 +180,11 @@
         "url": "https://github.com/astral-sh/ruff",
         "commit": "24c6965ea6a19a388b1af808f9b9e723295ee08b"
       },
-      "prompt": "In crates/ty_python_semantic/src/types three methods take a `specialization` that they do not need: `ClassLiteral::instance_member` in class.rs, and `StaticClassLiteral::has_ordering_method_in_mro` and `StaticClassLiteral::is_subclass_of` in class/static_literal.rs. Remove the parameter from these three and change their callers. A caller of `ClassLiteral::instance_member` that has a specialization to give asks the method of `ClassType` or of `StaticClassLiteral` instead, which keep it. The behaviour stays the same. `cargo check -p ty_python_semantic --tests` must pass without warnings.",
+      "prompt": "In crates/ty_python_semantic/src/types three methods take a `specialization` that they do not need: `ClassLiteral::instance_member` in class.rs, and `StaticClassLiteral::has_ordering_method_in_mro` and `StaticClassLiteral::is_subclass_of` in class/static_literal.rs. Remove the parameter from these three and change their callers. A caller of `ClassLiteral::instance_member` that has a specialization to give asks the method of `ClassType` or of `StaticClassLiteral` instead, which keep it. The behaviour stays the same. `cargo check -p ty_python_semantic --tests` must pass without new warnings.",
       "solved": "e485ef5572ea86f14f4a0bb3367bb582b01924e3",
       "check": [
         "cargo check --workspace --tests",
+        "test \"$(cargo check --workspace --tests 2>&1 | grep -c '^warning')\" -le 2",
         "! git grep -nE 'instance_member\\([^)]*None, attr\\)|is_subclass_of\\(db, None' -- crates/ty_python_semantic/src",
         "! grep -A6 -E 'fn (has_ordering_method_in_mro|is_subclass_of)\\(' crates/ty_python_semantic/src/types/class/static_literal.rs | grep specialization:",
         "cargo test --quiet -p ty_python_semantic"

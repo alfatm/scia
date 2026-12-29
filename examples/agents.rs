@@ -1,5 +1,5 @@
 //! Compares a coding agent with itself on the tasks of `docs/benchmarks/agent-tasks.json`: with text search, with scia, or with
-//! two versions of scia. Prints one table and ends by itself within ten minutes.
+//! two versions of scia. Prints one table and ends by itself after about ten minutes.
 //!
 //! ```console
 //! $ just bench-agents MODEL [NAME=COMMAND]… [--tasks FILE] [--only TASK,…] [--minutes 10] [--rounds 100] [--dollars 1]
@@ -12,19 +12,20 @@
 //! `search=` and `scia=target/release/scia mcp`.
 //!
 //! FILE is one of `docs/benchmarks`. An answer is right when it is the `expected` one, a change when it is the one of the `patch`
-//! or, where the task has a `check`, when all those commands succeed, with the `tests` as the authors of the project had them in
-//! the commit that `solved` it. `--prove` tells without a model whether the judge takes the known solution for right, and no
-//! change for wrong.
+//! or, where the task has a `check`, when all those commands succeed. The `tests` are put in before: files of the commit in which
+//! the authors `solved` it, and patches of our own. An agent that has looked that commit up is wrong. `--prove` tells without a
+//! model whether the judge takes the known solution for right, and no change for wrong.
 //!
-//! All is kept in `target/agents`: a workspace for each variant and repository, where the server is warm and the files are put
-//! back after each run, the log of each run with what it has changed, and `runs.jsonl`. A call goes on where the last one ended,
-//! with the task that has the fewest runs, until each has as many as `--rounds`. The table is of all runs of this model, these
-//! builds and these tasks, as many of each variant as all of them have. A cell has the right answers and the medians of the time
-//! and of the tokens that the model has read; `all` has the sums of those. Where the run of a variant was cut for its time, the
-//! tokens are without that round.
+//! All is kept in `~/.cache/coding`, outside of this project: a workspace for each variant and repository, where the server is
+//! warm and the files are put back after each run, the log of each run with what it has changed, and `runs.jsonl`. A call goes
+//! on where the last one ended, with the task that has the fewest runs, until each has as many as `--rounds`. The table is of
+//! all runs of this model, these builds and these tasks, as many of each variant as all of them have. A cell has the right
+//! answers and the medians of the time and of the tokens that the model has read; `all` has the sums of those. Where the run of
+//! a variant was cut for its time, the tokens are without that round.
 //!
-//! The time includes the start of the servers, but not the download of the repositories, which is done once. No run begins that
-//! might end too late, except the first.
+//! The time includes the start of the servers, but not the download of the repositories, which is done once, nor the builds and
+//! the judge. No run begins that might not end within `--minutes`, or that might cost more than is left of `--dollars`, except
+//! the first: a task of ten minutes gets one run in ten minutes.
 
 #[cfg(target_os = "linux")]
 fn main() {
@@ -53,7 +54,7 @@ mod linux {
     use sha2::{Digest, Sha256};
 
     const USAGE: &str = "agents MODEL|--prove [NAME=COMMAND]… [--tasks FILE] [--only TASK,…] [--minutes 10] [--rounds 100] [--dollars 1]";
-    const RULES: &str = "\nDo not build or run the programs of this workspace, only check them. Work only in the current directory. Do not commit.";
+    const RULES: &str = "\nDo not build or run the programs of this workspace, only check them. Work only in the current directory. Do not commit. Do not look on the network for how others have done it.";
     /// What would reach outside of the task, or needs a person.
     const CLOSED: [&str; 8] = [
         "webfetch",
@@ -274,7 +275,7 @@ mod linux {
         }
 
         fn directory(&self) -> PathBuf {
-            kept().join("variants").join(&self.name)
+            kept().join("homes").join(&self.name)
         }
 
         fn workspace(&self, repository: &Repository) -> PathBuf {
@@ -486,8 +487,11 @@ mod linux {
         ])
     }
 
+    /// Not in this project, or an agent would take the `AGENTS.md` of scia for its own, and guess from the path that it is tested.
     fn kept() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/agents")
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let cache = std::env::var_os("XDG_CACHE_HOME").map_or(home.join(".cache"), PathBuf::from);
+        cache.join("coding")
     }
 
     fn run(command: &mut Command) -> Fallible<String> {
@@ -538,8 +542,10 @@ mod linux {
             }
             task["seconds"] = seconds.as_u64().unwrap_or(240).into();
             // All that decides what an agent is asked and which answer is right.
-            let mut digest = Sha256::new().chain_update(task.to_string());
-            if let Some(patch) = task["patch"].as_str() {
+            let mut digest = Sha256::new().chain_update(task.to_string() + RULES);
+            let tests = task["tests"].as_array().into_iter().flatten();
+            let files = tests.chain([&task["patch"]]).filter_map(Value::as_str);
+            for patch in files.filter(|file| file.ends_with(".patch")) {
                 digest.update(fs::read(docs().join(patch))?);
             }
             task["digest"] = hex::encode(&digest.finalize()[..4]).into();
@@ -571,7 +577,8 @@ mod linux {
             fs::create_dir_all(&place)?;
             git(&place, &["init", "--quiet", "--bare"])?;
             for commit in self.solved.iter().chain([&self.repository.commit]) {
-                if git(&place, &["cat-file", "-e", commit]).is_err() {
+                let had = git(&place, &["cat-file", "-e", commit]);
+                if had.is_err() {
                     let url = &self.repository.url;
                     git(&place, &["fetch", "--quiet", "--depth=1", url, commit])?;
                 }
@@ -608,7 +615,10 @@ mod linux {
         }
         let file = kept().join("solution.patch");
         fs::write(&file, patch)?;
-        git(workspace, &["apply", &file.display().to_string()])?;
+        let applied = git(workspace, &["apply", &file.display().to_string()]);
+        // No agent shall find it.
+        fs::remove_file(file)?;
+        applied?;
         Ok(())
     }
 
@@ -683,22 +693,34 @@ mod linux {
                     variant.prepare(given, here)?;
                 }
             }
-            let done: Vec<Fallible<Value>> = std::thread::scope(|scope| {
-                let one = |variant: &'a Variant| scope.spawn(move || once(given, variant, task));
+            let done: Vec<(&Variant, Fallible<Ran>)> = std::thread::scope(|scope| {
+                let one = |variant: &'a Variant| {
+                    (variant, scope.spawn(move || ask(given, variant, task)))
+                };
                 let runs: Vec<_> = variants.into_iter().map(one).collect();
-                runs.into_iter().map(|run| run.join().unwrap()).collect()
+                let end = |(variant, run): (_, std::thread::ScopedJoinHandle<_>)| {
+                    (variant, run.join().unwrap())
+                };
+                runs.into_iter().map(end).collect()
             });
             let file = kept().join("runs.jsonl");
             let mut file = fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(file)?;
-            for row in done {
-                let row = row?;
-                spent += row["dollars"].as_f64().unwrap_or_default();
-                writeln!(file, "{row}")?;
-                rows.push(row);
+            // After all of them, because it would slow the others down. One that failed is no reason to lose the next.
+            let mut failed = Ok(());
+            for (variant, ran) in done {
+                match ran.and_then(|ran| measure(given, variant, task, &ran)) {
+                    Ok(row) => {
+                        spent += row["dollars"].as_f64().unwrap_or_default();
+                        writeln!(file, "{row}")?;
+                        rows.push(row);
+                    }
+                    Err(error) => failed = Err(error),
+                }
             }
+            failed?;
         }
         Ok(())
     }
@@ -751,15 +773,37 @@ mod linux {
         )))
     }
 
-    fn once(given: &Given, variant: &Variant, task: &Task) -> Fallible<Value> {
-        let workspace = variant.workspace(&task.repository);
+    struct Ran {
+        at: u64,
+        log: PathBuf,
+        status: std::process::ExitStatus,
+        seconds: u64,
+    }
+
+    fn ask(given: &Given, variant: &Variant, task: &Task) -> Fallible<Ran> {
+        // What the last agent has laid aside.
+        let own = variant.directory().join("tmp");
+        fs::remove_dir_all(&own)?;
+        fs::create_dir(own)?;
+        git(&variant.workspace(&task.repository), &["stash", "clear"])?;
         let at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let log = kept().join(format!("logs/{at}-{}-{}.jsonl", task.name, variant.name));
         let mut agent = variant.agent(given, task)?;
         let began = Instant::now();
         let status = agent.stdout(fs::File::create(&log)?).status()?;
-        let seconds = began.elapsed().as_secs();
-        let cut = matches!(status.code(), Some(124 | 137));
+        Ok(Ran {
+            at,
+            log,
+            status,
+            seconds: began.elapsed().as_secs(),
+        })
+    }
+
+    /// The row of a run.
+    fn measure(given: &Given, variant: &Variant, task: &Task, ran: &Ran) -> Fallible<Value> {
+        let workspace = variant.workspace(&task.repository);
+        let (log, seconds) = (&ran.log, ran.seconds);
+        let cut = matches!(ran.status.code(), Some(124 | 137));
         let left = difference(&workspace, &task.repository.commit)?;
         fs::write(log.with_extension("patch"), left)?;
         let judged = judge(&workspace, task);
@@ -770,14 +814,21 @@ mod linux {
             read_claude
         };
         // Not as text, because it may end in the middle of a character.
-        let ended = read(&String::from_utf8_lossy(&fs::read(&log)?));
+        let said = fs::read(log)?;
+        let said = String::from_utf8_lossy(&said);
+        let looked_up = task
+            .solved
+            .as_ref()
+            .is_some_and(|solved| said.contains(&solved[..12]));
+        let ended = read(&said);
         let ended = ended.map_err(|error| format!("{error}: {}", log.display()))?;
         let end = if cut { "timeout" } else { &ended.end };
         if end.is_empty() {
-            return Err(format!("{status}, and no end: {}", log.display()).into());
+            return Err(format!("{}, and no end: {}", ran.status, log.display()).into());
         }
         let why = match judged? {
             _ if cut => "too slow".to_owned(),
+            _ if looked_up => "has looked up the solution".to_owned(),
             Some(why) => why,
             None => task.expected.as_ref().map_or_else(String::new, |expected| {
                 compare_answer(&ended.answer, expected)
@@ -797,7 +848,7 @@ mod linux {
         // What a cut run has used stands in no log.
         let dollars = if cut { given.of_a_run() } else { ended.dollars };
         Ok(json!({
-            "at": at, "model": given.model, "task": task.name, "digest": task.digest,
+            "at": ran.at, "model": given.model, "task": task.name, "digest": task.digest,
             "variant": variant.name, "build": variant.build, "end": end, "right": right, "why": why, "seconds": seconds,
             "inputTokens": (!cut).then_some(ended.input_tokens),
             "outputTokens": (!cut).then_some(ended.output_tokens),
@@ -816,10 +867,18 @@ mod linux {
 
     fn fails(workspace: &Path, task: &Task) -> Fallible<Option<String>> {
         for test in &task.tests {
+            if test.ends_with(".patch") {
+                apply(workspace, &fs::read_to_string(docs().join(test))?)?;
+                continue;
+            }
             let solved = task.solved.as_ref().ok_or("tests of no commit")?;
             let text = git(&task.authors()?, &["show", &format!("{solved}:{test}")])?;
-            fs::write(workspace.join(test), text)?;
+            let file = workspace.join(test);
+            fs::create_dir_all(file.parent().ok_or("a test without a directory")?)?;
+            fs::write(file, text)?;
         }
+        // Else `git grep` would not see the files that the agent has added.
+        git(workspace, &["add", "--all", "--intent-to-add"])?;
         for command in &task.check {
             let wrong = shell(workspace, command)?;
             if wrong.is_some() {
