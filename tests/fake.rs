@@ -840,6 +840,63 @@ fn the_symbols_of_components_are_asked_at_once_and_kept_when_the_time_runs_out()
     assert_eq!(symbols, [Some("user"), None, Some("user")], "{answer}");
 }
 
+/// Each symbol has a session of its own.
+#[test]
+fn the_symbols_of_a_component_are_asked_once_for_all_that_is_asked_until_it_changes() {
+    const USED: &str = "src/Used.svelte";
+    const LATER: &str = "src/Later.svelte";
+    const USER: &str = "src/User.svelte";
+    let used = "<script>\nexport function one() {}\nexport function two() {}\n</script>\n";
+    let later = "<script>\nexport function three() {}\n</script>\n";
+    let user = "<script>\nfunction user() {\n    target();\n}\n</script>\n<!-- a -->\n";
+    let mut fake = Fake::new(&[(USED, used), (LATER, later), (USER, user)]);
+    fake.serves("svelte", ".svelte");
+    fake.capabilities["hoverProvider"] = json!(true);
+    let of = |text, name, definition: &str| symbol(text, name, FUNCTION, definition, json!([]));
+    let (one, two) = ("export function one() {}", "export function two() {}");
+    let three = of(later, "three", "export function three() {}");
+    let function = "function user() {\n    target();\n}";
+    let uses = json!([{"uri": fake.uri(USER), "range": range(user, "target")}]);
+    let found = |file: &str, symbol: &Value| {
+        let location = json!({"uri": fake.uri(file), "range": symbol["selectionRange"]});
+        json!({"name": symbol["name"], "kind": FUNCTION, "location": location})
+    };
+    let (one, two) = (of(used, "one", one), of(used, "two", two));
+    let written = user.replace("a -->", "b -->");
+    let mut answers = json!({
+        WORKSPACE_SYMBOLS: {"result": [found(USED, &one), found(USED, &two), found(LATER, &three)]},
+        fake.symbols_of(USED): {"result": [one, two]},
+        fake.symbols_of(LATER): {"result": [three]},
+        fake.symbols_of(USER): {"result": [of(user, "user", function)]},
+        REFERENCES: {"result": uses},
+    });
+    fake.answers(&answers);
+    let refs = |names: &str| {
+        let answer = fake.scia(&["refs", names, "--group-by", "symbol"]).ok();
+        let symbols = answer["result"]["symbols"].as_array().unwrap().iter();
+        let items: Vec<_> = symbols.map(|one| one["refs"]["items"][0].clone()).collect();
+        assert!(
+            items.iter().all(|item| item["symbol"] == "user"),
+            "{answer}"
+        );
+
+        let same = asked(DOCUMENT_SYMBOLS, USER);
+        let requests = fake.asked();
+        let count = requests.iter().filter(|one| **one == same).count();
+        (items, count)
+    };
+
+    assert_eq!(refs("one|two|three").1, 1);
+
+    // The third is asked about when one of the others is done.
+    let write = json!({"file": fake.path("workspace").join(USER), "text": written});
+    answers[format!("{REFERENCES} {}", fake.uri(LATER))] = json!({"result": uses, "write": write});
+    fake.answers(&answers);
+    let (items, asked) = refs("one|two|three");
+    assert!(asked > 1, "{asked}");
+    assert_eq!(items[2]["stale"], Value::Null, "{items:?}");
+}
+
 /// Only a server that is still loading would have more to say, and that of components waits a second each time.
 #[test]
 fn a_component_without_symbols_is_asked_about_once() {

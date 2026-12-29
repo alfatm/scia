@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use lspctl::{DocumentEvidence, Evidence, QueryResult, ServerStatus, SourcePosition};
@@ -38,6 +39,25 @@ const TIME_AT_ONCE: Duration = Duration::from_secs(5);
 const TOO_SLOW: &str = "the language server did not answer in the time that the backend gives it for one question. Make the same call again: what the server has worked out by now it often keeps";
 const WITH_MORE_TIME: &str = "With `--timeout 5m` scia asks again by itself";
 
+/// What the server said of components, for all sessions that one command has in a workspace: that of Svelte waits a
+/// second before it answers. Whether a file is still the same is looked at each time.
+#[derive(Default)]
+pub struct Shared {
+    answers: Mutex<BTreeMap<String, QueryResult>>,
+    /// Held while asking, so that no two ask about the same file. The Owner takes one question after another anyway.
+    turn: Mutex<()>,
+}
+
+impl Shared {
+    fn answers(&self) -> MutexGuard<'_, BTreeMap<String, QueryResult>> {
+        self.answers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn turn(&self) -> MutexGuard<'_, ()> {
+        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 pub struct Session {
     backend: lspctl::Backend,
     /// Canonical.
@@ -45,6 +65,7 @@ pub struct Session {
     root_text: String,
     deadline: Instant,
     files: BTreeMap<String, Rc<SourceFile>>,
+    shared: Arc<Shared>,
     warnings: Vec<Warning>,
     /// The name of the server that answered last.
     server: Option<String>,
@@ -151,6 +172,15 @@ pub struct Answer {
 impl Session {
     /// `limit` is the backend's own, for the time before it sends or writes anything.
     pub fn open(options: &GlobalOptions, limit: Option<Duration>) -> Result<Self, Failure> {
+        Self::sharing(options, limit, Arc::default())
+    }
+
+    /// As `open`, for one of several sessions with the same servers.
+    pub fn sharing(
+        options: &GlobalOptions,
+        limit: Option<Duration>,
+        shared: Arc<Shared>,
+    ) -> Result<Self, Failure> {
         let opened_at = Instant::now();
         let deadline = opened_at + options.timeout;
         let root = workspace_root(options)?;
@@ -161,6 +191,7 @@ impl Session {
             root,
             deadline,
             files: BTreeMap::new(),
+            shared,
             warnings: Vec::new(),
             server: options.server.clone(),
             generation: None,
@@ -177,6 +208,14 @@ impl Session {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Does what reads files only to say more about an answer: the server that gave it stays the one that is told.
+    pub fn aside<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let server = self.server.clone();
+        let done = read(self);
+        self.server = server;
+        done
     }
 
     /// The server that the command line names.
@@ -438,7 +477,14 @@ impl Session {
     /// for all of the files. What is wrong with a file is told by `file`.
     pub fn read_ahead<'a>(&mut self, files: impl IntoIterator<Item = &'a str>) {
         let unread = |file: &&str| has_extension(file, &COMPONENTS) && !self.has_read(file);
-        let files: Vec<_> = files.into_iter().filter(unread).collect();
+        let mut files: Vec<_> = files.into_iter().filter(unread).collect();
+        files.retain(|file| !self.take_shared(file));
+        if files.is_empty() {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        let _turn = shared.turn();
+        files.retain(|file| !self.take_shared(file));
         for some in files.chunks(AT_ONCE).filter(|some| some.len() > 1) {
             // A server that has not answered in time may be ended, with all that it knows.
             if self.time_left() < TIME_AT_ONCE {
@@ -448,12 +494,35 @@ impl Session {
             self.timings.backend_calls += 1;
             let answers = self.backend.symbols_of(&asked, self.time_left());
             for (file, answer) in some.iter().zip(answers.unwrap_or_default()) {
-                let source = answer.map(|answer| self.source_of(file, answer));
-                if let Ok(Ok(Some(source))) = source {
-                    self.files.insert((*file).to_owned(), Rc::new(source));
+                if let Ok(answer) = answer {
+                    self.share(file, &answer);
+                    self.keep(file, answer);
                 }
             }
         }
+    }
+
+    /// Whether the file is one that another session has asked about, and still as it was then.
+    fn take_shared(&mut self, file: &str) -> bool {
+        let known = self.shared.answers().get(file).cloned();
+        known.is_some_and(|answer| self.keep(file, answer))
+    }
+
+    fn share(&self, file: &str, answer: &QueryResult) {
+        if has_extension(file, &COMPONENTS) {
+            let mut answers = self.shared.answers();
+            answers.insert(file.to_owned(), answer.clone());
+        }
+    }
+
+    /// Whether the file is still as the server was shown it.
+    fn keep(&mut self, file: &str, answer: QueryResult) -> bool {
+        let source = self.source_of(file, answer);
+        let Ok(Some(source)) = source else {
+            return false;
+        };
+        self.files.insert(file.to_owned(), Rc::new(source));
+        true
     }
 
     /// Whether `file` has it without a question.
@@ -465,12 +534,24 @@ impl Session {
     pub fn file(&mut self, path: &str) -> Result<Rc<SourceFile>, Failure> {
         let file = self.relative(&self.root.join(path))?;
         if let Some(known) = self.files.get(&file) {
+            self.server = Some(known.evidence.server.clone());
             return Ok(Rc::clone(known));
         }
         let regular = self.root.join(&file).is_file();
         if !regular {
             let message = format!("{path} is not a regular file");
             return Err(Failure::new("not_a_file", Exit::Input, message));
+        }
+        let mut taken = self.take_shared(&file);
+        let shared = Arc::clone(&self.shared);
+        let ask = !taken && has_extension(&file, &COMPONENTS);
+        let turn = ask.then(|| shared.turn());
+        if turn.is_some() {
+            taken = self.take_shared(&file);
+        }
+        if let Some(known) = self.files.get(&file).filter(|_| taken) {
+            self.server = Some(known.evidence.server.clone());
+            return Ok(Rc::clone(known));
         }
         let mut source = self.read_file(&file)?;
         if source.is_none() {
@@ -501,6 +582,7 @@ impl Session {
             idle_polls = settled_polls(&idle, &answer.evidence.owner_generation, idle_polls);
             answer = self.call(&ask)?;
         }
+        self.share(file, &answer);
         self.source_of(file, answer)
     }
 

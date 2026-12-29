@@ -2,12 +2,12 @@
 //! its own, and one bounded answer. One that fails costs the others nothing.
 
 use std::collections::VecDeque;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::backend::{canonical_root, text_of, workspace_root};
+use crate::backend::{Shared, canonical_root, text_of, workspace_root};
 use crate::cli::{Cli, Command, PlaceArgs};
 use crate::commands::{Answer, in_one_workspace};
 use crate::output::{
@@ -50,6 +50,9 @@ const SYMBOLS: Kind = Kind {
     advice: "what each lacks stands under its name",
 };
 
+/// With what the sessions in its workspace share.
+type Question = (Cli, Arc<Shared>);
+
 struct Asked {
     /// The canonical root, or the path as it was given when there is none; or the symbol.
     name: String,
@@ -59,7 +62,7 @@ struct Asked {
 /// `limit` is for the whole answer; each workspace is asked for as many, because the others may have none.
 pub fn find(cli: &Cli, limit: usize) -> Answer {
     // In the order of the command line. Several paths to one root are one workspace.
-    let mut questions: Vec<(String, Result<Cli, Failure>)> = Vec::new();
+    let mut questions: Vec<(String, Result<Question, Failure>)> = Vec::new();
     for path in &cli.options.workspace {
         let root = canonical_root(path);
         let shown = root.as_ref().unwrap_or(path);
@@ -70,7 +73,7 @@ pub fn find(cli: &Cli, limit: usize) -> Answer {
         let question = root.map(|root| {
             let mut alone = cli.clone();
             alone.options.workspace = vec![root];
-            alone
+            (alone, Arc::default())
         });
         questions.push((name, question));
     }
@@ -85,6 +88,7 @@ pub fn find(cli: &Cli, limit: usize) -> Answer {
 pub fn symbols(cli: &Cli, names: &[String], workspace: &mut Option<String>) -> Answer {
     let root = workspace_root(&cli.options)?;
     *workspace = Some(text_of(&root)?.to_owned());
+    let shared = Arc::default();
     let questions = names.iter().map(|name| {
         let mut alone = cli.clone();
         if let Command::Refs {
@@ -97,7 +101,7 @@ pub fn symbols(cli: &Cli, names: &[String], workspace: &mut Option<String>) -> A
             target.symbol = Some(name.clone());
             *among = names.len();
         }
-        (name.clone(), Ok(alone))
+        (name.clone(), Ok((alone, Arc::clone(&shared))))
     });
     let mut asked = ask(questions.collect(), cli.options.timeout);
     let common = take_common(&mut asked);
@@ -215,14 +219,14 @@ fn take_common(asked: &mut [Asked]) -> Vec<Warning> {
     common
 }
 
-fn ask(questions: Vec<(String, Result<Cli, Failure>)>, time: Duration) -> Vec<Asked> {
+fn ask(questions: Vec<(String, Result<Question, Failure>)>, time: Duration) -> Vec<Asked> {
     let deadline = Instant::now() + time;
     let mut asked: Vec<Asked> = Vec::new();
     let mut waiting = VecDeque::new();
     for (name, question) in questions {
         let answer = match question {
-            Ok(cli) => {
-                waiting.push_back((asked.len(), cli));
+            Ok(question) => {
+                waiting.push_back((asked.len(), question));
                 None
             }
             Err(failure) => Some(Err(failure)),
@@ -235,11 +239,11 @@ fn ask(questions: Vec<(String, Result<Cli, Failure>)>, time: Duration) -> Vec<As
     let end = deadline + GRACE;
     let mut unanswered = waiting.len();
     let (sender, receiver) = mpsc::channel();
-    let start = |(at, cli)| {
+    let start = |(at, (cli, shared))| {
         let sender = sender.clone();
         // Not joined: the backend's read from a hung Owner has no time limit.
         std::thread::spawn(move || {
-            let answer = std::panic::catch_unwind(|| ask_one(cli, deadline));
+            let answer = std::panic::catch_unwind(|| ask_one(cli, deadline, shared));
             // The receiver is gone only after the answer was given without this one.
             let _ = sender.send((at, answer.unwrap_or_else(|_| Err(stopped()))));
         });
@@ -262,9 +266,9 @@ fn ask(questions: Vec<(String, Result<Cli, Failure>)>, time: Duration) -> Vec<As
     asked
 }
 
-fn ask_one(mut cli: Cli, deadline: Instant) -> Answer {
+fn ask_one(mut cli: Cli, deadline: Instant, shared: Arc<Shared>) -> Answer {
     cli.options.timeout = deadline.saturating_duration_since(Instant::now());
-    in_one_workspace(&cli, &mut None)
+    in_one_workspace(&cli, &mut None, shared)
 }
 
 fn stopped() -> Failure {
