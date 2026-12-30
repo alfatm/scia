@@ -496,6 +496,22 @@ impl Session {
         Snapshot::read(&self.root.join(file), MAX_FILE_BYTES)
     }
 
+    /// The text of a file whose symbols nobody needs. `file` is relative to the workspace.
+    pub fn text_alone(&mut self, file: &str) -> Result<Snapshot, Failure> {
+        self.must_be_regular(file)?;
+        let snapshot = self.read_snapshot(file);
+        snapshot.map_err(|error| unsupported_file(file, &error))
+    }
+
+    fn must_be_regular(&self, file: &str) -> Result<(), Failure> {
+        let regular = self.root.join(file).is_file();
+        if regular {
+            return Ok(());
+        }
+        let message = format!("{file} is not a regular file");
+        Err(Failure::new("not_a_file", Exit::Input, message))
+    }
+
     /// `file` for an answer that can do without it: a file that cannot be read costs its items their detail, not the
     /// whole answer.
     pub fn file_if_readable(&mut self, file: &str) -> Option<Rc<SourceFile>> {
@@ -578,11 +594,7 @@ impl Session {
             self.server = Some(known.evidence.server.clone());
             return Ok(Rc::clone(known));
         }
-        let regular = self.root.join(&file).is_file();
-        if !regular {
-            let message = format!("{path} is not a regular file");
-            return Err(Failure::new("not_a_file", Exit::Input, message));
-        }
+        self.must_be_regular(&file)?;
         let _claim = if has_extension(&file, &COMPONENTS) {
             // Not only for `time_left`: that is when the others get their answers at the latest.
             let time = self.deadline.saturating_duration_since(Instant::now());
