@@ -1262,7 +1262,7 @@
             "type": "object",
             "properties": {
               "what": {"type": "string", "description": "a path, a program, or the client's own command that was run"},
-              "action": {"enum": ["removed", "kept", "failed"]},
+              "action": {"enum": ["removed", "kept"], "description": "with one that failed the answer is the error `remove_incomplete`, which names them all in its message"},
               "said": {"type": "string", "description": "why, or what is left to do"}
             },
             "required": ["what", "action"],

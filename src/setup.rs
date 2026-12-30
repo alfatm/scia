@@ -547,16 +547,29 @@ pub fn keep(path: &Path, text: &str) -> io::Result<PathBuf> {
     Ok(place)
 }
 
-pub fn replace(file: &Path, text: &str) -> io::Result<()> {
+fn replace(file: &Path, text: &str) -> io::Result<()> {
+    // Its directory may be closed to its user, or the file mounted by itself.
+    swap(file, text).or_else(|_| fs::write(file, text))
+}
+
+/// Replaces the file as a whole, or leaves it as it is.
+pub fn swap(file: &Path, text: &str) -> io::Result<()> {
     let new = file.with_extension(format!("{}.tmp", std::process::id()));
     let written = fs::write(&new, text).and_then(|()| like(file, &new));
     let replaced = written.and_then(|()| fs::rename(&new, file));
-    if replaced.is_ok() {
-        return Ok(());
+    if replaced.is_err() {
+        let _ = fs::remove_file(&new);
     }
-    // Its directory may be closed to its user, or the file mounted by itself.
-    let _ = fs::remove_file(&new);
-    fs::write(file, text)
+    replaced
+}
+
+/// The copies of what `setup` has replaced.
+pub fn olds(path: &Path) -> Vec<PathBuf> {
+    let numbered = (2..).map(|number: u32| path.with_extension(format!("toml.old.{number}")));
+    std::iter::once(path.with_extension("toml.old"))
+        .chain(numbered)
+        .take_while(|old| old.exists())
+        .collect()
 }
 
 /// Gives `file` the permissions of the one that it is a copy of, if that is there.

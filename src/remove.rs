@@ -11,10 +11,10 @@ use crate::cli::{Client, GlobalOptions};
 use crate::doctor::{Server, configuration};
 use crate::gain;
 use crate::mcp::{Registration, run_client};
-use crate::output::{Failure, Meta};
+use crate::output::{Exit, Failure, Meta, taken_back};
 use crate::paths;
 use crate::setup::{self, NOWHERE};
-use crate::skill::{opencode_directory, remove_hint};
+use crate::skill::{hint_directory, opencode_directory, remove_hint};
 
 const REMOVED: &str = "removed";
 const KEPT: &str = "kept";
@@ -34,21 +34,28 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
     // The agents first: none is to be left with tools that cannot answer.
     items.extend(from_claude());
     items.extend(from_opencode());
-    for client in [Client::Claude, Client::Opencode] {
-        items.extend(match remove_hint(client) {
-            Ok(directory) => directory.map(|directory| item(directory.display(), REMOVED, "")),
-            Err(failure) => Some(item(
-                format!("the hint for {}", client.name()),
-                KEPT,
-                &failure.message,
-            )),
-        });
-    }
+    items.extend(
+        [Client::Claude, Client::Opencode]
+            .into_iter()
+            .filter_map(hint),
+    );
     let config = files.user.as_deref();
     items.extend(config.and_then(|path| from_backend(path, &servers)));
     items.extend(own_servers(config));
     let found = !items.is_empty();
-    items.extend(left(&servers));
+    let failed = items.iter().any(|item| item["action"] == FAILED);
+    items.extend(left(config, &servers));
+    if failed {
+        let message = format!(
+            "not all could be taken back, so keep the program until `scia setup --remove` succeeds:\n{}",
+            taken_back(&items).trim_end()
+        );
+        return Err(Failure::new(
+            "remove_incomplete",
+            Exit::Unavailable,
+            message,
+        ));
+    }
     let next = if found {
         "start a new session of your agent, and remove the program as you installed it, such as by `cargo uninstall scia`"
     } else {
@@ -74,81 +81,131 @@ fn done(what: impl ToString, outcome: io::Result<()>, said: &str) -> Value {
 }
 
 fn from_claude() -> Option<Value> {
-    let arguments = ["mcp", "remove", "--scope", "user", "scia"];
-    let Registration { line, outcome } = run_client(Client::Claude, &arguments, Path::new(NOWHERE));
-    match outcome {
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => Some(item(line, FAILED, &error.to_string())),
-        Ok((true, _)) => Some(item(line, REMOVED, "")),
-        // `No MCP server named "scia" in user scope`
-        Ok((false, said)) if said.starts_with("No ") => None,
-        Ok((false, said)) => Some(item(line, FAILED, &said)),
+    let client = Client::Claude;
+    let ask = |arguments: &[&str]| run_client(client, arguments, Path::new(NOWHERE));
+    let Registration { line, outcome } = ask(&["mcp", "get", "scia"]);
+    let known = match outcome {
+        // The hint is there only when `setup` has connected it.
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let connected = hint_directory(client).is_ok_and(|directory| directory.exists());
+            let said = "claude is not in PATH, and may still have the MCP server `scia`";
+            return connected.then(|| item(line, FAILED, said));
+        }
+        Err(error) => return Some(item(line, FAILED, &error.to_string())),
+        // `No MCP server named "scia".`
+        Ok((false, said)) if said.starts_with("No ") => return None,
+        Ok((false, said)) => return Some(item(line, FAILED, &said)),
+        Ok((true, said)) => said,
+    };
+    if !is_ours_in_claude(&known) {
+        let said = "it is yours: not as `scia setup` made it";
+        return Some(item("the MCP server `scia` of claude", KEPT, said));
     }
+    let Registration { line, outcome } = ask(&["mcp", "remove", "--scope", "user", "scia"]);
+    Some(match outcome {
+        Err(error) => item(line, FAILED, &error.to_string()),
+        Ok((true, _)) => item(line, REMOVED, ""),
+        Ok((false, said)) => item(line, FAILED, &said),
+    })
+}
+
+/// By what `claude mcp get` tells of it.
+fn is_ours_in_claude(known: &str) -> bool {
+    let lines: Vec<&str> = known.lines().map(str::trim).collect();
+    let has = |line: &str| lines.contains(&line);
+    has("Command: scia")
+        && (has("Args: mcp") || has("Args: mcp --repl"))
+        && !has("Environment:")
+        && lines.iter().any(|line| line.starts_with("Scope: User"))
 }
 
 /// OpenCode adds servers and has no command that removes one, so this is the only place where scia writes a file of a
 /// client: only when the rest of it is the same afterwards.
 fn from_opencode() -> Vec<Value> {
-    let Ok(directory) = opencode_directory() else {
-        return Vec::new();
-    };
-    let files = ["opencode.json", "opencode.jsonc"].map(|name| directory.join(name));
-    let told = files.iter().filter_map(|file| {
-        let text = match fs::read_to_string(file) {
-            Ok(text) => text,
-            Err(error) if error.kind() == ErrorKind::NotFound => return None,
-            Err(error) => return Some(item(file.display(), FAILED, &error.to_string())),
-        };
-        match without_scia(&text) {
-            Entry::None => None,
-            Entry::Removed(text) => {
-                let written = paths::canonical(file).and_then(|file| setup::replace(&file, &text));
-                let what = format!("the MCP server `scia` in {}", file.display());
-                Some(done(what, written, ""))
-            }
-            Entry::Unclear => Some(item(
-                file.display(),
-                KEPT,
-                "if the MCP server `scia` is in it, take it out by hand: the file has comments, or the entry is not as `scia setup` made it",
-            )),
-        }
-    });
-    told.collect()
+    let named = std::env::var_os("OPENCODE_CONFIG_DIR").map(PathBuf::from);
+    let directories = opencode_directory().ok().into_iter().chain(named);
+    let files = directories
+        .flat_map(|directory| ["opencode.json", "opencode.jsonc"].map(|name| directory.join(name)));
+    files.filter_map(|file| from_file(&file)).collect()
 }
 
+fn from_file(file: &Path) -> Option<Value> {
+    let what = format!("the MCP server `scia` in {}", file.display());
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return None,
+        Err(error) => return Some(item(what, FAILED, &error.to_string())),
+    };
+    Some(match without_scia(&text) {
+        Entry::None => return None,
+        Entry::Removed(text) => {
+            let written = paths::canonical(file).and_then(|file| setup::swap(&file, &text));
+            done(what, written, "")
+        }
+        Entry::Foreign => item(what, KEPT, "it is yours: not as `scia setup` made it"),
+        Entry::Unclear => {
+            let said = "take it out by hand: scia cannot without a risk for the rest of the file, such as its comments";
+            item(what, FAILED, said)
+        }
+    })
+}
+
+#[derive(Debug, PartialEq)]
 enum Entry {
     None,
     /// The text without it.
     Removed(String),
+    /// Its user has written or changed it.
+    Foreign,
     Unclear,
 }
 
 fn without_scia(text: &str) -> Entry {
-    if !text.contains(KEY) {
+    let keys = || text.match_indices(KEY).map(|(at, _)| at);
+    let is_key = |at: usize| text[at + KEY.len()..].trim_start().starts_with(':');
+    if !keys().any(is_key) {
         return Entry::None;
     }
     let Ok(mut wanted) = serde_json::from_str::<Value>(text) else {
         return Entry::Unclear;
     };
     let entry = |place: &&str| wanted.pointer(&format!("{place}/scia")).cloned();
-    let place = IN_OPENCODE.iter().find(|place| entry(place).is_some());
-    let Some(place) = place else {
+    let Some((place, entry)) = IN_OPENCODE
+        .iter()
+        .find_map(|place| Some((place, entry(place)?)))
+    else {
         return Entry::None;
     };
-    let command = entry(place).map(|entry| entry["command"].clone());
-    let ours = command.is_some_and(|command| command[0] == "scia" && command[1] == "mcp");
-    let servers = wanted.pointer_mut(place).and_then(Value::as_object_mut);
-    if let Some(servers) = servers.filter(|_| ours) {
-        servers.remove("scia");
-    } else {
-        return Entry::Unclear;
+    if !is_ours_in_opencode(&entry) {
+        return Entry::Foreign;
     }
+    let servers = wanted.pointer_mut(place).and_then(Value::as_object_mut);
+    servers.map(|servers| servers.remove("scia"));
     // Another thing may have the name, so each place is tried, and what is left has to be all the rest.
-    let mut without = text
-        .match_indices(KEY)
-        .filter_map(|(at, _)| without_member(text, at));
     let same = |text: &String| serde_json::from_str(text).is_ok_and(|rest: Value| rest == wanted);
-    without.find(same).map_or(Entry::Unclear, Entry::Removed)
+    let without = keys().filter_map(|at| without_member(text, at)).find(same);
+    let Some(without) = without else {
+        return Entry::Unclear;
+    };
+    // The other place may have it too.
+    match without_scia(&without) {
+        Entry::None => Entry::Removed(without),
+        other => other,
+    }
+}
+
+fn is_ours_in_opencode(entry: &Value) -> bool {
+    let commands = [json!(["scia", "mcp"]), json!(["scia", "mcp", "--repl"])];
+    let as_added = |(key, value): (&String, &Value)| match key.as_str() {
+        "type" => value == "local",
+        "command" => commands.contains(value),
+        "enabled" => value == true,
+        _ => false,
+    };
+    entry["command"].is_array()
+        && entry
+            .as_object()
+            .is_some_and(|entry| entry.iter().all(as_added))
 }
 
 /// The text without the member of an object whose key stands at `at`, and without its comma.
@@ -167,6 +224,22 @@ fn without_member(text: &str, at: usize) -> Option<String> {
     })
 }
 
+fn hint(client: Client) -> Option<Value> {
+    let what = format!("the hint for {}", client.name());
+    match remove_hint(client) {
+        Ok(None) => None,
+        Ok(Some(directory)) if directory.is_symlink() || directory.exists() => {
+            let said = "without the directory, which is a link or holds other files";
+            Some(item(directory.display(), REMOVED, said))
+        }
+        Ok(Some(directory)) => Some(item(directory.display(), REMOVED, "")),
+        Err(failure) if failure.code == "skill_modified" => {
+            Some(item(what, KEPT, &failure.message))
+        }
+        Err(failure) => Some(item(what, FAILED, &failure.message)),
+    }
+}
+
 /// The configuration of the backend, when it is the one that `setup` writes.
 fn from_backend(path: &Path, servers: &[Server]) -> Option<Value> {
     let text = match fs::read_to_string(path) {
@@ -182,7 +255,12 @@ fn from_backend(path: &Path, servers: &[Server]) -> Option<Value> {
     // Somebody may have added to it all the same.
     if !text.trim().is_empty() && text != setup::written_for(servers) {
         match setup::keep(path, &text) {
-            Ok(copy) => said = format!("it was changed since, and a copy is in {}", copy.display()),
+            Ok(copy) => {
+                said = format!(
+                    "`scia setup` would not write the same now, so a copy is in {}",
+                    copy.display()
+                );
+            }
             Err(error) => return Some(item(path.display(), FAILED, &error.to_string())),
         }
     }
@@ -210,52 +288,60 @@ fn own_servers(config: Option<&Path>) -> Option<Value> {
         let said = "the configuration that stays uses the language servers in it";
         return Some(item(own.display(), KEPT, said));
     }
-    let removed = there.iter().try_for_each(fs::remove_dir_all);
+    let outcomes: Vec<_> = there.iter().map(fs::remove_dir_all).collect();
+    let removed = outcomes.into_iter().collect();
     // It may hold what is not of `setup`.
     let _ = own.parent().map(fs::remove_dir);
     Some(done(own.display(), removed, ""))
 }
 
 /// What stays because it is not only scia's, or cannot be made again.
-fn left(servers: &[Server]) -> Vec<Value> {
+fn left(config: Option<&Path>, servers: &[Server]) -> Vec<Value> {
     let mut left = Vec::new();
-    if servers.iter().any(|server| server.name == "rust") {
+    let in_toolchain = |server: &Server| {
+        let program = server.executable.as_deref();
+        program.is_some_and(|program| program.iter().any(|part| part == "toolchains"))
+    };
+    if servers.iter().any(in_toolchain) {
         left.push(item(
             "rust-analyzer",
             KEPT,
             "your editor may use it; `rustup component remove rust-analyzer rust-src` takes it out of the Rust toolchain",
         ));
     }
-    let Ok(counts) = gain::directory() else {
-        return left;
-    };
-    let edits = counts.with_file_name("lspctl");
-    let kept = [
-        (
-            counts,
-            "what `scia gain` has counted; delete it if you do not need it",
-        ),
+    let olds = config.map(setup::olds).unwrap_or_default();
+    let olds = olds
+        .into_iter()
+        .map(|old| (old, "a configuration that `scia setup` has replaced"));
+    let counts = gain::directory().ok();
+    let counts = counts.map(|counts| (counts, "what `scia gain` has counted"));
+    let edits = edits().map(|edits| {
         (
             edits,
-            "previews and receipts of your edits; delete it if none was interrupted",
-        ),
-    ];
-    let kept = kept.into_iter().filter(|(path, _)| path.is_dir());
+            "receipts of your edits, and the projects that you trust",
+        )
+    });
+    let kept = olds.chain(counts).chain(edits);
+    let kept = kept.filter(|(path, _)| path.exists());
     left.extend(kept.map(|(path, said)| item(path.display(), KEPT, said)));
     left
+}
+
+/// Where the backend keeps its state, which it does not tell.
+fn edits() -> Option<PathBuf> {
+    let state = if cfg!(windows) {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+    } else if cfg!(target_os = "macos") {
+        std::env::home_dir()?.join("Library/Application Support")
+    } else {
+        gain::directory().ok()?.parent()?.to_owned()
+    };
+    Some(state.join("lspctl"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn removed(text: &str) -> Option<String> {
-        match without_scia(text) {
-            Entry::Removed(text) => Some(text),
-            Entry::None => Some(text.to_owned()),
-            Entry::Unclear => None,
-        }
-    }
 
     #[test]
     fn only_the_entry_of_scia_leaves_the_file_of_opencode() {
@@ -280,17 +366,53 @@ mod tests {
                 "{\"agent\": {\"scia\": {}}, \"mcp\": {OURS}}",
                 "{\"agent\": {\"scia\": {}}, \"mcp\": {}}",
             ),
-            ("{\"agent\": {\"scia\": {}}}", "{\"agent\": {\"scia\": {}}}"),
+            // Both.
+            (
+                "{\"mcp\": {OURS, \"servers\": {OURS}}}",
+                "{\"mcp\": {\"servers\": {}}}",
+            ),
         ] {
             let full = |text: &str| text.replace("OURS", ours).replace("OTHER", other);
-            assert_eq!(removed(&full(text)), Some(full(expected)), "{text}");
+            assert_eq!(
+                without_scia(&full(text)),
+                Entry::Removed(full(expected)),
+                "{text}"
+            );
         }
-        for text in [
-            format!("{{\n  // mine\n  \"mcp\": {{\"servers\": {{{ours}}}}}\n}}"),
-            r#"{"mcp": {"servers": {"scia": {"command": ["my-scia", "mcp"]}}}}"#.to_owned(),
-            format!(r#"{{"mcp": {{"servers": {{{ours}, {ours}}}}}}}"#),
+        let entry = |rest: &str| {
+            format!(r#"{{"mcp": {{"servers": {{"scia": {{"command": ["scia", "mcp"]{rest}}}}}}}}}"#)
+        };
+        for (text, expected) in [
+            (
+                r#"{"agent": {"scia": {}}, "a": "scia"}"#.to_owned(),
+                Entry::None,
+            ),
+            ("{ // scia\n}".to_owned(), Entry::None),
+            (entry("").replace("[\"scia", "[\"/my/scia"), Entry::Foreign),
+            (entry(r#", "environment": {"A": "1"}"#), Entry::Foreign),
+            (entry(r#", "enabled": false"#), Entry::Foreign),
+            (
+                format!("{{\n  // mine\n  \"mcp\": {{{ours}}}\n}}"),
+                Entry::Unclear,
+            ),
+            (format!(r#"{{"mcp": {{{ours}, {ours}}}}}"#), Entry::Unclear),
         ] {
-            assert_eq!(removed(&text), None, "{text}");
+            assert_eq!(without_scia(&text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_the_server_that_setup_has_added_is_taken_from_claude() {
+        let known = "scia:\n  Scope: User config (available in all your projects)\n  Type: stdio\n  Command: scia\n  Args: mcp\n";
+        assert!(is_ours_in_claude(known));
+        assert!(is_ours_in_claude(&known.replace("mcp\n", "mcp --repl\n")));
+        for (from, to) in [
+            ("Command: scia", "Command: /my/scia"),
+            ("Args: mcp", "Args: mcp --mine"),
+            ("Args: mcp\n", "Args: mcp\n  Environment:\n    A=1\n"),
+            ("Scope: User", "Scope: Local"),
+        ] {
+            assert!(!is_ours_in_claude(&known.replace(from, to)), "{to}");
         }
     }
 }

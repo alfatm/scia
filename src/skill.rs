@@ -117,7 +117,7 @@ pub fn install_hint(client: Client) -> Result<(PathBuf, bool), Failure> {
     Ok((directory, is_new))
 }
 
-fn hint_directory(client: Client) -> Result<PathBuf, Failure> {
+pub fn hint_directory(client: Client) -> Result<PathBuf, Failure> {
     let skills = user_skills(client)?;
     let plugins = match client {
         Client::Claude => skills,

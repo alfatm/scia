@@ -5291,7 +5291,8 @@ done";
 fn setup_takes_back_all_that_it_has_done_and_nothing_else() {
     let machine = Machine::new();
     let home = &machine.home;
-    let rust_analyzer = home.join("rust-analyzer");
+    let rust_analyzer = home.join("toolchains/rust-analyzer");
+    std::fs::create_dir(home.join("toolchains")).unwrap();
     std::fs::copy(machine.program("claude", ""), &rust_analyzer).unwrap();
     let rustup = format!("[ $1 = component ] || echo {}", rust_analyzer.display());
     machine.program("rustup", &rustup);
@@ -5311,21 +5312,28 @@ fn setup_takes_back_all_that_it_has_done_and_nothing_else() {
         std::fs::write(&opencode, entry).unwrap();
         machine.calls();
     };
-    let remove = || {
-        let answer = machine.setup(&["--remove", "--format", "json"]).ok()["result"].take();
-        let items = answer["items"].as_array().unwrap().iter();
+    let items = |items: &Value| {
+        let items = items.as_array().unwrap().iter();
         let told = items.map(|item| {
             let field = |name: &str| item[name].as_str().unwrap_or_default().to_owned();
             (field("what"), field("action"), field("said"))
         });
         told.collect::<Vec<_>>()
     };
+    let remove = || machine.setup(&["--remove", "--format", "json"]);
+    let done = || items(&remove().ok()["result"]["items"]);
+    let known = |entry: &str| {
+        format!("[ $2 = get ] && printf '  Scope: User config\\n  {entry}\\n' && exit 0\n:")
+    };
+    let known_as_added = known("Command: scia\\n  Args: mcp");
     let removed = |what: String| (what, "removed".to_owned(), String::new());
     let shown = |path: &Path| path.display().to_string();
+    const GET: &str = "claude mcp get scia";
     const CLAUDE: &str = "claude mcp remove --scope user scia";
 
     set_up();
-    let told = remove();
+    machine.program("claude", &known_as_added);
+    let told = done();
     let expected = [
         removed(CLAUDE.to_owned()),
         removed(format!("the MCP server `scia` in {}", opencode.display())),
@@ -5341,7 +5349,7 @@ fn setup_takes_back_all_that_it_has_done_and_nothing_else() {
         .collect();
     assert_eq!(kept[0], (&"rust-analyzer".to_owned(), &"kept".to_owned()));
     assert!(kept.iter().all(|(_, action)| *action == "kept"), "{kept:?}");
-    assert_eq!(machine.calls(), [CLAUDE]);
+    assert_eq!(machine.calls(), [GET, CLAUDE]);
     for gone in [&hints[0], &hints[1], &config, &own] {
         assert!(!gone.exists(), "{}", gone.display());
     }
@@ -5350,11 +5358,8 @@ fn setup_takes_back_all_that_it_has_done_and_nothing_else() {
     assert!(rust_analyzer.exists());
 
     // Once more there is nothing to do, and that is no failure.
-    machine.program(
-        "claude",
-        "echo 'No MCP server named \"scia\" in user scope' >&2; exit 1",
-    );
-    let told = remove();
+    machine.program("claude", "echo 'No MCP server named \"scia\".' >&2; exit 1");
+    let told = done();
     assert!(
         told.iter().all(|(_, action, _)| action == "kept"),
         "{told:?}"
@@ -5363,32 +5368,53 @@ fn setup_takes_back_all_that_it_has_done_and_nothing_else() {
     // What was changed since is not lost, and one failure does not keep the rest.
     machine.program("claude", "");
     set_up();
-    machine.program("claude", "echo broken >&2; exit 1");
+    machine.program(
+        "claude",
+        &format!("{known_as_added}\necho broken >&2; exit 1"),
+    );
     let complete = std::fs::read_to_string(&config).unwrap();
     std::fs::write(&config, format!("{complete}# mine\n")).unwrap();
     std::fs::write(hints[0].join("hooks/hooks.json"), "{}").unwrap();
     std::fs::write(hints[1].join("mine.js"), "").unwrap();
     let commented = "{\"mcp\": {\"scia\": {}} // mine\n}";
     std::fs::write(&opencode, commented).unwrap();
-    let told = remove();
-    let actions: Vec<_> = told.iter().map(|(_, action, _)| action.as_str()).collect();
-    let expected = ["failed", "kept", "kept", "removed", "removed", "removed"];
-    assert_eq!(actions[..6], expected, "{told:?}");
-    assert_eq!(told[0].2, "broken");
+    let refused = remove().refused(4, "remove_incomplete");
+    let message = refused["message"].as_str().unwrap();
     let copy = config.with_extension("toml.old");
-    assert!(told[4].2.ends_with(copy.to_str().unwrap()), "{told:?}");
+    for told in [
+        format!("failed  {CLAUDE}\n  broken"),
+        format!("failed  the MCP server `scia` in {}", opencode.display()),
+        "kept  the hint for claude".to_owned(),
+        format!("removed  {}\n  without the directory", hints[1].display()),
+        format!("removed  {}\n", config.display()),
+        format!("so a copy is in {}\n", copy.display()),
+        format!("removed  {}", own.join("language-servers").display()),
+        format!("kept  {}\n", copy.display()),
+    ] {
+        assert!(message.contains(&told), "{told}: {message}");
+    }
     let copy = std::fs::read_to_string(copy).unwrap();
     assert_eq!(copy, format!("{complete}# mine\n"));
     assert_eq!(std::fs::read_to_string(&opencode).unwrap(), commented);
     assert!(hints[0].join("hooks/hooks.json").exists());
     assert!(hints[1].join("mine.js").exists() && !hints[1].join("server.js").exists());
 
-    // The configuration of its user stays, and so do the servers that it names.
+    // One who cannot be asked is told of while the hint shows that it was connected.
+    std::fs::remove_file(home.join("programs/claude")).unwrap();
+    std::fs::remove_file(&opencode).unwrap();
+    let refused = remove().refused(4, "remove_incomplete");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains(&format!("failed  {GET}\n  claude is not in PATH")));
+
+    // What its user has configured stays, and so do the servers that it names.
     machine.program("claude", "");
     set_up();
+    machine.program("claude", &known("Command: /my/scia\\n  Args: mcp"));
     let (_, of_user) = complete.split_once('\n').unwrap();
     std::fs::write(&config, of_user).unwrap();
-    let told = remove();
+    let told = done();
+    assert_eq!(told[0].1, "kept");
+    assert_eq!(machine.calls(), [GET]);
     let action = |what: &Path| {
         told.iter()
             .find(|told| told.0 == shown(what))
@@ -5403,8 +5429,8 @@ fn setup_takes_back_all_that_it_has_done_and_nothing_else() {
 
     let shown = machine.setup(&["--remove"]).output;
     let shown = String::from_utf8(shown.stdout).unwrap();
-    let first = format!("removed  {CLAUDE}");
-    assert_eq!(shown.lines().next(), Some(first.as_str()), "{shown}");
+    let first = "kept  the MCP server `scia` of claude";
+    assert_eq!(shown.lines().next(), Some(first), "{shown}");
 }
 
 #[cfg(unix)]

@@ -6,7 +6,8 @@
   servers, so lines that may be uses were listed twice or as unknown; npm and the servers it installs were not found. It was tried
   under wine, not on Windows, and on macOS not at all ([what was tried](docs/compatibility.md#platforms)).
 - **`scia setup --remove` takes back what `scia setup` has done**: the connection to Claude Code and OpenCode, the hints, the
-  configuration and the language servers of npm. What you have written or changed yourself stays, and the answer names it.
+  configuration and the language servers of npm. What you have written or changed yourself stays, and the answer names it. It fails
+  when something could not be taken back, so `scia setup --remove && cargo uninstall scia` leaves no agent with a program that is gone.
 - `scia --version` prints the version.
 - **`scia mcp --repl` is one tool that runs Python**, with the commands as functions: `s.refs("Type/method")`. An agent can loop,
   filter and join in one call, and only what it prints comes back. What a list lacks is told whatever the code keeps, and an edit

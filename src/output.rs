@@ -1108,7 +1108,6 @@ fn success_compact(success: &Success) -> String {
         "actions" => actions(&mut text, result),
         "doctor" => examined(&mut text, result),
         "schema" => described(&mut text, result),
-        "setup" if result["items"].is_array() => taken_back(&mut text, result),
         "setup" => set_up(&mut text, result),
         "gain" => gained(&mut text, result),
         "skill install" => installed(&mut text, result),
@@ -1468,21 +1467,25 @@ fn problems(text: &mut String, result: &Value) {
     }
 }
 
-fn taken_back(text: &mut String, result: &Value) {
-    for item in result["items"].as_array().into_iter().flatten() {
+/// What `scia setup --remove` did with each thing.
+pub fn taken_back(items: &[Value]) -> String {
+    let mut text = String::new();
+    for item in items {
         let word = |name: &str| item[name].as_str().unwrap_or_default();
-        line(text, &format!("{}  {}", word("action"), word("what")));
+        line(&mut text, &format!("{}  {}", word("action"), word("what")));
         if !word("said").is_empty() {
-            block(text, word("said"));
+            line(&mut text, &format!("  {}", word("said")));
         }
     }
-    line(
-        text,
-        &format!("next: {}", result["next"].as_str().unwrap_or_default()),
-    );
+    text
 }
 
 fn set_up(text: &mut String, result: &Value) {
+    if let Some(items) = result["items"].as_array() {
+        text.push_str(&taken_back(items));
+        let next = result["next"].as_str().unwrap_or_default();
+        return line(text, &format!("next: {next}"));
+    }
     let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let list = |name: &str| result[name].as_array().cloned().unwrap_or_default();
     let config = &result["config"];

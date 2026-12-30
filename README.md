@@ -46,8 +46,8 @@ Run it again after a change of the Rust toolchain or an update of scia, or to ge
 works stays when a newer one cannot be had. `scia doctor --start --format compact` in a project tells whether everything works there.
 
 To remove it: `scia setup --remove && cargo uninstall scia`. That takes back all of the table but rust-analyzer, which your
-editor may use too, and names what it leaves: what you have written or changed yourself, and in `~/.local/state` what
-`scia gain` has counted and the receipts of edits.
+editor may use too. What you have written or changed yourself stays, and so do the counts of `scia gain` and the receipts of
+edits: the answer names each. When something could not be taken back, it says what, and the program stays.
 
 ## What it saves
 
