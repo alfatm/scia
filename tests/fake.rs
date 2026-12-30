@@ -898,6 +898,58 @@ fn the_symbols_of_a_component_are_asked_once_for_all_that_is_asked_until_it_chan
     assert_eq!(items[2]["stale"], Value::Null, "{items:?}");
 }
 
+/// The Svelte server takes a second to tell them.
+#[test]
+fn a_question_about_a_place_in_a_component_asks_for_no_symbols_of_it() {
+    const DEFINITION: &str = "textDocument/definition";
+    const HOVER: &str = "textDocument/hover";
+    const USED: &str = "src/Used.svelte";
+    const USER: &str = "src/User.svelte";
+    let used = "<script>\nexport function target() {}\n</script>\n";
+    let user = "<script>\nfunction user() {\n    target();\n}\n</script>\n<!-- a -->\n";
+    let mut fake = Fake::new(&[(USED, used), (USER, user)]);
+    fake.serves("svelte", ".svelte");
+    fake.capabilities["definitionProvider"] = json!(true);
+    fake.capabilities["hoverProvider"] = json!(true);
+    let function = "export function target() {}";
+    let target = symbol(used, "target", FUNCTION, function, json!([]));
+    let place = json!([{"uri": fake.uri(USED), "range": target["selectionRange"]}]);
+    let mut answers = json!({
+        DEFINITION: {"result": place},
+        HOVER: {"result": {"contents": "a target"}},
+        fake.symbols_of(USED): {"result": [target]},
+        fake.symbols_of(USER): {"result": []},
+    });
+    fake.answers(&answers);
+    let at = |command, position| fake.scia(&[command, "--file", USER, "--position", position]);
+
+    assert_eq!(at("hover", "3:5").ok()["result"]["text"], "a target");
+    let found = at("definition", "3:5").ok();
+    let item = &found["result"]["items"][0];
+    assert_eq!(
+        (&item["file"], &item["path"]),
+        (&json!(USED), &json!("target")),
+        "{found}"
+    );
+    let requests = fake.asked();
+    assert!(
+        !requests.contains(&asked(DOCUMENT_SYMBOLS, USER)),
+        "{requests:?}"
+    );
+    assert!(
+        requests.contains(&asked(DOCUMENT_SYMBOLS, USED)),
+        "{requests:?}"
+    );
+
+    at("definition", "9:1").refused(2, "invalid_position");
+    // The answer is about another text than the one in which the place was found.
+    let written = user.replace("a -->", "b -->");
+    let write = json!({"file": fake.path("workspace").join(USER), "text": written});
+    answers[DEFINITION] = json!({"result": place, "write": write});
+    fake.answers(&answers);
+    at("definition", "3:5").refused(5, "source_changed");
+}
+
 /// They wait for each other only when they ask about the same file.
 #[test]
 fn a_component_that_is_never_answered_holds_up_no_other_symbol() {

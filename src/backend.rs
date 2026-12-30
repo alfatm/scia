@@ -449,13 +449,21 @@ impl Session {
         source: &SourceFile,
         evidence: &Evidence,
     ) -> Result<(), Failure> {
-        let shown = self.shown(evidence, &source.file);
-        if shown.is_some_and(|document| document.digest == source.snapshot.digest()) {
+        self.require_bytes(&source.file, &source.snapshot, evidence)
+    }
+
+    pub fn require_bytes(
+        &self,
+        file: &str,
+        snapshot: &Snapshot,
+        evidence: &Evidence,
+    ) -> Result<(), Failure> {
+        let shown = self.shown(evidence, file);
+        if shown.is_some_and(|document| document.digest == snapshot.digest()) {
             return Ok(());
         }
         Err(source_changed(format!(
-            "{} changed after the symbol was found in it",
-            source.file
+            "{file} changed after the symbol was found in it"
         )))
     }
 
@@ -494,6 +502,24 @@ impl Session {
     fn read_snapshot(&mut self, file: &str) -> Result<Snapshot, SnapshotError> {
         self.timings.files_read += 1;
         Snapshot::read(&self.root.join(file), MAX_FILE_BYTES)
+    }
+
+    /// The text of a file whose symbols nobody needs. `file` is relative to the workspace.
+    pub fn text_alone(&mut self, file: &str) -> Result<Rc<Snapshot>, Failure> {
+        self.must_be_regular(file)?;
+        let snapshot = self.read_snapshot(file);
+        snapshot
+            .map(Rc::new)
+            .map_err(|error| unsupported_file(file, &error))
+    }
+
+    fn must_be_regular(&self, file: &str) -> Result<(), Failure> {
+        let regular = self.root.join(file).is_file();
+        if regular {
+            return Ok(());
+        }
+        let message = format!("{file} is not a regular file");
+        Err(Failure::new("not_a_file", Exit::Input, message))
     }
 
     /// `file` for an answer that can do without it: a file that cannot be read costs its items their detail, not the
@@ -578,11 +604,7 @@ impl Session {
             self.server = Some(known.evidence.server.clone());
             return Ok(Rc::clone(known));
         }
-        let regular = self.root.join(&file).is_file();
-        if !regular {
-            let message = format!("{path} is not a regular file");
-            return Err(Failure::new("not_a_file", Exit::Input, message));
-        }
+        self.must_be_regular(&file)?;
         let _claim = if has_extension(&file, &COMPONENTS) {
             // Not only for `time_left`: that is when the others get their answers at the latest.
             let time = self.deadline.saturating_duration_since(Instant::now());

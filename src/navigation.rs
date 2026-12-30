@@ -15,7 +15,9 @@ use crate::cli::PlaceArgs;
 use crate::importers;
 use crate::output::{Completeness, Exit, Failure, Meta};
 use crate::pages::{Known, Page, is_in};
-use crate::projects::{self, PROJECTS_NOT_SEARCHED, component_name, is_rust};
+use crate::projects::{
+    self, COMPONENTS, PROJECTS_NOT_SEARCHED, component_name, has_extension, is_rust,
+};
 use crate::resolve::{
     MAX_FILES, Namesake, Target, bare, inside, parse_selector, place_in_index, readings,
     resolve_to_read,
@@ -39,6 +41,56 @@ const MAX_UNKNOWN_TYPES: usize = 5;
 
 /// A definition and its file.
 type Defined = (Rc<SourceFile>, Symbol);
+
+/// Where a question is asked that needs no more of the file than its text.
+struct Place {
+    file: String,
+    snapshot: Rc<Snapshot>,
+    at: SourcePosition,
+    /// As that of `Occurrence`.
+    path: Option<String>,
+}
+
+impl Place {
+    fn named(session: &mut Session, place: &PlaceArgs) -> Result<Self, Failure> {
+        let file = place.symbol.file.as_deref().unwrap_or_default();
+        let alone = place.position.filter(|_| place.symbol.symbol.is_none());
+        // The Svelte server waits a second before it tells the symbols of a component. Others tell them in milliseconds,
+        // and rust-analyzer shows by them whether it still loads the workspace.
+        let Some(at) = alone.filter(|_| has_extension(file, &COMPONENTS)) else {
+            let found = Occurrence::named(session, place)?;
+            return Ok(Self {
+                file: found.file.file.clone(),
+                snapshot: Rc::clone(&found.file.snapshot),
+                at: found.at,
+                path: found.path,
+            });
+        };
+        let file = session.argument(file)?;
+        let snapshot = session.text_alone(&file)?;
+        must_hold(&file, &snapshot, at)?;
+        Ok(Self {
+            file,
+            snapshot,
+            at,
+            path: None,
+        })
+    }
+
+    fn component(&self) -> Option<&str> {
+        component_at(&self.file, self.at)
+    }
+
+    fn ask(
+        &self,
+        session: &mut Session,
+        call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
+    ) -> Result<Answer, Failure> {
+        let answer = session.query(|backend| call(backend, Path::new(&self.file), self.at))?;
+        session.require_bytes(&self.file, &self.snapshot, &answer.result.evidence)?;
+        Ok(answer)
+    }
+}
 
 /// The name an LSP question is asked about.
 pub struct Occurrence {
@@ -152,11 +204,7 @@ impl Occurrence {
     }
 
     pub fn at(file: Rc<SourceFile>, at: SourcePosition) -> Result<Self, Failure> {
-        if !holds(&file.snapshot, at) {
-            let (line, column) = (u64::from(at.line) + 1, u64::from(at.column) + 1);
-            let message = format!("{} has no position {line}:{column}", file.file);
-            return Err(Failure::new("invalid_position", Exit::Input, message));
-        }
+        must_hold(&file.file, &file.snapshot, at)?;
         Ok(Self {
             file,
             at,
@@ -393,10 +441,8 @@ impl Occurrence {
         word_at(&self.file.snapshot, self.at)
     }
 
-    /// The name of the Svelte component, when the question is about the whole of it: about the first character of its file.
     fn component(&self) -> Option<&str> {
-        let first = (self.at.line, self.at.column) == (0, 0);
-        component_name(&self.file.file).filter(|_| first)
+        component_at(&self.file.file, self.at)
     }
 
     /// What the uses have for a name.
@@ -485,6 +531,21 @@ impl Everywhere {
         let inside = self.spots.iter().filter(|spot| !spot.external);
         inside.map(|spot| spot.file.clone()).collect()
     }
+}
+
+/// The name of the Svelte component, when the question is about the whole of it: about the first character of its file.
+fn component_at(file: &str, at: SourcePosition) -> Option<&str> {
+    let first = (at.line, at.column) == (0, 0);
+    component_name(file).filter(|_| first)
+}
+
+fn must_hold(file: &str, snapshot: &Snapshot, at: SourcePosition) -> Result<(), Failure> {
+    if holds(snapshot, at) {
+        return Ok(());
+    }
+    let (line, column) = (u64::from(at.line) + 1, u64::from(at.column) + 1);
+    let message = format!("{file} has no position {line}:{column}");
+    Err(Failure::new("invalid_position", Exit::Input, message))
 }
 
 /// The next position of the line.
@@ -860,12 +921,11 @@ pub fn go_to(
     place: &PlaceArgs,
     call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
 ) -> Result<(Value, Meta), Failure> {
-    let place = Occurrence::named(session, place)?;
+    let place = Place::named(session, place)?;
     let answer = place.ask(session, call)?;
     let spots = spots(session, &answer.result.result)?;
     if let Some(name) = place.component().filter(|_| spots.is_empty()) {
-        let itself =
-            json!({"file": place.file.file, "line": 1, "path": name, "kind": SymbolKind::File});
+        let itself = json!({"file": place.file, "line": 1, "path": name, "kind": SymbolKind::File});
         let result = json!({"items": [itself]});
         return Ok(Part::new(result, Completeness::Unknown, &answer).answer(session));
     }
@@ -972,7 +1032,7 @@ fn type_of_impl(session: &mut Session, file: &Rc<SourceFile>, block: &Symbol) ->
 }
 
 pub fn hover(session: &mut Session, place: &PlaceArgs) -> Result<(Value, Meta), Failure> {
-    let place = Occurrence::named(session, place)?;
+    let place = Place::named(session, place)?;
     let answer = place.ask(session, lspctl::Backend::hover)?;
     let result = match hover_text(&answer.result.result)? {
         Some((markup, text)) => {
