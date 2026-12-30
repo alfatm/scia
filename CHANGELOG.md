@@ -22,8 +22,9 @@
   `s.refs` of the REPL always asks for, `calls` and `find`. The uses of 13 members of a class, one question each, took 74 seconds and
   take 23. One question about several symbols, `refs "a|b" --group-by symbol`, asks about each file once: all members of five classes,
   20 in a question, took 287 seconds and take 80. A component without any symbol took 11 seconds, and takes one.
-- **`definition` and `hover` of a position in a Svelte component take some 30 milliseconds** where they took a second, and a second
-  where the definition is in another component, which took two.
+- **`hover` of a position in a Svelte component, and `definition` of what stands in a script or a package, take some 30 milliseconds**
+  where they took a second. `definition` of what stands in another component takes one second and not two; in the same component it
+  takes a second, as before.
 - A component with an `{@attach}` can be read. Before, every question about it was refused with `malformed_server_result`.
 - A scope that is no path, and `diagnostics` of a whole project from a server that tells only those of one file, are refused with what
   to do instead.

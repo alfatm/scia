@@ -449,21 +449,13 @@ impl Session {
         source: &SourceFile,
         evidence: &Evidence,
     ) -> Result<(), Failure> {
-        self.require_bytes(&source.file, &source.snapshot, evidence)
-    }
-
-    pub fn require_bytes(
-        &self,
-        file: &str,
-        snapshot: &Snapshot,
-        evidence: &Evidence,
-    ) -> Result<(), Failure> {
-        let shown = self.shown(evidence, file);
-        if shown.is_some_and(|document| document.digest == snapshot.digest()) {
+        let shown = self.shown(evidence, &source.file);
+        if shown.is_some_and(|document| document.digest == source.snapshot.digest()) {
             return Ok(());
         }
         Err(source_changed(format!(
-            "{file} changed after the symbol was found in it"
+            "{} changed after the symbol was found in it",
+            source.file
         )))
     }
 
@@ -505,12 +497,10 @@ impl Session {
     }
 
     /// The text of a file whose symbols nobody needs. `file` is relative to the workspace.
-    pub fn text_alone(&mut self, file: &str) -> Result<Rc<Snapshot>, Failure> {
+    pub fn text_alone(&mut self, file: &str) -> Result<Snapshot, Failure> {
         self.must_be_regular(file)?;
         let snapshot = self.read_snapshot(file);
-        snapshot
-            .map(Rc::new)
-            .map_err(|error| unsupported_file(file, &error))
+        snapshot.map_err(|error| unsupported_file(file, &error))
     }
 
     fn must_be_regular(&self, file: &str) -> Result<(), Failure> {

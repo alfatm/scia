@@ -942,12 +942,12 @@ fn a_question_about_a_place_in_a_component_asks_for_no_symbols_of_it() {
     );
 
     at("definition", "9:1").refused(2, "invalid_position");
-    // The answer is about another text than the one in which the place was found.
+    // Written while the server is asked, as by a formatter: the answer is about what the server was shown.
     let written = user.replace("a -->", "b -->");
     let write = json!({"file": fake.path("workspace").join(USER), "text": written});
     answers[DEFINITION] = json!({"result": place, "write": write});
     fake.answers(&answers);
-    at("definition", "3:5").refused(5, "source_changed");
+    at("definition", "3:5").ok();
 }
 
 /// They wait for each other only when they ask about the same file.

@@ -42,13 +42,15 @@ const MAX_UNKNOWN_TYPES: usize = 5;
 /// A definition and its file.
 type Defined = (Rc<SourceFile>, Symbol);
 
-/// Where a question is asked that needs no more of the file than its text.
+/// Where a question is asked that needs no symbols of the file.
 struct Place {
     file: String,
-    snapshot: Rc<Snapshot>,
     at: SourcePosition,
     /// As that of `Occurrence`.
     path: Option<String>,
+    /// What the answer must be about. A position that the command line gives alone was found in no text of ours, and the
+    /// answer is about the one that the server was shown.
+    found_in: Option<Rc<SourceFile>>,
 }
 
 impl Place {
@@ -61,19 +63,18 @@ impl Place {
             let found = Occurrence::named(session, place)?;
             return Ok(Self {
                 file: found.file.file.clone(),
-                snapshot: Rc::clone(&found.file.snapshot),
                 at: found.at,
                 path: found.path,
+                found_in: Some(found.file),
             });
         };
         let file = session.argument(file)?;
-        let snapshot = session.text_alone(&file)?;
-        must_hold(&file, &snapshot, at)?;
+        must_hold(&file, &session.text_alone(&file)?, at)?;
         Ok(Self {
             file,
-            snapshot,
             at,
             path: None,
+            found_in: None,
         })
     }
 
@@ -87,7 +88,9 @@ impl Place {
         call: impl Fn(&lspctl::Backend, &Path, SourcePosition) -> Result<QueryResult, lspctl::Failure>,
     ) -> Result<Answer, Failure> {
         let answer = session.query(|backend| call(backend, Path::new(&self.file), self.at))?;
-        session.require_bytes(&self.file, &self.snapshot, &answer.result.evidence)?;
+        if let Some(source) = &self.found_in {
+            session.require_same_bytes(source, &answer.result.evidence)?;
+        }
         Ok(answer)
     }
 }
