@@ -1253,7 +1253,22 @@
     },
     "setup": {
       "type": "object",
+      "description": "with --remove only `items` and `next`",
       "properties": {
+        "items": {
+          "type": "array",
+          "description": "with --remove: what `scia setup` has done, and what became of it",
+          "items": {
+            "type": "object",
+            "properties": {
+              "what": {"type": "string", "description": "a path, a program, or the client's own command that was run"},
+              "action": {"enum": ["removed", "kept", "failed"]},
+              "said": {"type": "string", "description": "why, or what is left to do"}
+            },
+            "required": ["what", "action"],
+            "additionalProperties": false
+          }
+        },
         "config": {
           "type": "object",
           "properties": {
@@ -1301,7 +1316,8 @@
         },
         "next": {"type": "string"}
       },
-      "required": ["config", "servers", "problems", "clients", "next"],
+      "required": ["next"],
+      "oneOf": [{"required": ["items"]}, {"required": ["config", "servers", "problems", "clients"]}],
       "additionalProperties": false
     },
     "skill install": {

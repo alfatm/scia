@@ -504,6 +504,9 @@ pub enum Command {
         /// Connect them to `scia mcp --repl`: one tool that runs Python, instead of one for each command
         #[arg(long)]
         repl: bool,
+        /// Take back what it has done, and leave what is yours: a configuration that you wrote or changed, and rust-analyzer
+        #[arg(long, conflicts_with = "repl")]
+        remove: bool,
     },
     /// Tell how many tokens `scia mcp` has saved the agents on this machine, by estimate
     Gain {

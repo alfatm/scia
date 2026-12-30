@@ -5211,42 +5211,58 @@ for name in typescript-language-server svelteserver; do cp $0 .bin/$name; done";
     }
 }
 
+/// A home where nothing is installed but the programs that a test puts there.
 #[cfg(unix)]
-#[test]
-fn setup_makes_scia_ready_for_all_projects_in_one_step() {
-    use std::os::unix::fs::PermissionsExt;
+struct Machine {
+    home: PathBuf,
+    _directory: tempfile::TempDir,
+}
 
-    let directory = tempfile::tempdir().unwrap();
-    let home = canonical(directory.path()).unwrap();
-    let programs = home.join("programs");
-    std::fs::create_dir(&programs).unwrap();
-    let program = |name: &str, script: &str| {
-        let path = programs.join(name);
-        // Each notes how it was called.
+#[cfg(unix)]
+impl Machine {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let home = canonical(directory.path()).unwrap();
+        std::fs::create_dir(home.join("programs")).unwrap();
+        Self {
+            home,
+            _directory: directory,
+        }
+    }
+
+    /// A program that notes how it was called.
+    fn program(&self, name: &str, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = self.home.join("programs").join(name);
         let text = format!(
             "#!/bin/sh\nPATH=/usr/bin:/bin\necho \"${{0##*/}} $*\" >> {}/calls\n{script}\n",
-            home.display()
+            self.home.display()
         );
         std::fs::write(&path, text).unwrap();
         std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
         path
-    };
-    let calls = || {
-        let calls = std::fs::read_to_string(home.join("calls")).unwrap_or_default();
-        let _ = std::fs::remove_file(home.join("calls"));
-        calls.lines().map(str::to_owned).collect::<Vec<_>>()
-    };
-    let setup = |arguments: &[&str]| {
+    }
+
+    /// The calls since it was last asked.
+    fn calls(&self) -> Vec<String> {
+        let file = self.home.join("calls");
+        let calls = std::fs::read_to_string(&file).unwrap_or_default();
+        let _ = std::fs::remove_file(&file);
+        calls.lines().map(str::to_owned).collect()
+    }
+
+    fn setup(&self, arguments: &[&str]) -> Ran {
         let mut output = Command::new(env!("CARGO_BIN_EXE_scia"))
             .arg("setup")
             .args(arguments)
-            .current_dir(&home)
-            .env("HOME", &home)
+            .current_dir(&self.home)
+            .env("HOME", &self.home)
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_DATA_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
-            .env("XDG_STATE_HOME", home.join("state"))
-            .env("PATH", &programs)
+            .env("XDG_STATE_HOME", self.home.join("state"))
+            .env("PATH", self.home.join("programs"))
             .output()
             .unwrap();
         // What takes long is told beside the answer.
@@ -5256,7 +5272,150 @@ fn setup_makes_scia_ready_for_all_projects_in_one_step() {
             output,
             passed_on: false,
         }
+    }
+}
+
+/// Installs what `scia setup` wants of it.
+#[cfg(unix)]
+const NPM: &str = "[ $1 = ci ] || exit 0
+for last; do :; done
+cd $last && ls package.json package-lock.json > /dev/null || exit 1
+mkdir -p node_modules/.bin node_modules/typescript/lib node_modules/typescript-svelte-plugin
+touch node_modules/.package-lock.json node_modules/typescript/lib/tsserver.js
+for name in typescript-language-server svelteserver; do
+  mkdir node_modules/$name; cp $0 node_modules/$name/run.js; ln -s ../$name/run.js node_modules/.bin/$name
+done";
+
+#[cfg(unix)]
+#[test]
+fn setup_takes_back_all_that_it_has_done_and_nothing_else() {
+    let machine = Machine::new();
+    let home = &machine.home;
+    let rust_analyzer = home.join("rust-analyzer");
+    std::fs::copy(machine.program("claude", ""), &rust_analyzer).unwrap();
+    let rustup = format!("[ $1 = component ] || echo {}", rust_analyzer.display());
+    machine.program("rustup", &rustup);
+    machine.program("npm", NPM);
+    machine.program("opencode", "");
+    let opencode = home.join(".config/opencode/opencode.json");
+    let config = home.join(".config/lspctl/config.toml");
+    let own = home.join(".local/share/scia");
+    let hints = [
+        home.join(".claude/skills/scia-hint"),
+        home.join(".config/opencode/plugins/scia-hint"),
+    ];
+    let set_up = || {
+        machine.setup(&["--format", "json"]).ok();
+        // As OpenCode itself writes it.
+        let entry = r#"{"mcp": {"servers": {"a": 1, "scia": {"command": ["scia", "mcp"]}}}}"#;
+        std::fs::write(&opencode, entry).unwrap();
+        machine.calls();
     };
+    let remove = || {
+        let answer = machine.setup(&["--remove", "--format", "json"]).ok()["result"].take();
+        let items = answer["items"].as_array().unwrap().iter();
+        let told = items.map(|item| {
+            let field = |name: &str| item[name].as_str().unwrap_or_default().to_owned();
+            (field("what"), field("action"), field("said"))
+        });
+        told.collect::<Vec<_>>()
+    };
+    let removed = |what: String| (what, "removed".to_owned(), String::new());
+    let shown = |path: &Path| path.display().to_string();
+    const CLAUDE: &str = "claude mcp remove --scope user scia";
+
+    set_up();
+    let told = remove();
+    let expected = [
+        removed(CLAUDE.to_owned()),
+        removed(format!("the MCP server `scia` in {}", opencode.display())),
+        removed(shown(&hints[0])),
+        removed(shown(&hints[1])),
+        removed(shown(&config)),
+        removed(shown(&own.join("language-servers"))),
+    ];
+    assert_eq!(told[..6], expected);
+    let kept: Vec<_> = told[6..]
+        .iter()
+        .map(|(what, action, _)| (what, action))
+        .collect();
+    assert_eq!(kept[0], (&"rust-analyzer".to_owned(), &"kept".to_owned()));
+    assert!(kept.iter().all(|(_, action)| *action == "kept"), "{kept:?}");
+    assert_eq!(machine.calls(), [CLAUDE]);
+    for gone in [&hints[0], &hints[1], &config, &own] {
+        assert!(!gone.exists(), "{}", gone.display());
+    }
+    let left = std::fs::read_to_string(&opencode).unwrap();
+    assert_eq!(left, r#"{"mcp": {"servers": {"a": 1}}}"#);
+    assert!(rust_analyzer.exists());
+
+    // Once more there is nothing to do, and that is no failure.
+    machine.program(
+        "claude",
+        "echo 'No MCP server named \"scia\" in user scope' >&2; exit 1",
+    );
+    let told = remove();
+    assert!(
+        told.iter().all(|(_, action, _)| action == "kept"),
+        "{told:?}"
+    );
+
+    // What was changed since is not lost, and one failure does not keep the rest.
+    machine.program("claude", "");
+    set_up();
+    machine.program("claude", "echo broken >&2; exit 1");
+    let complete = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{complete}# mine\n")).unwrap();
+    std::fs::write(hints[0].join("hooks/hooks.json"), "{}").unwrap();
+    std::fs::write(hints[1].join("mine.js"), "").unwrap();
+    let commented = "{\"mcp\": {\"scia\": {}} // mine\n}";
+    std::fs::write(&opencode, commented).unwrap();
+    let told = remove();
+    let actions: Vec<_> = told.iter().map(|(_, action, _)| action.as_str()).collect();
+    let expected = ["failed", "kept", "kept", "removed", "removed", "removed"];
+    assert_eq!(actions[..6], expected, "{told:?}");
+    assert_eq!(told[0].2, "broken");
+    let copy = config.with_extension("toml.old");
+    assert!(told[4].2.ends_with(copy.to_str().unwrap()), "{told:?}");
+    let copy = std::fs::read_to_string(copy).unwrap();
+    assert_eq!(copy, format!("{complete}# mine\n"));
+    assert_eq!(std::fs::read_to_string(&opencode).unwrap(), commented);
+    assert!(hints[0].join("hooks/hooks.json").exists());
+    assert!(hints[1].join("mine.js").exists() && !hints[1].join("server.js").exists());
+
+    // The configuration of its user stays, and so do the servers that it names.
+    machine.program("claude", "");
+    set_up();
+    let (_, of_user) = complete.split_once('\n').unwrap();
+    std::fs::write(&config, of_user).unwrap();
+    let told = remove();
+    let action = |what: &Path| {
+        told.iter()
+            .find(|told| told.0 == shown(what))
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert_eq!(action(&config), "kept");
+    assert_eq!(action(&own.join("language-servers")), "kept");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), of_user);
+    assert!(own.join("language-servers/node_modules").exists());
+
+    let shown = machine.setup(&["--remove"]).output;
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    let first = format!("removed  {CLAUDE}");
+    assert_eq!(shown.lines().next(), Some(first.as_str()), "{shown}");
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_makes_scia_ready_for_all_projects_in_one_step() {
+    let machine = Machine::new();
+    let home = machine.home.clone();
+    let programs = home.join("programs");
+    let program = |name: &str, script: &str| machine.program(name, script);
+    let calls = || machine.calls();
+    let setup = |arguments: &[&str]| machine.setup(arguments);
     let config = home.join(".config/lspctl/config.toml");
     let text = || std::fs::read_to_string(&config).unwrap();
     let json = ["--format", "json"];
@@ -5311,17 +5470,7 @@ fn setup_makes_scia_ready_for_all_projects_in_one_step() {
     // The next run gets it, before a server in PATH that nobody has tested.
     let first = text();
     program("typescript-language-server", "");
-    program(
-        "npm",
-        "[ $1 = ci ] || exit 0
-for last; do :; done
-cd $last && ls package.json package-lock.json > /dev/null || exit 1
-mkdir -p node_modules/.bin node_modules/typescript/lib node_modules/typescript-svelte-plugin
-touch node_modules/.package-lock.json node_modules/typescript/lib/tsserver.js
-for name in typescript-language-server svelteserver; do
-  mkdir node_modules/$name; cp $0 node_modules/$name/run.js; ln -s ../$name/run.js node_modules/.bin/$name
-done",
-    );
+    program("npm", NPM);
     program("claude", "echo scia already exists >&2; exit 1");
     program("opencode", "");
     let answer = setup(&json).ok()["result"].take();

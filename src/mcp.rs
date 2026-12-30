@@ -674,7 +674,7 @@ fn run(executable: &Path, line: &Line) -> Result<Option<Output>, String> {
     Ok(child.wait_with_output().ok())
 }
 
-/// What came of asking a client to add `scia mcp`.
+/// What came of asking a client to add `scia mcp`, or to take it away.
 pub struct Registration {
     /// The client's own command.
     pub line: String,
@@ -693,8 +693,12 @@ pub fn register(client: Client, user: bool, repl: bool, directory: &Path) -> Reg
     let interface: &[&str] = if repl { &["--repl"] } else { &[] };
     let server = ["scia", "--", "scia", "mcp"];
     let arguments = [&["mcp", "add"], scope, &server, interface].concat();
+    run_client(client, &arguments, directory)
+}
+
+pub fn run_client(client: Client, arguments: &[&str], directory: &Path) -> Registration {
     let output = paths::command(client.name())
-        .args(&arguments)
+        .args(arguments)
         .current_dir(directory)
         .stdin(Stdio::null())
         .output();

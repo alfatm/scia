@@ -1108,6 +1108,7 @@ fn success_compact(success: &Success) -> String {
         "actions" => actions(&mut text, result),
         "doctor" => examined(&mut text, result),
         "schema" => described(&mut text, result),
+        "setup" if result["items"].is_array() => taken_back(&mut text, result),
         "setup" => set_up(&mut text, result),
         "gain" => gained(&mut text, result),
         "skill install" => installed(&mut text, result),
@@ -1465,6 +1466,20 @@ fn problems(text: &mut String, result: &Value) {
             line(text, &format!("{head}; fix: {}", field("fix")));
         }
     }
+}
+
+fn taken_back(text: &mut String, result: &Value) {
+    for item in result["items"].as_array().into_iter().flatten() {
+        let word = |name: &str| item[name].as_str().unwrap_or_default();
+        line(text, &format!("{}  {}", word("action"), word("what")));
+        if !word("said").is_empty() {
+            block(text, word("said"));
+        }
+    }
+    line(
+        text,
+        &format!("next: {}", result["next"].as_str().unwrap_or_default()),
+    );
 }
 
 fn set_up(text: &mut String, result: &Value) {

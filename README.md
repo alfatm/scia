@@ -45,6 +45,10 @@ or newer for TypeScript and Svelte. With [mise](https://mise.jdx.dev): `mise use
 Run it again after a change of the Rust toolchain or an update of scia, or to get what was missing the first time. A server that
 works stays when a newer one cannot be had. `scia doctor --start --format compact` in a project tells whether everything works there.
 
+To remove it: `scia setup --remove && cargo uninstall scia`. That takes back all of the table but rust-analyzer, which your
+editor may use too, and names what it leaves: what you have written or changed yourself, and in `~/.local/state` what
+`scia gain` has counted and the receipts of edits.
+
 ## What it saves
 
 Where the work is to find every place, the agent spends far fewer tokens, 40 to 60% fewer in most of these

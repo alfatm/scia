@@ -94,8 +94,7 @@ pub fn run(options: &GlobalOptions, repl: bool) -> Result<(Value, Meta), Failure
     let path = files.user.ok_or_else(|| refused(&problems))?;
     let old = fs::read_to_string(&path);
     let ours = match &old {
-        // Nothing is what an interrupted write may leave.
-        Ok(old) => old.starts_with(OURS) || old.trim().is_empty(),
+        Ok(old) => is_ours(old),
         Err(error) => error.kind() == ErrorKind::NotFound,
     };
     let mut lacking = Vec::new();
@@ -151,6 +150,24 @@ pub fn run(options: &GlobalOptions, repl: bool) -> Result<(Value, Meta), Failure
         "next": next,
     });
     Ok((result, Meta::without_server()))
+}
+
+/// Whether `setup` may replace a configuration, or take it away. Nothing is what an interrupted write may leave.
+pub fn is_ours(text: &str) -> bool {
+    text.starts_with(OURS) || text.trim().is_empty()
+}
+
+/// What `setup` writes when it finds these servers.
+pub fn written_for(servers: &[Server]) -> String {
+    let languages = [&RUST, &TYPESCRIPT, &SVELTE].into_iter();
+    let found: Vec<_> = languages
+        .filter_map(|language| {
+            let server = servers.iter().find(|server| server.name == language.name)?;
+            let program = server.executable.as_ref()?.to_str()?;
+            Some((language, program.to_owned()))
+        })
+        .collect();
+    format!("{OURS}{}", text(&found))
 }
 
 fn failure(message: String) -> Failure {
@@ -298,7 +315,7 @@ fn from_rustup(lacking: &mut Vec<Problem>) -> Option<String> {
 }
 
 /// Where scia keeps the servers of TypeScript and Svelte, and nothing else.
-fn own_directory() -> Result<PathBuf, &'static str> {
+pub fn own_directory() -> Result<PathBuf, &'static str> {
     let set = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
     let data = set
         .filter(|path| path.is_absolute())
@@ -511,10 +528,7 @@ fn write(path: &Path, old: Option<&str>, text: &str) -> io::Result<Option<PathBu
     fs::create_dir_all(path.parent().unwrap_or(path))?;
     let mut kept = None;
     if let Some(old) = old.filter(|old| !old.trim().is_empty()) {
-        let place = place_for(path, old);
-        fs::write(&place, old)?;
-        like(path, &place)?;
-        kept = Some(place);
+        kept = Some(keep(path, old)?);
     }
     // Half a file would be taken for its user's. What is only linked stays so.
     match paths::canonical(path) {
@@ -525,8 +539,16 @@ fn write(path: &Path, old: Option<&str>, text: &str) -> io::Result<Option<PathBu
     Ok(kept)
 }
 
-fn replace(file: &Path, text: &str) -> io::Result<()> {
-    let new = file.with_extension(format!("toml.{}", std::process::id()));
+/// Copies the text of the configuration to a place beside it, which this gives.
+pub fn keep(path: &Path, text: &str) -> io::Result<PathBuf> {
+    let place = place_for(path, text);
+    fs::write(&place, text)?;
+    like(path, &place)?;
+    Ok(place)
+}
+
+pub fn replace(file: &Path, text: &str) -> io::Result<()> {
+    let new = file.with_extension(format!("{}.tmp", std::process::id()));
     let written = fs::write(&new, text).and_then(|()| like(file, &new));
     let replaced = written.and_then(|()| fs::rename(&new, file));
     if replaced.is_ok() {
