@@ -11,7 +11,7 @@ use crate::cli::{Client, GlobalOptions};
 use crate::doctor::{Server, configuration};
 use crate::gain;
 use crate::mcp::{Registration, run_client};
-use crate::output::{Exit, Failure, Meta, taken_back};
+use crate::output::{Exit, Failure, Meta};
 use crate::paths;
 use crate::setup::{self, NOWHERE};
 use crate::skill::{hint_directory, opencode_directory, remove_hint};
@@ -20,8 +20,18 @@ const REMOVED: &str = "removed";
 const KEPT: &str = "kept";
 const FAILED: &str = "failed";
 
+const FOREIGN: &str = "it is yours: not as `scia setup` made it. If it runs `scia`, take it out before you remove the program";
+
 /// Where the entry of a server may stand: OpenCode 2 has it in the first, version 1 in the second.
 const IN_OPENCODE: [&str; 2] = ["/mcp/servers", "/mcp"];
+
+/// The file may be any of them.
+const OPENCODE_FILES: [&str; 4] = [
+    "opencode.json",
+    "opencode.jsonc",
+    ".opencode/opencode.json",
+    ".opencode/opencode.jsonc",
+];
 
 /// The key of that entry.
 const KEY: &str = "\"scia\"";
@@ -32,13 +42,16 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
     let (files, servers) = configuration(&backend, Path::new(NOWHERE), &mut Vec::new());
     let mut items = Vec::new();
     // The agents first: none is to be left with tools that cannot answer.
-    items.extend(from_claude());
+    let claude = from_claude();
+    let still_there = claude
+        .as_ref()
+        .is_some_and(|claude| claude["action"] == FAILED);
+    items.extend(claude);
     items.extend(from_opencode());
-    items.extend(
-        [Client::Claude, Client::Opencode]
-            .into_iter()
-            .filter_map(hint),
-    );
+    // The next run may know by nothing else that Claude Code was connected.
+    let hinted = [Client::Claude, Client::Opencode].into_iter();
+    let hinted = hinted.skip(usize::from(still_there));
+    items.extend(hinted.filter_map(hint));
     let config = files.user.as_deref();
     items.extend(config.and_then(|path| from_backend(path, &servers)));
     items.extend(own_servers(config));
@@ -46,15 +59,11 @@ pub fn run(options: &GlobalOptions) -> Result<(Value, Meta), Failure> {
     let failed = items.iter().any(|item| item["action"] == FAILED);
     items.extend(left(config, &servers));
     if failed {
-        let message = format!(
-            "not all could be taken back, so keep the program until `scia setup --remove` succeeds:\n{}",
-            taken_back(&items).trim_end()
-        );
-        return Err(Failure::new(
-            "remove_incomplete",
-            Exit::Unavailable,
-            message,
-        ));
+        let message =
+            "not all could be taken back, so keep the program until `scia setup --remove` succeeds";
+        let mut failure = Failure::new("remove_incomplete", Exit::Unavailable, message);
+        failure.data = json!({"items": items});
+        return Err(failure);
     }
     let next = if found {
         "start a new session of your agent, and remove the program as you installed it, such as by `cargo uninstall scia`"
@@ -98,8 +107,7 @@ fn from_claude() -> Option<Value> {
         Ok((true, said)) => said,
     };
     if !is_ours_in_claude(&known) {
-        let said = "it is yours: not as `scia setup` made it";
-        return Some(item("the MCP server `scia` of claude", KEPT, said));
+        return Some(item("the MCP server `scia` of claude", KEPT, FOREIGN));
     }
     let Registration { line, outcome } = ask(&["mcp", "remove", "--scope", "user", "scia"]);
     Some(match outcome {
@@ -115,7 +123,9 @@ fn is_ours_in_claude(known: &str) -> bool {
     let has = |line: &str| lines.contains(&line);
     has("Command: scia")
         && (has("Args: mcp") || has("Args: mcp --repl"))
-        && !has("Environment:")
+        && !lines
+            .windows(2)
+            .any(|two| two[0] == "Environment:" && two[1].contains('='))
         && lines.iter().any(|line| line.starts_with("Scope: User"))
 }
 
@@ -124,8 +134,7 @@ fn is_ours_in_claude(known: &str) -> bool {
 fn from_opencode() -> Vec<Value> {
     let named = std::env::var_os("OPENCODE_CONFIG_DIR").map(PathBuf::from);
     let directories = opencode_directory().ok().into_iter().chain(named);
-    let files = directories
-        .flat_map(|directory| ["opencode.json", "opencode.jsonc"].map(|name| directory.join(name)));
+    let files = directories.flat_map(|directory| OPENCODE_FILES.map(|name| directory.join(name)));
     files.filter_map(|file| from_file(&file)).collect()
 }
 
@@ -142,7 +151,7 @@ fn from_file(file: &Path) -> Option<Value> {
             let written = paths::canonical(file).and_then(|file| setup::swap(&file, &text));
             done(what, written, "")
         }
-        Entry::Foreign => item(what, KEPT, "it is yours: not as `scia setup` made it"),
+        Entry::Foreign => item(what, KEPT, FOREIGN),
         Entry::Unclear => {
             let said = "take it out by hand: scia cannot without a risk for the rest of the file, such as its comments";
             item(what, FAILED, said)
@@ -162,23 +171,20 @@ enum Entry {
 
 fn without_scia(text: &str) -> Entry {
     let keys = || text.match_indices(KEY).map(|(at, _)| at);
-    let is_key = |at: usize| text[at + KEY.len()..].trim_start().starts_with(':');
-    if !keys().any(is_key) {
-        return Entry::None;
-    }
     let Ok(mut wanted) = serde_json::from_str::<Value>(text) else {
-        return Entry::Unclear;
+        // With comments. Those that are lines may hold what its user has taken out.
+        let lines = text.lines().map(str::trim_start);
+        let lines: Vec<&str> = lines.filter(|line| !line.starts_with("//")).collect();
+        let words = lines.concat().replace(char::is_whitespace, "");
+        let there = words.contains("\"scia\":{") && words.contains("[\"scia\",\"mcp\"");
+        return if there { Entry::Unclear } else { Entry::None };
     };
-    let entry = |place: &&str| wanted.pointer(&format!("{place}/scia")).cloned();
-    let Some((place, entry)) = IN_OPENCODE
-        .iter()
-        .find_map(|place| Some((place, entry(place)?)))
-    else {
-        return Entry::None;
+    let entry = |place: &&str| wanted.pointer(&format!("{place}/scia"));
+    let is_ours = |place: &&str| entry(place).is_some_and(is_ours_in_opencode);
+    let Some(place) = IN_OPENCODE.iter().copied().find(is_ours) else {
+        let other = IN_OPENCODE.iter().any(|place| entry(place).is_some());
+        return if other { Entry::Foreign } else { Entry::None };
     };
-    if !is_ours_in_opencode(&entry) {
-        return Entry::Foreign;
-    }
     let servers = wanted.pointer_mut(place).and_then(Value::as_object_mut);
     servers.map(|servers| servers.remove("scia"));
     // Another thing may have the name, so each place is tried, and what is left has to be all the rest.
@@ -189,7 +195,7 @@ fn without_scia(text: &str) -> Entry {
     };
     // The other place may have it too.
     match without_scia(&without) {
-        Entry::None => Entry::Removed(without),
+        Entry::None | Entry::Foreign => Entry::Removed(without),
         other => other,
     }
 }
@@ -387,7 +393,10 @@ mod tests {
                 r#"{"agent": {"scia": {}}, "a": "scia"}"#.to_owned(),
                 Entry::None,
             ),
-            ("{ // scia\n}".to_owned(), Entry::None),
+            (
+                format!("{{\"agent\": {{\"scia\": {{}}}}, \"mcp\": {{\n// {ours}\n}}}}"),
+                Entry::None,
+            ),
             (entry("").replace("[\"scia", "[\"/my/scia"), Entry::Foreign),
             (entry(r#", "environment": {"A": "1"}"#), Entry::Foreign),
             (entry(r#", "enabled": false"#), Entry::Foreign),

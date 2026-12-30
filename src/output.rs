@@ -2061,6 +2061,9 @@ fn failure_compact(failure: &Failure) -> String {
     for file in failure.data["files"].as_array().into_iter().flatten() {
         line(&mut text, file.as_str().unwrap_or_default());
     }
+    if let Some(items) = failure.data["items"].as_array() {
+        text.push_str(&taken_back(items));
+    }
     for list in ["uses", "mentions"] {
         for item in failure.data[list].as_array().into_iter().flatten() {
             line(&mut text, &location_line(item));

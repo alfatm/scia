@@ -565,11 +565,19 @@ pub fn swap(file: &Path, text: &str) -> io::Result<()> {
 
 /// The copies of what `setup` has replaced.
 pub fn olds(path: &Path) -> Vec<PathBuf> {
-    let numbered = (2..).map(|number: u32| path.with_extension(format!("toml.old.{number}")));
-    std::iter::once(path.with_extension("toml.old"))
-        .chain(numbered)
-        .take_while(|old| old.exists())
-        .collect()
+    let beside = path
+        .parent()
+        .and_then(|directory| fs::read_dir(directory).ok());
+    let beside = beside
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path());
+    let first = path.with_extension("toml.old");
+    let is_old = |file: &PathBuf| *file == first || file.file_stem() == first.file_name();
+    let mut olds: Vec<_> = beside.filter(is_old).collect();
+    olds.sort();
+    olds
 }
 
 /// Gives `file` the permissions of the one that it is a copy of, if that is there.

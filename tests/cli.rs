@@ -5376,22 +5376,22 @@ fn setup_takes_back_all_that_it_has_done_and_nothing_else() {
     std::fs::write(&config, format!("{complete}# mine\n")).unwrap();
     std::fs::write(hints[0].join("hooks/hooks.json"), "{}").unwrap();
     std::fs::write(hints[1].join("mine.js"), "").unwrap();
-    let commented = "{\"mcp\": {\"scia\": {}} // mine\n}";
+    let commented = r#"{"mcp": {"scia": {"command": ["scia", "mcp"]}} // mine
+}"#;
     std::fs::write(&opencode, commented).unwrap();
-    let refused = remove().refused(4, "remove_incomplete");
-    let message = refused["message"].as_str().unwrap();
+    let answer = String::from_utf8(machine.setup(&["--remove"]).output.stdout).unwrap();
+    assert!(answer.starts_with("error remove_incomplete: not all"));
     let copy = config.with_extension("toml.old");
     for told in [
         format!("failed  {CLAUDE}\n  broken"),
         format!("failed  the MCP server `scia` in {}", opencode.display()),
-        "kept  the hint for claude".to_owned(),
         format!("removed  {}\n  without the directory", hints[1].display()),
         format!("removed  {}\n", config.display()),
         format!("so a copy is in {}\n", copy.display()),
         format!("removed  {}", own.join("language-servers").display()),
         format!("kept  {}\n", copy.display()),
     ] {
-        assert!(message.contains(&told), "{told}: {message}");
+        assert!(answer.contains(&told), "{told}: {answer}");
     }
     let copy = std::fs::read_to_string(copy).unwrap();
     assert_eq!(copy, format!("{complete}# mine\n"));
@@ -5402,9 +5402,14 @@ fn setup_takes_back_all_that_it_has_done_and_nothing_else() {
     // One who cannot be asked is told of while the hint shows that it was connected.
     std::fs::remove_file(home.join("programs/claude")).unwrap();
     std::fs::remove_file(&opencode).unwrap();
-    let refused = remove().refused(4, "remove_incomplete");
-    let message = refused["message"].as_str().unwrap();
-    assert!(message.contains(&format!("failed  {GET}\n  claude is not in PATH")));
+    for _ in 0..2 {
+        let refused = remove().refused(4, "remove_incomplete");
+        assert_eq!(items(&refused["data"]["items"])[0].0, GET);
+    }
+    // Its changed plugin stays when the rest is gone.
+    machine.program("claude", &known_as_added);
+    let told = done();
+    assert_eq!((&*told[1].0, &*told[1].1), ("the hint for claude", "kept"));
 
     // What its user has configured stays, and so do the servers that it names.
     machine.program("claude", "");

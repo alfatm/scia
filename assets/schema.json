@@ -66,6 +66,7 @@
               "properties": {
                 "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
                 "candidatesTruncated": {"type": "boolean"},
+                "items": {"type": "array", "items": {"$ref": "#/$defs/takenBack"}, "description": "of `scia setup --remove`"},
                 "total": {"type": "integer", "minimum": 1, "description": "how many uses the server knows outside the definition, or how many lines hold its name"},
                 "uses": {"type": "array", "items": {"$ref": "#/$defs/referenceItem"}},
                 "usesTruncated": {"type": "boolean"},
@@ -1251,23 +1252,24 @@
       "required": ["line"],
       "additionalProperties": false
     },
+    "takenBack": {
+      "type": "object",
+      "properties": {
+        "what": {"type": "string", "description": "a path, a program, or the client's own command that was run"},
+        "action": {"enum": ["removed", "kept", "failed"]},
+        "said": {"type": "string", "description": "why, or what is left to do"}
+      },
+      "required": ["what", "action"],
+      "additionalProperties": false
+    },
     "setup": {
       "type": "object",
       "description": "with --remove only `items` and `next`",
       "properties": {
         "items": {
           "type": "array",
-          "description": "with --remove: what `scia setup` has done, and what became of it",
-          "items": {
-            "type": "object",
-            "properties": {
-              "what": {"type": "string", "description": "a path, a program, or the client's own command that was run"},
-              "action": {"enum": ["removed", "kept"], "description": "with one that failed the answer is the error `remove_incomplete`, which names them all in its message"},
-              "said": {"type": "string", "description": "why, or what is left to do"}
-            },
-            "required": ["what", "action"],
-            "additionalProperties": false
-          }
+          "description": "with --remove: what `scia setup` has done, and what became of it. When something failed the answer is the error `remove_incomplete` with them in its data",
+          "items": {"$ref": "#/$defs/takenBack"}
         },
         "config": {
           "type": "object",
