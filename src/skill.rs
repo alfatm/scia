@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -106,18 +106,67 @@ pub fn install(
 
 /// For all sessions of this user. Gives the directory, and whether something in it is new.
 pub fn install_hint(client: Client) -> Result<(PathBuf, bool), Failure> {
-    let skills = user_skills(client)?;
-    let (directory, files) = match client {
-        Client::Claude => (skills.join("scia-hint"), &CLAUDE_HINT[..]),
-        Client::Opencode => {
-            let plugins = skills.with_file_name("plugins");
-            (plugins.join("scia-hint"), &OPENCODE_HINT[..])
-        }
+    let directory = hint_directory(client)?;
+    let files = match client {
+        Client::Claude => &CLAUDE_HINT[..],
+        Client::Opencode => &OPENCODE_HINT[..],
     };
     let files = put(&directory, files, false)
         .map_err(|failure| with_way_out(failure, "remove them to get those of scia"))?;
     let is_new = files.iter().any(|file| file["action"] == "written");
     Ok((directory, is_new))
+}
+
+pub fn hint_directory(client: Client) -> Result<PathBuf, Failure> {
+    let skills = user_skills(client)?;
+    let plugins = match client {
+        Client::Claude => skills,
+        Client::Opencode => skills.with_file_name("plugins"),
+    };
+    Ok(plugins.join("scia-hint"))
+}
+
+/// Deletes what `install_hint` has written, by this version or another, and gives the directory; `None` when there is
+/// none. Refuses, before anything is deleted, when a file is no longer as it was written.
+pub fn remove_hint(client: Client) -> Result<Option<PathBuf>, Failure> {
+    let directory = hint_directory(client)?;
+    if !directory.exists() {
+        return Ok(None);
+    }
+    let manifest = on_disk(&directory.join(MANIFEST))?;
+    let manifest = manifest.and_then(|bytes| serde_json::from_slice::<Manifest>(&bytes).ok());
+    let mut changed = manifest.is_none();
+    let recorded = manifest.map(|manifest| manifest.files).unwrap_or_default();
+    for (name, recorded) in &recorded {
+        let inside = Path::new(name).components();
+        let inside = inside
+            .into_iter()
+            .all(|part| matches!(part, Component::Normal(_)));
+        let present = on_disk(&directory.join(name))?;
+        changed |= !inside || present.is_some_and(|bytes| digest(&bytes) != *recorded);
+    }
+    if changed {
+        let message = format!(
+            "not written by scia, or changed since: delete {} yourself if you do not need it",
+            directory.display()
+        );
+        return Err(Failure::new("skill_modified", Exit::Conflict, message));
+    }
+    let files = recorded.keys().map(String::as_str).chain([MANIFEST]);
+    for file in files.map(|name| directory.join(name)) {
+        match fs::remove_file(&file) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                return Err(io_failure("delete", &file, &error));
+            }
+            _ => {}
+        }
+        // Those that are empty now. Others hold what its user has put there.
+        let above = file.ancestors().skip(1);
+        for parent in above.take_while(|parent| parent.starts_with(&directory)) {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+    Ok(Some(directory))
 }
 
 /// Tells what to do about files that are not scia's.
@@ -143,6 +192,12 @@ fn put(directory: &Path, files: &[File], force: bool) -> Result<Vec<Value>, Fail
     // Last: after an interruption the old one still vouches for the files that were not reached.
     write_manifest(directory, files)?;
     Ok(told)
+}
+
+/// Where OpenCode has the configuration of its user.
+pub fn opencode_directory() -> Result<PathBuf, Failure> {
+    let skills = user_skills(Client::Opencode)?;
+    Ok(skills.parent().map(Path::to_owned).unwrap_or(skills))
 }
 
 fn user_skills(client: Client) -> Result<PathBuf, Failure> {

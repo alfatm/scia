@@ -25,7 +25,7 @@ use crate::symbols::{
 };
 use crate::text::{LspRange, PositionEncoding, Snapshot};
 use crate::unresolved::Shown;
-use crate::{actions, doctor, edit, gain, mcp, rust_text, schema, setup, several, skill};
+use crate::{actions, doctor, edit, gain, mcp, remove, rust_text, schema, setup, several, skill};
 
 /// The `result` and the `meta`.
 pub type Answer = Result<(Value, Meta), Failure>;
@@ -40,10 +40,14 @@ pub fn run(cli: &Cli) -> Report {
         Command::Schema { command } => schema::describe(command),
         Command::Gain { days, line } => gain::told(*days, *line),
         Command::Doctor { start } => doctor::examine(options, *start, &mut workspace),
-        Command::Setup { repl } => {
+        Command::Setup { repl, remove } => {
             // As below.
             max_bytes = usize::MAX;
-            setup::run(options, *repl)
+            if *remove {
+                remove::run(options)
+            } else {
+                setup::run(options, *repl)
+            }
         }
         Command::Skill {
             command:

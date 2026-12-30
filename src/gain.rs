@@ -235,7 +235,7 @@ fn read(file: &Path) -> Result<Record, String> {
     })
 }
 
-fn directory() -> Result<PathBuf, String> {
+pub fn directory() -> Result<PathBuf, String> {
     let set = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
     let state = set
         .filter(|path| path.is_absolute())

@@ -1467,7 +1467,25 @@ fn problems(text: &mut String, result: &Value) {
     }
 }
 
+/// What `scia setup --remove` did with each thing.
+pub fn taken_back(items: &[Value]) -> String {
+    let mut text = String::new();
+    for item in items {
+        let word = |name: &str| item[name].as_str().unwrap_or_default();
+        line(&mut text, &format!("{}  {}", word("action"), word("what")));
+        if !word("said").is_empty() {
+            line(&mut text, &format!("  {}", word("said")));
+        }
+    }
+    text
+}
+
 fn set_up(text: &mut String, result: &Value) {
+    if let Some(items) = result["items"].as_array() {
+        text.push_str(&taken_back(items));
+        let next = result["next"].as_str().unwrap_or_default();
+        return line(text, &format!("next: {next}"));
+    }
     let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let list = |name: &str| result[name].as_array().cloned().unwrap_or_default();
     let config = &result["config"];
@@ -2042,6 +2060,9 @@ fn failure_compact(failure: &Failure) -> String {
     }
     for file in failure.data["files"].as_array().into_iter().flatten() {
         line(&mut text, file.as_str().unwrap_or_default());
+    }
+    if let Some(items) = failure.data["items"].as_array() {
+        text.push_str(&taken_back(items));
     }
     for list in ["uses", "mentions"] {
         for item in failure.data[list].as_array().into_iter().flatten() {
